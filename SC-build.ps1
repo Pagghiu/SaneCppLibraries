@@ -93,14 +93,26 @@ function Ensure-GitAvailable() {
     }
 }
 
+$MsvcHost = "x86"
+$MsvcTarget = "x64"
+$MsvcArchitecture = "x86_amd64"
+$MsvcComponent = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64" -or $env:PROCESSOR_ARCHITEW6432 -eq "ARM64") {
+    $MsvcHost = "arm64"
+    $MsvcTarget = "arm64"
+    $MsvcArchitecture = "arm64"
+    $MsvcComponent = "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+}
+
 function Resolve-VcVarsAllPath() {
-    $VsWhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+    $VsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     if (-not (Test-Path $VsWhere -PathType Leaf)) {
         Fail "Visual Studio Locator not found at $VsWhere"
     }
-    $InstallPath = (& $VsWhere -latest -property installationPath | Select-Object -First 1).Trim()
+    $InstallPath = & $VsWhere -latest -products '*' -requires $MsvcComponent -property installationPath |
+        Select-Object -First 1
     if ([string]::IsNullOrWhiteSpace($InstallPath)) {
-        Fail "Cannot locate a Visual Studio installation"
+        Fail "Cannot locate a Visual Studio installation with $MsvcComponent"
     }
     $VcVarsAll = Join-Path $InstallPath "VC\Auxiliary\Build\vcvarsall.bat"
     if (-not (Test-Path $VcVarsAll -PathType Leaf)) {
@@ -113,13 +125,13 @@ function Get-MsvcCommand([string]$Command) {
     $VcVarsAll = Resolve-VcVarsAllPath
     $InstallPath = Split-Path (Split-Path (Split-Path (Split-Path $VcVarsAll -Parent) -Parent) -Parent) -Parent
     if ($env:SC_BUILD_REUSE_MSVC_ENVIRONMENT -eq "1" -and
-        $env:VSCMD_VER -and $env:VSCMD_ARG_HOST_ARCH -eq "x86" -and
-        $env:VSCMD_ARG_TGT_ARCH -eq "x64" -and $env:VSINSTALLDIR -and
+        $env:VSCMD_VER -and $env:VSCMD_ARG_HOST_ARCH -eq $MsvcHost -and
+        $env:VSCMD_ARG_TGT_ARCH -eq $MsvcTarget -and $env:VSINSTALLDIR -and
         $env:VSINSTALLDIR.TrimEnd('\') -ieq $InstallPath.TrimEnd('\')) {
         # Keep a non-quote first character for CMD /c, including quoted executable paths.
         return '@' + $Command
     }
-    return 'call "{0}" x86_amd64 >nul && {1}' -f $VcVarsAll, $Command
+    return 'call "{0}" {1} >nul && {2}' -f $VcVarsAll, $MsvcArchitecture, $Command
 }
 
 function Ensure-SharedRepositoryCheckout([string]$CacheBase) {
@@ -201,14 +213,19 @@ function Ensure-BootstrapExecutable([string]$LibrariesRoot) {
         Fail "`"$LibrariesRoot`" is not a valid SaneCppLibraries checkout"
     }
 
-    $BootstrapExe = Join-Path $LibrariesRoot "_Build\_Tools\Windows\ToolsBootstrap.exe"
-    Ensure-Directory (Split-Path -Parent $BootstrapExe)
+    $BootstrapDirectory = Join-Path $LibrariesRoot "_Build\_Tools\Windows"
+    if ($MsvcTarget -eq "arm64") {
+        $BootstrapDirectory = Join-Path $BootstrapDirectory "ARM64"
+    }
+    $BootstrapExe = Join-Path $BootstrapDirectory "ToolsBootstrap.exe"
+    Ensure-Directory $BootstrapDirectory
     $SourceFile = Join-Path $LibrariesRoot "Tools\ToolsBootstrap.c"
     $NeedsBuild = -not (Test-Path $BootstrapExe -PathType Leaf) -or ((Get-Item $SourceFile).LastWriteTimeUtc -gt (Get-Item $BootstrapExe).LastWriteTimeUtc)
     if ($NeedsBuild) {
         Write-Host "ToolsBootstrap.c"
-        $ObjectFile = Join-Path $LibrariesRoot "_Build\_Tools\Windows\ToolsBootstrap.obj"
-        $Command = Get-MsvcCommand ('cl.exe /nologo /MTd /Zi /Od /D_DEBUG=1 /Fo"{0}" /c "{1}" && link /nologo /DEBUG /OUT:"{2}" "{0}" Shell32.lib' -f $ObjectFile, $SourceFile, $BootstrapExe)
+        $ObjectFile = Join-Path $BootstrapDirectory "ToolsBootstrap.obj"
+        $CompilerPdb = Join-Path $BootstrapDirectory "ToolsBootstrap-compiler.pdb"
+        $Command = Get-MsvcCommand ('cl.exe /nologo /MTd /Zi /Od /D_DEBUG=1 /Fo"{0}" /Fd"{1}" /c "{2}" && link /nologo /DEBUG /OUT:"{3}" "{0}" Shell32.lib' -f $ObjectFile, $CompilerPdb, $SourceFile, $BootstrapExe)
         Push-Location $LibrariesRoot
         try {
             cmd.exe /d /c $Command | Out-Null

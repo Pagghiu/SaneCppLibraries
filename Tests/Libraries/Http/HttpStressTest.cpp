@@ -290,7 +290,7 @@ void SC::HttpStressTest::chunkedRequestBurstSmoke()
         RequestSlot*    requestSlots = nullptr;
 
         size_t bodyBytes[NumConnections] = {};
-        size_t expectedBodyBytes         = ExpectedBodyBytes;
+        size_t expectedBodyBytes         = 0;
         int    requests                  = 0;
         int    ended                     = 0;
 
@@ -317,8 +317,9 @@ void SC::HttpStressTest::chunkedRequestBurstSmoke()
         }
     } serverContext;
 
-    serverContext.test         = this;
-    serverContext.requestSlots = requestSlots;
+    serverContext.test              = this;
+    serverContext.requestSlots      = requestSlots;
+    serverContext.expectedBodyBytes = ExpectedBodyBytes;
     httpServer.onRequest.bind<ServerContext, &ServerContext::onRequest>(serverContext);
 
     String endpoint = StringEncoding::Ascii;

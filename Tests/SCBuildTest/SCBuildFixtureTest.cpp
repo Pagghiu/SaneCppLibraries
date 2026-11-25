@@ -16,6 +16,7 @@
 #include <stdlib.h>
 
 #if SC_PLATFORM_WINDOWS
+#include <string.h>
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #else
@@ -1530,6 +1531,25 @@ static Result writeBootstrapForwardingInclude(FileSystem& fs, StringView sourceR
     return fs.writeString(destinationPath.view(), contents.view());
 }
 
+#if SC_PLATFORM_WINDOWS
+static Result getBootstrapExecutablePath(StringView root, String& path)
+{
+    char        arch[16] = {};
+    const DWORD length   = ::GetEnvironmentVariableA("VSCMD_ARG_TGT_ARCH", arch, sizeof(arch));
+    StringView  subdirectory;
+    if (length > 0 and length < sizeof(arch))
+    {
+        if (_stricmp(arch, "arm64") == 0)
+            subdirectory = "ARM64";
+        else if (_stricmp(arch, "x86") == 0)
+            subdirectory = "Win32";
+    }
+
+    SC_TRY(Path::join(path, {root, "_Build", "_Tools", "Windows", subdirectory, "ToolsBootstrap.exe"}));
+    return Result(true);
+}
+#endif
+
 static Result createBootstrapSyntheticCheckout(TestReport& report, StringView caseName,
                                                BootstrapSyntheticCheckout& checkout)
 {
@@ -1556,10 +1576,8 @@ static Result createBootstrapSyntheticCheckout(TestReport& report, StringView ca
 #if SC_PLATFORM_WINDOWS
     String bootstrapExecutableSource      = StringEncoding::Utf8;
     String bootstrapExecutableDestination = StringEncoding::Utf8;
-    SC_TRY(Path::join(bootstrapExecutableSource,
-                      {report.libraryRootDirectory.view(), "_Build", "_Tools", "Windows", "ToolsBootstrap.exe"}));
-    SC_TRY(Path::join(bootstrapExecutableDestination,
-                      {checkout.root.view(), "_Build", "_Tools", "Windows", "ToolsBootstrap.exe"}));
+    SC_TRY(getBootstrapExecutablePath(report.libraryRootDirectory.view(), bootstrapExecutableSource));
+    SC_TRY(getBootstrapExecutablePath(checkout.root.view(), bootstrapExecutableDestination));
     SC_TRY(fs.makeDirectoryRecursive(Path::dirname(bootstrapExecutableDestination.view(), Path::AsNative)));
     SC_TRY(fs.copyFile(bootstrapExecutableSource.view(), bootstrapExecutableDestination.view()));
     SC_TRY(fs.setLastModifiedTime(bootstrapExecutableDestination.view(),
@@ -2573,8 +2591,7 @@ struct SCBuildFixtureTest : public SC::TestCase
             String sourcePath     = StringEncoding::Utf8;
             String executablePath = StringEncoding::Utf8;
             SC_TRUST_RESULT(Path::join(sourcePath, {checkout.root.view(), "Tools", "ToolsBootstrap.c"}));
-            SC_TRUST_RESULT(Path::join(executablePath,
-                                       {checkout.root.view(), "_Build", "_Tools", "Windows", "ToolsBootstrap.exe"}));
+            SC_TRUST_RESULT(getBootstrapExecutablePath(checkout.root.view(), executablePath));
             String source = StringEncoding::Utf8;
             SC_TRUST_RESULT(fs.read(sourcePath.view(), source));
             SC_TRUST_RESULT(StringBuilder::createForAppendingTo(source).append(

@@ -24,7 +24,8 @@ struct TaggedType;
 template <typename EnumType, EnumType enumValue, typename MemberType>
 struct SC::TaggedType
 {
-    using type = MemberType;
+    using type      = MemberType;
+    using enum_type = EnumType;
 
     static constexpr EnumType value = enumValue;
 };
@@ -103,7 +104,7 @@ struct SC::TaggedUnion
         return *this;
     }
 
-    using EnumType = typename TypeTraits::RemoveConst<decltype(TypeAt<0>::value)>::type;
+    using EnumType = typename TypeAt<0>::enum_type;
 #if !DOXYGEN
     /// @brief Extracts type `T` corresponding to enumeration wantedEnum at compile time
     template <EnumType wantedEnum, int StartIndex = NumTypes>

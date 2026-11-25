@@ -329,6 +329,14 @@ struct SC::BuildTest : public SC::TestCase
             action.parameters.generator = Build::Generator::VisualStudio2022;
             action.parameters.platform  = Build::Platform::Windows;
             SC_TEST_EXPECT(Build::executeAction(action));
+
+            FileSystem fs;
+            SC_TRUST_RESULT(fs.init(directories.projectsDirectory.view()));
+            String project = StringEncoding::Utf8;
+            SC_TEST_EXPECT(fs.read("VisualStudio2022/SCWorkspace/SCTest.vcxproj", project));
+            const StringView projectXml(project.view());
+            SC_TEST_EXPECT(projectXml.containsString("<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>"));
+            SC_TEST_EXPECT(projectXml.containsString("<PlatformToolset>ClangCL</PlatformToolset>"));
         }
         if (test_section("XCode"))
         {

@@ -19,32 +19,43 @@ if "%SCRIPT_DIR:~0,2%"=="\\" (
     cd /d "%SCRIPT_DIR%"
 )
 
-@REM Set up MSVC environment
-set "vswhere_path=C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
-if not exist "%vswhere_path%" (
-    echo Error: Visual Studio Locator not found.
-    set "BOOTSTRAP_EXIT=1"
-    goto bootstrap_end
-)
+set "__VSCMD_ARG_NO_LOGO=1"
+set "VSCMD_SKIP_SENDTELEMETRY=1"
+set "VCPKG_KEEP_ENV_VARS=VSCMD_SKIP_SENDTELEMETRY"
 
-set vcvarsall_path=""
-for /f "usebackq delims=" %%i in (`"%vswhere_path%" -latest -property installationPath`) do (
-        set "vcvarsall_path=%%i\VC\Auxiliary\Build\vcvarsall.bat"
+@REM Reuse an existing developer prompt or discover an instance with the required C++ tools.
+if not defined VSCMD_VER (
+    set "vswhere_path=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+    if not exist "!vswhere_path!" (
+        echo Error: Visual Studio Locator not found.
+        set "BOOTSTRAP_EXIT=1"
+        goto bootstrap_end
     )
 
-set __VSCMD_ARG_NO_LOGO=1
-set VSCMD_SKIP_SENDTELEMETRY=1
-set VCPKG_KEEP_ENV_VARS=VSCMD_SKIP_SENDTELEMETRY
-set vcvarsall_called=0
-if defined VSCMD_VER (
-    set vcvarsall_called=1
-) else if exist "%vcvarsall_path%" (
-    call "%vcvarsall_path%" x86_amd64
-    set vcvarsall_called=1
-) else (
-    echo Error: vcvarsall.bat not found.
-    set "BOOTSTRAP_EXIT=1"
-    goto bootstrap_end
+    set "vcvars_arch=x86_amd64"
+    set "vc_component=Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+    set "windows_arch=%PROCESSOR_ARCHITECTURE%"
+    if defined PROCESSOR_ARCHITEW6432 set "windows_arch=%PROCESSOR_ARCHITEW6432%"
+    if /i "!windows_arch!"=="ARM64" (
+        set "vcvars_arch=arm64"
+        set "vc_component=Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+    )
+
+    set "vcvarsall_path="
+    for /f "usebackq delims=" %%i in (`"!vswhere_path!" -latest -products * -requires !vc_component! -property installationPath`) do (
+        set "vcvarsall_path=%%i\VC\Auxiliary\Build\vcvarsall.bat"
+    )
+    if not exist "!vcvarsall_path!" (
+        echo Error: No Visual Studio installation with !vc_component! was found.
+        set "BOOTSTRAP_EXIT=1"
+        goto bootstrap_end
+    )
+
+    call "!vcvarsall_path!" !vcvars_arch!
+    if errorlevel 1 (
+        set "BOOTSTRAP_EXIT=1"
+        goto bootstrap_end
+    )
 )
 
 set "BOOTSTRAP_ROOT=%CD%"
@@ -65,10 +76,13 @@ if not "%SCRIPT_DIR:~200,1%"=="" (
     set "BOOTSTRAP_ROOT=!BOOTSTRAP_ALIAS_ROOT!"
 )
 
-set "BOOTSTRAP_EXE=%BOOTSTRAP_ROOT%\_Build\_Tools\Windows\ToolsBootstrap.exe"
+set "BOOTSTRAP_DIR=%BOOTSTRAP_ROOT%\_Build\_Tools\Windows"
+if /i "%VSCMD_ARG_TGT_ARCH%"=="arm64" set "BOOTSTRAP_DIR=%BOOTSTRAP_DIR%\ARM64"
+if /i "%VSCMD_ARG_TGT_ARCH%"=="x86" set "BOOTSTRAP_DIR=%BOOTSTRAP_DIR%\Win32"
+set "BOOTSTRAP_EXE=%BOOTSTRAP_DIR%\ToolsBootstrap.exe"
 
 @REM Create platform Tools directory if needed
-mkdir "%BOOTSTRAP_ROOT%\_Build\_Tools\Windows" 2>nul
+mkdir "%BOOTSTRAP_DIR%" 2>nul
 
 @REM Check if ToolsBootstrap needs to be built
 if not exist "%BOOTSTRAP_EXE%" (
@@ -91,8 +105,8 @@ if not exist "%BOOTSTRAP_EXE%" (
 
 if !build_bootstrap! equ 1 (
     set SRC_FILE=!BOOTSTRAP_ROOT!\Tools\ToolsBootstrap.c
-    set OBJ_FILE=!BOOTSTRAP_ROOT!\_Build\_Tools\Windows\ToolsBootstrap.obj
-    cl.exe /nologo /MTd /Zi /Od /D_DEBUG=1 /Fo"!OBJ_FILE!" /c "!SRC_FILE!" 2>&1
+    set OBJ_FILE=!BOOTSTRAP_DIR!\ToolsBootstrap.obj
+    cl.exe /nologo /MTd /Zi /Od /D_DEBUG=1 /Fo"!OBJ_FILE!" /Fd"!BOOTSTRAP_DIR!\ToolsBootstrap-compiler.pdb" /c "!SRC_FILE!" 2>&1
     if !errorlevel! neq 0 (
         echo Failed to build ToolsBootstrap
         set "BOOTSTRAP_EXIT=1"

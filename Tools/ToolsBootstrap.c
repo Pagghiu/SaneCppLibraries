@@ -423,6 +423,8 @@ char* buildWindowsToolOutputDir(BootloaderArgs* args, const char* toolCpp) {
     hash = String_hashCombine(hash, args->buildDir);
     hash = String_hashCombine(hash, args->toolName);
     hash = String_hashCombine(hash, toolCpp);
+    hash = String_hashCombine(hash, getenv("VSCMD_ARG_TGT_ARCH"));
+    hash = String_hashCombine(hash, getenv("VCToolsVersion"));
 
     char hashDirectory[32];
     snprintf(hashDirectory, sizeof(hashDirectory), "%016llx", hash);

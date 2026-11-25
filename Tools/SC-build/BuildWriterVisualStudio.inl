@@ -200,37 +200,26 @@ struct SC::Build::ProjectWriter::WriterVisualStudio
         StringView platformToolset = configuration.visualStudio.platformToolset;
         if (platformToolset.isEmpty())
         {
-            if (generator == Build::Generator::VisualStudio2022)
-            {
-                platformToolset = "v143";
-            }
-            else
-            {
-                platformToolset = "v142";
-            }
+            // An omitted PlatformToolset can fall back to the legacy v100 toolset on x64.
+            platformToolset =
+                generator == Build::Generator::VisualStudio2019 ? "v142"_a8 : "$(DefaultPlatformToolset)"_a8;
         }
         builder.append(
             "  <PropertyGroup Condition=\"'$(Configuration)|$(Platform)'=='{}|{}'\" Label=\"Configuration\">\n",
             configuration.name, architecture);
 
+        builder.append("    <ConfigurationType>{}</ConfigurationType>\n"
+                       "    <PlatformToolset>{}</PlatformToolset>\n",
+                       configurationType, platformToolset);
         switch (compileFlags.optimizationLevel)
         {
-        case Optimization::Debug:
-            builder.append("    <ConfigurationType>{}</ConfigurationType>\n"
-                           "    <UseDebugLibraries>true</UseDebugLibraries>\n"
-                           "    <PlatformToolset>{}</PlatformToolset>\n"
-                           "    <CharacterSet>Unicode</CharacterSet>\n",
-                           configurationType, platformToolset);
-            break;
+        case Optimization::Debug: builder.append("    <UseDebugLibraries>true</UseDebugLibraries>\n"); break;
         case Optimization::Release:
-            builder.append("    <ConfigurationType>{}</ConfigurationType>\n"
-                           "    <UseDebugLibraries>false</UseDebugLibraries>\n"
-                           "    <PlatformToolset>{}</PlatformToolset>\n"
-                           "    <WholeProgramOptimization>true</WholeProgramOptimization>\n"
-                           "    <CharacterSet>Unicode</CharacterSet>\n",
-                           configurationType, platformToolset);
+            builder.append("    <UseDebugLibraries>false</UseDebugLibraries>\n"
+                           "    <WholeProgramOptimization>true</WholeProgramOptimization>\n");
             break;
         }
+        builder.append("    <CharacterSet>Unicode</CharacterSet>\n");
 
         if (compileFlags.enableASAN)
         {

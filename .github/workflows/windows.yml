@@ -226,6 +226,7 @@ jobs:
     runs-on: ${{ matrix.params.os }}
     timeout-minutes: 12
     env:
+      DefaultPlatformToolset: v143
       SC_ASYNC_EXECUTION_STDEXEC_INCLUDE: _Build/_AsyncExecutionStdexec/include
       SC_ASYNC_EXECUTION_STDEXEC_REVISION: 34fa94719f97f49a553811423fa1200172f22a0e
       WINDOWS_LONG_PATH_ARGS: ${{ matrix.config == 'Debug' && matrix.params.os == 'windows-2022' && '--windows-long-path-aware off' || '' }}
