@@ -1536,7 +1536,7 @@ struct FiberStackClassInternal
         return FiberStack({memory.data() + stackBytes - committedBytes, committedBytes}).highWaterUsedBytes();
     }
 
-    Result publishExecution(Span<char> memory, bool& outPublished)
+    Result publishExecution(Span<char> memory, FiberContext& context, bool& outPublished)
     {
         outPublished = false;
         if (commitMode != FiberStackCommitMode::Incremental)
@@ -1598,6 +1598,13 @@ struct FiberStackClassInternal
         active.metadataBytes       = metadataBytes;
         active.growthBytes         = growthCommitBytes;
 #if SC_PLATFORM_WINDOWS
+#if defined(_M_ARM64)
+        context.platform.stackBase = active.stackEnd;
+        // Keep StackLimit on the guard; the lowest committed page is reserved for native exception dispatch.
+        context.platform.stackLimit =
+            active.stackEnd - fiberStackCommitLoad(*active.committedBytes) + FiberVirtualMemory::getPageSize();
+#else
+        (void)context;
         NT_TIB& threadStack       = *reinterpret_cast<NT_TIB*>(NtCurrentTeb());
         active.previousStackBase  = threadStack.StackBase;
         active.previousStackLimit = threadStack.StackLimit;
@@ -1606,19 +1613,27 @@ struct FiberStackClassInternal
         threadStack.StackLimit =
             active.stackEnd - fiberStackCommitLoad(*active.committedBytes) + FiberVirtualMemory::getPageSize();
 #endif
+#else
+        (void)context;
+#endif
         fiberStackGrowthActiveStack = active;
         outPublished                = true;
         return Result(true);
     }
 
-    void clearExecution()
+    void clearExecution(FiberContext& context)
     {
 #if SC_PLATFORM_WINDOWS
-        FiberStackGrowthActiveStack& active          = fiberStackGrowthActiveStack;
-        NT_TIB&                      threadStack     = *reinterpret_cast<NT_TIB*>(NtCurrentTeb());
-        char*                        finalStackLimit = static_cast<char*>(threadStack.StackLimit);
-        const size_t                 committedBytes  = fiberStackCommitLoad(*active.committedBytes);
-        char*                        committedBegin  = active.stackEnd - committedBytes;
+        FiberStackGrowthActiveStack& active = fiberStackGrowthActiveStack;
+#if defined(_M_ARM64)
+        char* finalStackLimit = static_cast<char*>(context.platform.stackLimit);
+#else
+        (void)context;
+        NT_TIB& threadStack     = *reinterpret_cast<NT_TIB*>(NtCurrentTeb());
+        char*   finalStackLimit = static_cast<char*>(threadStack.StackLimit);
+#endif
+        const size_t committedBytes = fiberStackCommitLoad(*active.committedBytes);
+        char*        committedBegin = active.stackEnd - committedBytes;
         if (finalStackLimit < committedBegin and finalStackLimit >= active.stackBegin)
         {
             const size_t growthBytes = static_cast<size_t>(committedBegin - finalStackLimit);
@@ -1630,9 +1645,12 @@ struct FiberStackClassInternal
                    not fiberStackCommitCompareExchange(*active.classPeakBytes, peak, currentPeak))
             {}
         }
+#if !defined(_M_ARM64)
         threadStack.StackBase  = active.previousStackBase;
         threadStack.StackLimit = active.previousStackLimit;
+#endif
 #else
+        (void)context;
         SC_FIBERS_ASSERT_RELEASE(fiberStackGrowthActiveStack.handlingFault == 0);
 #endif
         fiberStackGrowthActiveStack = {};
@@ -9283,8 +9301,8 @@ Result FiberScheduler::runReadyTask(FiberTask& task, FiberWorker& worker)
     Result           stackPublicationResult(true);
     if (executingStackClass != nullptr)
     {
-        stackPublicationResult =
-            executingStackClass->internal.get().publishExecution(task.originStackMemory, incrementalStackPublished);
+        stackPublicationResult = executingStackClass->internal.get().publishExecution(
+            task.originStackMemory, task.context(), incrementalStackPublished);
     }
     if (stackPublicationResult)
     {
@@ -9296,7 +9314,7 @@ Result FiberScheduler::runReadyTask(FiberTask& task, FiberWorker& worker)
     }
     if (incrementalStackPublished)
     {
-        executingStackClass->internal.get().clearExecution();
+        executingStackClass->internal.get().clearExecution(task.context());
     }
     FiberWorker*     preferredReadyWorker = nullptr;
     FiberTaskPool*   completedOriginPool  = nullptr;
@@ -9817,6 +9835,8 @@ Result FiberContextOperations::create(FiberContext& context, Span<char> stack, F
     context.platform.context.Sp = reinterpret_cast<DWORD64>(stackTop);
     context.platform.context.X0 = reinterpret_cast<DWORD64>(entry);
     context.platform.context.X1 = reinterpret_cast<DWORD64>(userData);
+    context.platform.stackBase  = stackTop;
+    context.platform.stackLimit = stack.data();
 #else
 #error "Unsupported Windows Fibers context architecture"
 #endif
@@ -9941,6 +9961,14 @@ void FiberContextOperations::switchTo(FiberContext& from, FiberContext& to, bool
     if (from.platform.restoring == 0)
     {
         from.platform.restoring = 1;
+#if defined(_M_ARM64)
+        // RtlRestoreContext validates the destination SP against the current thread's stack bounds.
+        auto& tib                = *reinterpret_cast<NT_TIB*>(NtCurrentTeb());
+        from.platform.stackBase  = tib.StackBase;
+        from.platform.stackLimit = tib.StackLimit;
+        tib.StackBase            = to.platform.stackBase;
+        tib.StackLimit           = to.platform.stackLimit;
+#endif
         RtlRestoreContext(&to.platform.context, nullptr);
     }
     from.platform.restoring = 0;

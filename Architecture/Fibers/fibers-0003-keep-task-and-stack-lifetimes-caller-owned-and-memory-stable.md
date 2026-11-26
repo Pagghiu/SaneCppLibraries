@@ -16,6 +16,13 @@ stable until the scheduler has safely completed the fiber. Pooled tasks return t
 switched back to the worker root context. `FiberTaskPool`, `FiberTaskClass`, and `FiberStackClass` provide bounded reuse
 without hiding ownership.
 
+On Windows ARM64, the context switch saves the outgoing thread stack bounds with its context and installs the
+destination bounds before calling `RtlRestoreContext`. Windows validates the destination stack pointer against
+those bounds. A new fiber takes its bounds from the supplied stack span, and switching back restores the worker's
+native stack bounds. Incremental stack publication updates the saved fiber bounds rather than the live worker bounds,
+so the context switch remains the sole owner of the live thread-stack registration. This supports caller storage
+outside the native stack without allocating an OS fiber.
+
 ## Consequences
 
 The runtime can safely recycle task and stack slots under pressure, and callers can reason about memory budgets. APIs

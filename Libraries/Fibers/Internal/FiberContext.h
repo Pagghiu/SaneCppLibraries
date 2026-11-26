@@ -35,6 +35,11 @@ struct FiberContextPlatform
 {
     CONTEXT      context;
     volatile int restoring = 0;
+
+#if defined(_M_ARM64)
+    void* stackBase  = nullptr;
+    void* stackLimit = nullptr;
+#endif
 };
 #if SC_COMPILER_MSVC || SC_COMPILER_CLANG_CL
 #pragma warning(pop)
