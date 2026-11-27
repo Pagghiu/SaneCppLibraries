@@ -216,6 +216,22 @@ jobs:
       shell: cmd
       run: SC.bat build run InteropSTL ${{ matrix.config }} ${{ matrix.params.generator }} %WINDOWS_LONG_PATH_ARGS%
 
+  core-arm64:
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 12
+
+    steps:
+    - uses: actions/checkout@v5
+    - name: configure SCTest Debug
+      shell: cmd
+      run: SC.bat build configure SCTest Debug
+    - name: compile SCTest Debug
+      shell: cmd
+      run: SC.bat build compile SCTest Debug
+    - name: test SCTest Debug
+      shell: cmd
+      run: SC.bat build run SCTest Debug -- --all-tests
+
   auxiliary:
     strategy:
       fail-fast: false
@@ -341,7 +357,7 @@ jobs:
   # Preserve existing matrix check names as gates over all required workload groups.
   build:
     if: always()
-    needs: [core, auxiliary, build-fixtures]
+    needs: [core, core-arm64, auxiliary, build-fixtures]
     strategy:
       matrix:
         config: [ Debug, Release ]
