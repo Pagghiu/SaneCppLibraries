@@ -9,7 +9,7 @@
 [![Discord](https://img.shields.io/discord/1195076118307426384)](https://discord.gg/tyBfFp33Z6)
 ![GitHub Repo stars](https://img.shields.io/github/stars/Pagghiu/SaneCppLibraries)
 
-**Sane C++ Libraries** is a set of C++ platform abstraction libraries for macOS, Windows and Linux, built for Agents.
+**Sane C++ Libraries** is a set of C++ platform abstraction libraries for macOS, Windows, Linux and BSDs **(1)**, built for Agents.
 
 [Principles](https://pagghiu.github.io/SaneCppLibraries/page_principles.html):  
 ✅ Fast compile times  
@@ -19,9 +19,11 @@
 ⛔️ No C++ Standard Library / Exceptions / RTTI  
 ⛔️ No third party build dependencies (prefer OS API)
 
+**(1)** *NetBSD, FreeBSD and OpenBSD are available as a lower, experimental support tier*.
+
 ## [Libraries](https://pagghiu.github.io/SaneCppLibraries/libraries.html)
 
-Libraries are designed to be used as [Single File Libraries](https://pagghiu.github.io/SaneCppLibraries/page_single_file_libs.html) with minimal [dependencies](https://pagghiu.github.io/SaneCppLibraries/page_dependencies.html) between them and follow a strict **No Allocations** (*) policy.
+Libraries are designed to be used as [Single File Libraries](https://pagghiu.github.io/SaneCppLibraries/page_single_file_libs.html) with minimal [dependencies](https://pagghiu.github.io/SaneCppLibraries/page_dependencies.html) between them and follow a strict **No Allocations**  policy.
 
 Library                                                                                                         | Description                                                               | Single File                                                                                                       
 :---------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------
@@ -97,7 +99,7 @@ See [Building (user)](https://pagghiu.github.io/SaneCppLibraries/page_building_u
 [Extra/Experimental](Extra/Experimental/README.md) contains optional prototypes outside the supported library set.
 Their APIs and availability may change without compatibility guarantees; builds require explicit opt-in.
 
-## No Allocations (*)
+## No Allocations
 
 - All libraries are designed to work inside user-provided memory buffers and can be used without dynamic memory allocation.
 - All libraries return error codes when running out of such memory buffers (except in containers assignment operators, where they will assert).
