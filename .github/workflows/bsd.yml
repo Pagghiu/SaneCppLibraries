@@ -90,7 +90,7 @@ jobs:
               _Build/_Outputs/openbsd-x86_64-Native-clang-Release/SCTest
 
   cross-test:
-    name: ${{ matrix.os }} ${{ matrix.release }} ARM64 cross-build
+    name: ${{ matrix.os }} ${{ matrix.release }} ARM64 ${{ matrix.libraries_only && 'generated libraries' || 'cross-build' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
@@ -112,6 +112,12 @@ jobs:
             release: '8.0'
             runner: ubuntu-26.04
             llvm: 22
+          - os: OpenBSD
+            target: openbsd
+            release: '8.0'
+            runner: ubuntu-26.04
+            llvm: 22
+            libraries_only: true
     env:
       BSD_TARGET: ${{ matrix.target }}
       LLVM_VERSION: ${{ matrix.llvm }}
@@ -126,43 +132,41 @@ jobs:
           sudo apt-get install -y "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "llvm-$LLVM_VERSION"
           echo "/usr/lib/llvm-$LLVM_VERSION/bin" >> "$GITHUB_PATH"
 
-      - name: Cache BSD release archives
-        uses: actions/cache@v5
+      - name: Restore BSD release archives
+        id: release-archives
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/bsd-${{ matrix.target }}-arm64
           key: sc-bsd-arm64-sysroot-${{ matrix.target }}-${{ matrix.release }}-${{ hashFiles('Tests/SCTest/BSD/fetch-arm64-sysroot.sh') }}
 
-      - name: Extract BSD release sysroot
+      - name: Provision BSD release sysroot
         run: |
           time sh Tests/SCTest/BSD/fetch-arm64-sysroot.sh "$BSD_TARGET" \
             "$RUNNER_TEMP/bsd-sysroot" "$RUNNER_TEMP/bsd-$BSD_TARGET-arm64"
 
-      - name: Generate single-file libraries
-        run: python3 Support/SingleFileLibs/python/amalgamate_single_file_libs.py
+      - name: Save verified BSD release archives
+        if: steps.release-archives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/bsd-${{ matrix.target }}-arm64
+          key: ${{ steps.release-archives.outputs.cache-primary-key }}
 
-      - name: Cross-compile tests and generated libraries on x86_64
-        run: |
-          uname -m
-          clang --version
-          for config in Debug Release; do
-            time ./SC.sh build compile SCTest "$config" --target "$BSD_TARGET-arm64" --sysroot "$RUNNER_TEMP/bsd-sysroot"
-            time ./SC.sh build compile "SCSingleFileLibs:" "$config" --target "$BSD_TARGET-arm64" --sysroot "$RUNNER_TEMP/bsd-sysroot"
-            executable="_Build/_Outputs/$BSD_TARGET-arm64-Native-clang-$config/SCTest"
-            readelf -h "$executable"
-            if [ "$BSD_TARGET" = openbsd ]; then
-              readelf -d "$executable" | grep 'Shared library: \[libc\.so\.'
-            fi
-          done
+      - name: Cross-build OpenBSD targets
+        if: matrix.target == 'openbsd'
+        env:
+          BUILD_MODE: ${{ matrix.libraries_only && 'libraries' || 'tests' }}
+        run: time bash Tests/SCTest/BSD/cross-build-arm64.sh "$BUILD_MODE"
 
-      - name: Stage guest checkout and binaries
+      - name: Start cross-build in the background
+        if: matrix.target != 'openbsd'
         run: |
-          mkdir guest
-          git archive HEAD | tar -xf - -C guest
-          for config in Debug Release; do
-            executable="_Build/_Outputs/$BSD_TARGET-arm64-Native-clang-$config/SCTest"
-            install -D -m 755 "$executable" "guest/$executable"
-          done
-          tar --format=pax -czf "$RUNNER_TEMP/bsd-tests.tar.gz" -C guest .
+          # Redirect all streams so the build can outlive this step. Leave runner process tracking enabled.
+          nohup bash -c '
+            time timeout --kill-after=10s 8m bash Tests/SCTest/BSD/cross-build-arm64.sh
+            status=$?
+            printf "%s\n" "$status" > "$RUNNER_TEMP/bsd-build.status.tmp"
+            mv "$RUNNER_TEMP/bsd-build.status.tmp" "$RUNNER_TEMP/bsd-build.status"
+          ' </dev/null >"$RUNNER_TEMP/bsd-build.log" 2>&1 &
 
       - name: Boot FreeBSD ARM64
         if: matrix.target == 'freebsd'
@@ -186,10 +190,11 @@ jobs:
           arch: aarch64
           sync: 'no'
           copyback: false
+          cache-after-prepare: true
           prepare: pkg_add curl git-base mozilla-rootcerts-openssl
 
       - name: Boot OpenBSD ARM64
-        if: matrix.target == 'openbsd'
+        if: matrix.target == 'openbsd' && !matrix.libraries_only
         uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
         with:
           release: ${{ matrix.release }}
@@ -199,7 +204,19 @@ jobs:
           cache-after-prepare: true
           prepare: pkg_add curl git nghttp2 'openssl%3.5'
 
+      - name: Collect cross-build result
+        if: matrix.target != 'openbsd'
+        run: |
+          if ! timeout 8m bash -c 'until [[ -f "$RUNNER_TEMP/bsd-build.status" ]]; do sleep 1; done'; then
+            cat "$RUNNER_TEMP/bsd-build.log"
+            echo '::error::Cross-build never reported its exit status'
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/bsd-build.log"
+          exit "$(cat "$RUNNER_TEMP/bsd-build.status")"
+
       - name: Transfer and run SCTest in the ARM64 guest
+        if: ${{ !matrix.libraries_only }}
         run: |
           time ssh "$BSD_TARGET" 'mkdir -p "$HOME/sc-tests" && tar -xzf - -C "$HOME/sc-tests"' \
             < "$RUNNER_TEMP/bsd-tests.tar.gz"

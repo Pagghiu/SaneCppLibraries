@@ -11,9 +11,20 @@ fetch()
     archive=$1
     algorithm=$2
     digest=$3
+    mirror=${4:-}
     if [ ! -f "$archives/$archive" ]; then
-        curl --fail --silent --show-error --location --retry 3 \
-            --output "$archives/$archive.part" "$url/$archive"
+        printf 'Downloading %s\n' "$url/$archive"
+        if [ -n "$mirror" ]; then
+            if ! curl --fail --silent --show-error --location --connect-timeout 15 --max-time 120 \
+                --output "$archives/$archive.part" "$url/$archive"; then
+                printf 'Trying release mirror %s\n' "$mirror/$archive"
+                curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 \
+                    --output "$archives/$archive.part" "$mirror/$archive"
+            fi
+        else
+            curl --fail --silent --show-error --location --retry 3 \
+                --output "$archives/$archive.part" "$url/$archive"
+        fi
         printf '%s  %s\n' "$digest" "$archives/$archive.part" | "$algorithm" --check
         mv "$archives/$archive.part" "$archives/$archive"
     else
@@ -24,7 +35,8 @@ fetch()
 case "$target" in
     freebsd)
         url=https://download.freebsd.org/releases/arm64/aarch64/15.1-RELEASE
-        fetch base.txz sha256sum 5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98
+        fetch base.txz sha256sum 5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98 \
+            https://ftp.de.freebsd.org/FreeBSD/releases/arm64/aarch64/15.1-RELEASE
         tar -xf "$archives/base.txz" -C "$sysroot" ./lib ./usr/include ./usr/lib
         ;;
     netbsd)
