@@ -16,6 +16,8 @@ The BSD ports run the shared Debug and Release suite on amd64 and ARM64, but rem
 Windows, and Linux. Support is tied to the listed releases and tested capabilities; compatibility with other BSD
 systems or releases is not implied. See the [BSD support matrix](@ref page_build) for the verified scope and limits.
 
+Read about the BSD port in the [November 2026 Update](https://pagghiu.github.io/site/blog/2026-11-30-SaneCppLibrariesUpdate.html).
+
 ## Planned
 
 - 🔮 WASM (Emscripten / WASI)

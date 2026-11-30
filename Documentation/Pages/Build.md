@@ -101,6 +101,8 @@ fixture and synthetic libcurl runtime matrix. See `Tests/SCTest/BSD/README.md` f
 | Packages | Pinned Git assets and SHA-256-pinned archive installation; base `ftp`/`fetch` fallback on NetBSD and FreeBSD | Built-in binary toolchain and cross-build installers report an unsupported host. |
 | Serial ports | POSIX pseudoterminal tests | Physical devices remain unverified. |
 
+Read about the BSD port in the [November 2026 Update](https://pagghiu.github.io/site/blog/2026-11-30-SaneCppLibrariesUpdate.html).
+
 # Read a build definition
 
 A small external definition has three jobs: name the target, add its source, and add Sane C++ Libraries.
