@@ -294,6 +294,6 @@ payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 1048		| 2888		| 3936	|
-| Single File | 904		| 3326		| 4230	|
-| Standalone  | 904		| 3326		| 4230	|
+| Library     | 1064		| 2910		| 3974	|
+| Single File | 909		| 3398		| 4307	|
+| Standalone  | 909		| 3398		| 4307	|

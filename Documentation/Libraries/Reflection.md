@@ -97,5 +97,5 @@ payloads.
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
 | Library     | 616		| 0		| 616	|
-| Single File | 930		| 0		| 930	|
-| Standalone  | 930		| 0		| 930	|
+| Single File | 934		| 0		| 934	|
+| Standalone  | 934		| 0		| 934	|

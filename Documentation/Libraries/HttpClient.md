@@ -180,6 +180,6 @@ payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 1717		| 5086		| 6803	|
-| Single File | 2672		| 5212		| 7884	|
-| Standalone  | 2672		| 5212		| 7884	|
+| Library     | 1718		| 5095		| 6813	|
+| Single File | 2712		| 5222		| 7934	|
+| Standalone  | 2712		| 5222		| 7934	|

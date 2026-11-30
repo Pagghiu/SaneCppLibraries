@@ -111,6 +111,6 @@ payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 95		| 295		| 390	|
-| Single File | 404		| 375		| 779	|
-| Standalone  | 404		| 375		| 779	|
+| Library     | 101		| 548		| 649	|
+| Single File | 450		| 626		| 1076	|
+| Standalone  | 450		| 626		| 1076	|

@@ -144,5 +144,5 @@ payloads.
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
 | Library     | 593		| 0		| 593	|
-| Single File | 1045		| 0		| 1045	|
-| Standalone  | 1975		| 0		| 1975	|
+| Single File | 1085		| 0		| 1085	|
+| Standalone  | 2019		| 0		| 2019	|

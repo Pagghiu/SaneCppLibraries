@@ -120,5 +120,5 @@ payloads.
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
 | Library     | 247		| 488		| 735	|
-| Single File | 1424		| 1125		| 2549	|
-| Standalone  | 1424		| 1125		| 2549	|
+| Single File | 1464		| 1125		| 2589	|
+| Standalone  | 1464		| 1125		| 2589	|
