@@ -1,6 +1,6 @@
 # TOOLS-0015 - Separate macOS Build Fixtures from Core CI
 
-Status: Accepted for measured trial
+Status: Superseded by [TOOLS-0029](tools-0029-consolidate-macos-ci-by-configuration.md)
 Date: 2026-10-26
 
 ## Context

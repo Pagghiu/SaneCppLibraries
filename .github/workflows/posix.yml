@@ -28,6 +28,10 @@ on:
   schedule:
     - cron: '0 3 * * 0'
 
+concurrency:
+  group: posix-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   ASAN_OPTIONS: halt_on_error=1
   UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -47,10 +51,6 @@ jobs:
             params: { os: ubuntu-24.04 }
           - config: Release
             params: { os: ubuntu-26.04 }
-          - config: Debug
-            params: { os: macos-latest }
-          - config: Release
-            params: { os: macos-latest }
     runs-on: ${{ matrix.params.os }}
     timeout-minutes: 20
     env:
@@ -79,7 +79,7 @@ jobs:
       run: ./Support/Scripts/CheckStdCppHeaderNoLink.sh
     - name: Restore llvm-mingw cache
       id: llvm-mingw-cache
-      if: matrix.config == 'Release' && matrix.params.os != 'macos-latest'
+      if: matrix.config == 'Release'
       uses: actions/cache/restore@v5
       with:
         path: |
@@ -93,13 +93,12 @@ jobs:
       run:  |
         sudo apt-get update
         sudo apt-get install -y liburing-dev openssl
-      if: startsWith(matrix.params.os, 'ubuntu-')
     - name: Install compiler cache
-      if: matrix.config == 'Release' && startsWith(matrix.params.os, 'ubuntu-')
+      if: matrix.config == 'Release'
       run: sudo apt-get install -y --no-install-recommends ccache
     - name: Restore compiler cache
       id: compiler-cache
-      if: matrix.config == 'Release' && startsWith(matrix.params.os, 'ubuntu-')
+      if: matrix.config == 'Release'
       uses: actions/cache/restore@v5
       with:
         path: _Build/_CompilerCache
@@ -108,7 +107,7 @@ jobs:
           sc-compiler-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.params.os }}-${{ matrix.config }}-
     - name: Set up compiler cache
       id: compiler-cache-setup
-      if: matrix.config == 'Release' && startsWith(matrix.params.os, 'ubuntu-')
+      if: matrix.config == 'Release'
       shell: bash
       run: |
         set -euo pipefail
@@ -128,34 +127,23 @@ jobs:
         echo "$compiler_wrappers" >> "$GITHUB_PATH"
         echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
     - name: Check compiler cache invalidation
-      if: matrix.config == 'Release' && startsWith(matrix.params.os, 'ubuntu-')
+      if: matrix.config == 'Release'
       run: python3 Support/Scripts/CheckCompilerCache.py
-    - name: Install OpenSSL 3
-      run: |
-        HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
-        "$(brew --prefix openssl@3)/bin/openssl" version
-        test -f "$(brew --prefix openssl@3)/lib/libcrypto.3.dylib"
-      if: matrix.params.os == 'macos-latest'
     - name: Generate Single File Libs (Python)
       run: python3 Support/SingleFileLibs/python/amalgamate_single_file_libs.py
-      if: matrix.params.os != 'macos-latest'
     - name: configure SCTest
       run: ./SC.sh build configure SCTest ${{ matrix.config }}
     - name: configure SCSingleFileLibs
       run: ./SC.sh build configure "SCSingleFileLibs:" ${{ matrix.config }}
-      if: matrix.params.os != 'macos-latest'
     - name: compile SCTest
       run: ./SC.sh build compile SCTest ${{ matrix.config }}
-      if: matrix.params.os != 'macos-latest' || matrix.config != 'Release'
     - name: compile SCAsyncExecutionTest
       run: ./SC.sh build compile SCAsyncExecutionTest ${{ matrix.config }}
-      if: matrix.params.os != 'macos-latest'
     - name: compile SCBuildTest
       run: ./SC.sh build compile SCBuildTest ${{ matrix.config }}
-      if: matrix.config == 'Release' && matrix.params.os != 'macos-latest'
+      if: matrix.config == 'Release'
     - name: compile SCSingleFileLibs
       run: ./SC.sh build compile "SCSingleFileLibs:" ${{ matrix.config }}
-      if: matrix.params.os != 'macos-latest'
     - name: compile InteropSTL
       run: ./SC.sh build compile InteropSTL ${{ matrix.config }}
     - name: compile SCStdCppHeaderNoLinkTest
@@ -180,58 +168,19 @@ jobs:
       env:
         CCACHE_DISABLE: 1
         SC_CRYPTOGRAPHY_TEST_REQUIRE_OPENSSL: 1
-      if: matrix.params.os != 'macos-latest' || matrix.config != 'Release'
     - name: test SCAsyncExecutionTest
       env:
         CCACHE_DISABLE: 1
       run: ./SC.sh build run SCAsyncExecutionTest ${{ matrix.config }}
-      if: matrix.params.os != 'macos-latest'
     - name: test SCBuildTest
       env:
         CCACHE_DISABLE: 1
       run: ./SC.sh build run SCBuildTest ${{ matrix.config }}
-      if: matrix.config == 'Release' && matrix.params.os != 'macos-latest'
+      if: matrix.config == 'Release'
     - name: test InteropSTL
       env:
         CCACHE_DISABLE: 1
       run: ./SC.sh build run InteropSTL ${{ matrix.config }}
-    - name: compile SCTest xcode
-      run: |
-        if [[ "${{ github.event_name == 'workflow_dispatch' && inputs.profile-compiles }}" == "true" ]]; then
-          set -o pipefail
-          mkdir -p _Build/_CompileProfiles
-          ./SC.sh build compile SCTest ${{ matrix.config }} xcode 2>&1 | tee _Build/_CompileProfiles/xcode-build.log
-        else
-          ./SC.sh build compile SCTest ${{ matrix.config }} xcode
-        fi
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
-    - name: test SCTest xcode
-      run: |
-        if [[ "${{ github.event_name == 'workflow_dispatch' && inputs.parallel-tests }}" == "true" ]]; then
-          python3 Support/Scripts/RunSCTestShards.py --configuration "${{ matrix.config }}" --generator xcode --compare-serial --timings --output _Build/_TestShards/xcode
-        else
-          python3 Support/Scripts/RunSCTestShards.py --configuration "${{ matrix.config }}" --generator xcode --output _Build/_TestShards/xcode
-        fi
-      env:
-        CCACHE_DISABLE: 1
-        SC_CRYPTOGRAPHY_TEST_REQUIRE_OPENSSL: 1
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
-    - name: Profile Xcode core compiler phases
-      if: github.event_name == 'workflow_dispatch' && inputs.profile-compiles && matrix.params.os == 'macos-latest' && matrix.config == 'Release'
-      run: >-
-        python3 Support/Scripts/ProfileCICompiles.py xcode
-        --build-log _Build/_CompileProfiles/xcode-build.log
-        --intermediate "_Build/_Intermediates/SCTest/macOS-arm64 x86_64-xcode-clang-Release"
-        --output _Build/_CompileProfiles/xcode
-    - name: Upload Xcode compiler profiles
-      if: always() && github.event_name == 'workflow_dispatch' && inputs.profile-compiles && matrix.params.os == 'macos-latest' && matrix.config == 'Release'
-      uses: actions/upload-artifact@v6
-      with:
-        name: compiler-phases-xcode
-        path: |
-          _Build/_CompileProfiles/xcode
-          _Build/_CompileProfiles/xcode-build.log
-        retention-days: 7
     - name: Upload test process evidence
       if: always() && (failure() || (github.event_name == 'workflow_dispatch' && inputs.parallel-tests))
       uses: actions/upload-artifact@v6
@@ -239,26 +188,8 @@ jobs:
         name: test-processes-${{ matrix.params.os }}-${{ matrix.config }}
         path: _Build/_TestShards
         retention-days: 7
-    - name: Print macOS crash reports
-      if: failure() && matrix.params.os == 'macos-latest'
-      shell: bash
-      run: bash Support/Scripts/PrintMacOSCrashReports.sh
-    - name: Save macOS crash diagnostics
-      if: failure() && matrix.params.os == 'macos-latest'
-      uses: actions/upload-artifact@v6
-      with:
-        name: macos-crash-${{ matrix.params.os }}-${{ matrix.config }}-${{ github.run_attempt }}
-        if-no-files-found: ignore
-        retention-days: 7
-        path: |
-          ~/Library/Logs/DiagnosticReports/SC*.ips
-          ~/Library/Logs/DiagnosticReports/SC*.crash
-          _Build/_Outputs/**/SCTest
-          _Build/_Outputs/**/SCTest.dSYM/**
-          _Build/_Outputs/**/SCAsyncExecutionTest
-          _Build/_Outputs/**/SCAsyncExecutionTest.dSYM/**
     - name: Save llvm-mingw cache
-      if: matrix.config == 'Release' && matrix.params.os != 'macos-latest' && always() && steps.llvm-mingw-cache.outputs.cache-hit != 'true' && hashFiles('_Build/_PackagesCache/llvm-mingw/**') != ''
+      if: matrix.config == 'Release' && always() && steps.llvm-mingw-cache.outputs.cache-hit != 'true' && hashFiles('_Build/_PackagesCache/llvm-mingw/**') != ''
       uses: actions/cache/save@v5
       with:
         path: |
@@ -275,18 +206,25 @@ jobs:
         path: _Build/_CompilerCache
         key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
-
-
-  macos-auxiliary:
+  macos:
     if: github.event_name != 'schedule'
+    name: core (${{ matrix.config }}, macos-latest)
     strategy:
+      fail-fast: false
       matrix:
-        config: [Debug, Release]
+        include:
+          - config: Debug
+            build-fixtures: true
+            timeout: 60
+          - config: Release
+            build-fixtures: false
+            timeout: 40
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.timeout }}
     env:
       SC_ASYNC_EXECUTION_STDEXEC_INCLUDE: _Build/_AsyncExecutionStdexec/include
       SC_ASYNC_EXECUTION_STDEXEC_REVISION: 34fa94719f97f49a553811423fa1200172f22a0e
+
     steps:
     - uses: actions/checkout@v5
     - name: Cache stdexec headers
@@ -303,6 +241,86 @@ jobs:
         ref: ${{ env.SC_ASYNC_EXECUTION_STDEXEC_REVISION }}
         path: _Build/_AsyncExecutionStdexec
         persist-credentials: false
+    - name: LibC Compatibility Check
+      run: ./Support/Scripts/CheckLibC.sh
+    - name: Standard C++ Header No Runtime Link Check
+      run: ./Support/Scripts/CheckStdCppHeaderNoLink.sh
+    - name: Install OpenSSL 3
+      run: |
+        HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
+        "$(brew --prefix openssl@3)/bin/openssl" version
+        test -f "$(brew --prefix openssl@3)/lib/libcrypto.3.dylib"
+    - name: configure SCTest
+      run: ./SC.sh build configure SCTest ${{ matrix.config }}
+    - name: compile SCTest
+      run: ./SC.sh build compile SCTest ${{ matrix.config }}
+      if: matrix.config == 'Debug'
+    - name: compile InteropSTL
+      run: ./SC.sh build compile InteropSTL ${{ matrix.config }}
+    - name: compile SCStdCppHeaderNoLinkTest
+      run: ./SC.sh build compile SCStdCppHeaderNoLinkTest ${{ matrix.config }}
+    - name: test Cryptography with ASan and UBSan
+      run: |
+        ./SC.sh build run SCTest Debug -- --test CryptographyTest
+        ./SC.sh build run SCTest Debug -- --test CryptographyOpenSSLTest
+        ./SC.sh build run SCTest Debug -- --test CryptographyAsyncStreamsTest
+        ./SC.sh build run SCTest Debug -- --test CryptographyTransformStreamsTest
+      env:
+        CCACHE_DISABLE: 1
+        SC_CRYPTOGRAPHY_TEST_REQUIRE_OPENSSL: 1
+      if: matrix.config == 'Debug'
+    - name: test SCTest
+      run: |
+        if [[ "${{ github.event_name == 'workflow_dispatch' && inputs.parallel-tests }}" == "true" ]]; then
+          python3 Support/Scripts/RunSCTestShards.py --configuration "${{ matrix.config }}" --compare-serial --timings --output _Build/_TestShards/native
+        else
+          python3 Support/Scripts/RunSCTestShards.py --configuration "${{ matrix.config }}" --output _Build/_TestShards/native
+        fi
+      env:
+        CCACHE_DISABLE: 1
+        SC_CRYPTOGRAPHY_TEST_REQUIRE_OPENSSL: 1
+      if: matrix.config == 'Debug'
+    - name: test InteropSTL
+      env:
+        CCACHE_DISABLE: 1
+      run: ./SC.sh build run InteropSTL ${{ matrix.config }}
+    - name: compile SCTest xcode
+      run: |
+        if [[ "${{ github.event_name == 'workflow_dispatch' && inputs.profile-compiles }}" == "true" ]]; then
+          set -o pipefail
+          mkdir -p _Build/_CompileProfiles
+          ./SC.sh build compile SCTest ${{ matrix.config }} xcode 2>&1 | tee _Build/_CompileProfiles/xcode-build.log
+        else
+          ./SC.sh build compile SCTest ${{ matrix.config }} xcode
+        fi
+      if: matrix.config == 'Release'
+    - name: test SCTest xcode
+      run: |
+        if [[ "${{ github.event_name == 'workflow_dispatch' && inputs.parallel-tests }}" == "true" ]]; then
+          python3 Support/Scripts/RunSCTestShards.py --configuration "${{ matrix.config }}" --generator xcode --compare-serial --timings --output _Build/_TestShards/xcode
+        else
+          python3 Support/Scripts/RunSCTestShards.py --configuration "${{ matrix.config }}" --generator xcode --output _Build/_TestShards/xcode
+        fi
+      env:
+        CCACHE_DISABLE: 1
+        SC_CRYPTOGRAPHY_TEST_REQUIRE_OPENSSL: 1
+      if: matrix.config == 'Release'
+    - name: Profile Xcode core compiler phases
+      if: github.event_name == 'workflow_dispatch' && inputs.profile-compiles && matrix.config == 'Release'
+      run: >-
+        python3 Support/Scripts/ProfileCICompiles.py xcode
+        --build-log _Build/_CompileProfiles/xcode-build.log
+        --intermediate "_Build/_Intermediates/SCTest/macOS-arm64 x86_64-xcode-clang-Release"
+        --output _Build/_CompileProfiles/xcode
+    - name: Upload Xcode compiler profiles
+      if: always() && github.event_name == 'workflow_dispatch' && inputs.profile-compiles && matrix.config == 'Release'
+      uses: actions/upload-artifact@v6
+      with:
+        name: compiler-phases-xcode
+        path: |
+          _Build/_CompileProfiles/xcode
+          _Build/_CompileProfiles/xcode-build.log
+        retention-days: 7
     - name: Generate Single File Libs (Python)
       run: python3 Support/SingleFileLibs/python/amalgamate_single_file_libs.py
     - name: configure SCSingleFileLibs
@@ -315,36 +333,36 @@ jobs:
       env:
         CCACHE_DISABLE: 1
       run: ./SC.sh build run SCAsyncExecutionTest ${{ matrix.config }}
+    - name: Upload test process evidence
+      if: always() && (failure() || (github.event_name == 'workflow_dispatch' && inputs.parallel-tests))
+      uses: actions/upload-artifact@v6
+      with:
+        name: test-processes-macos-latest-${{ matrix.config }}
+        path: _Build/_TestShards
+        retention-days: 7
     - name: Print macOS crash reports
       if: failure()
+      shell: bash
       run: bash Support/Scripts/PrintMacOSCrashReports.sh
-    - name: Save macOS auxiliary crash diagnostics
+    - name: Save macOS crash diagnostics
       if: failure()
       uses: actions/upload-artifact@v6
       with:
-        name: macos-auxiliary-crash-${{ matrix.config }}-${{ github.run_attempt }}
+        name: macos-crash-macos-latest-${{ matrix.config }}-${{ github.run_attempt }}
         if-no-files-found: ignore
         retention-days: 7
         path: |
           ~/Library/Logs/DiagnosticReports/SC*.ips
           ~/Library/Logs/DiagnosticReports/SC*.crash
+          _Build/_Outputs/**/SCTest
+          _Build/_Outputs/**/SCTest.dSYM/**
           _Build/_Outputs/**/SCAsyncExecutionTest
           _Build/_Outputs/**/SCAsyncExecutionTest.dSYM/**
 
-  macos-build-fixtures:
-    if: github.event_name != 'schedule'
-    strategy:
-      matrix:
-        config: [ Release ]
-        params: [ { os: macos-latest } ]
-    runs-on: ${{ matrix.params.os }}
-    timeout-minutes: 20
-
-    steps:
-    - uses: actions/checkout@v5
+    # Run the Release fixtures on the runner with the shorter Debug suite.
     - name: Restore llvm-mingw cache
       id: llvm-mingw-cache
-      if: matrix.config == 'Release'
+      if: matrix.build-fixtures
       uses: actions/cache/restore@v5
       with:
         path: |
@@ -356,7 +374,7 @@ jobs:
           sc-packages-posix-llvm-mingw-v2-${{ runner.os }}-${{ runner.arch }}-
     - name: Restore LLVM package cache
       id: llvm-cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
+      if: matrix.build-fixtures
       uses: actions/cache/restore@v5
       with:
         path: |
@@ -368,11 +386,11 @@ jobs:
           sc-packages-posix-llvm-v3-${{ runner.os }}-${{ runner.arch }}-
           sc-packages-posix-llvm-v2-${{ runner.os }}-${{ runner.arch }}-
     - name: Prune restored LLVM package cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
+      if: matrix.build-fixtures
       run: ./Support/Scripts/PruneLLVMPackageCache.sh .
     - name: Restore Linux glibc x86_64 sysroot cache
       id: linux_sysroot_glibc_x64_cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
+      if: matrix.build-fixtures
       uses: actions/cache/restore@v5
       with:
         path: |
@@ -385,7 +403,7 @@ jobs:
           sc-packages-posix-linux-sysroot-glibc-x86_64-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Restore Linux glibc arm64 sysroot cache
       id: linux_sysroot_glibc_arm64_cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
+      if: matrix.build-fixtures
       uses: actions/cache/restore@v5
       with:
         path: |
@@ -398,7 +416,7 @@ jobs:
           sc-packages-posix-linux-sysroot-glibc-arm64-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Restore Linux musl x86_64 sysroot cache
       id: linux_sysroot_musl_x64_cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
+      if: matrix.build-fixtures
       uses: actions/cache/restore@v5
       with:
         path: |
@@ -411,7 +429,7 @@ jobs:
           sc-packages-posix-linux-sysroot-musl-x86_64-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Restore Linux musl arm64 sysroot cache
       id: linux_sysroot_musl_arm64_cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
+      if: matrix.build-fixtures
       uses: actions/cache/restore@v5
       with:
         path: |
@@ -424,7 +442,7 @@ jobs:
           sc-packages-posix-linux-sysroot-musl-arm64-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Restore legacy Linux sysroot cache
       id: linux_sysroot_legacy_cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release' && (steps.linux_sysroot_glibc_x64_cache.outputs.cache-hit != 'true' || steps.linux_sysroot_glibc_arm64_cache.outputs.cache-hit != 'true' || steps.linux_sysroot_musl_x64_cache.outputs.cache-hit != 'true' || steps.linux_sysroot_musl_arm64_cache.outputs.cache-hit != 'true')
+      if: matrix.build-fixtures && (steps.linux_sysroot_glibc_x64_cache.outputs.cache-hit != 'true' || steps.linux_sysroot_glibc_arm64_cache.outputs.cache-hit != 'true' || steps.linux_sysroot_musl_x64_cache.outputs.cache-hit != 'true' || steps.linux_sysroot_musl_arm64_cache.outputs.cache-hit != 'true')
       uses: actions/cache/restore@v5
       with:
         path: |
@@ -443,7 +461,7 @@ jobs:
         else
           echo "available=false" >> "$GITHUB_OUTPUT"
         fi
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
+      if: matrix.build-fixtures
     - name: Check restored macOS cross packages
       id: macos-cross-packages
       shell: bash
@@ -484,18 +502,18 @@ jobs:
         else
           echo "linux-sysroots-installed=false" >> "$GITHUB_OUTPUT"
         fi
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
+      if: matrix.build-fixtures
     - name: Warm macOS LLVM package
       run: |
         ./SC.sh package install llvm
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release' && steps.macos-cross-packages.outputs.llvm-installed != 'true'
+      if: matrix.build-fixtures && steps.macos-cross-packages.outputs.llvm-installed != 'true'
     - name: Warm macOS Linux sysroot packages
       run: |
         ./SC.sh package install linux-sysroot-glibc-x86_64
         ./SC.sh package install linux-sysroot-glibc-arm64
         ./SC.sh package install linux-sysroot-musl-x86_64
         ./SC.sh package install linux-sysroot-musl-arm64
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release' && steps.macos-cross-packages.outputs.linux-sysroots-installed != 'true'
+      if: matrix.build-fixtures && steps.macos-cross-packages.outputs.linux-sysroots-installed != 'true'
     - name: Verify macOS cross package receipts
       run: |
         ./SC.sh package verify llvm
@@ -504,30 +522,30 @@ jobs:
         ./SC.sh package verify linux-sysroot-musl-x86_64
         ./SC.sh package verify linux-sysroot-musl-arm64
         ./SC.sh package lock
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release'
+      if: matrix.build-fixtures
     - name: compile SCBuildTest
-      run: ./SC.sh build compile SCBuildTest ${{ matrix.config }}
-      if: matrix.config == 'Release'
+      run: ./SC.sh build compile SCBuildTest Release
+      if: matrix.build-fixtures
     - name: test SCBuildTest
       env:
         CCACHE_DISABLE: 1
-      run: ./SC.sh build run SCBuildTest ${{ matrix.config }}
-      if: matrix.config == 'Release'
+      run: ./SC.sh build run SCBuildTest Release
+      if: matrix.build-fixtures
     - name: test SCBuildTest real QEMU Linux target profiles
-      run: ./SC.sh build run SCBuildTest ${{ matrix.config }} -- --test SCBuildTest --test-section "native backend smoke-runs Linux target profiles through real qemu on macOS"
+      run: ./SC.sh build run SCBuildTest Release -- --test SCBuildTest --test-section "native backend smoke-runs Linux target profiles through real qemu on macOS"
       env:
         CCACHE_DISABLE: 1
         SC_BUILD_REQUIRE_REAL_QEMU: 1
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release' && steps.qemu-user-runners.outputs.available == 'true'
-    - name: Print macOS crash reports
-      if: failure() && matrix.params.os == 'macos-latest'
+      if: matrix.build-fixtures && steps.qemu-user-runners.outputs.available == 'true'
+    - name: Print macOS fixture crash reports
+      if: failure() && matrix.build-fixtures && steps.llvm-mingw-cache.outcome != 'skipped'
       shell: bash
       run: bash Support/Scripts/PrintMacOSCrashReports.sh
-    - name: Save macOS crash diagnostics
-      if: failure() && matrix.params.os == 'macos-latest'
+    - name: Save macOS fixture crash diagnostics
+      if: failure() && matrix.build-fixtures && steps.llvm-mingw-cache.outcome != 'skipped'
       uses: actions/upload-artifact@v6
       with:
-        name: macos-fixtures-crash-${{ matrix.params.os }}-${{ matrix.config }}-${{ github.run_attempt }}
+        name: macos-fixtures-crash-macos-latest-Release-${{ github.run_attempt }}
         if-no-files-found: ignore
         retention-days: 7
         path: |
@@ -536,7 +554,7 @@ jobs:
           _Build/_Outputs/**/SCBuildTest
           _Build/_Outputs/**/SCBuildTest.dSYM/**
     - name: Save llvm-mingw cache
-      if: matrix.config == 'Release' && always() && steps.llvm-mingw-cache.outputs.cache-hit != 'true' && hashFiles('_Build/_PackagesCache/llvm-mingw/**') != ''
+      if: matrix.build-fixtures && always() && steps.llvm-mingw-cache.outputs.cache-primary-key != '' && steps.llvm-mingw-cache.outputs.cache-hit != 'true' && hashFiles('_Build/_PackagesCache/llvm-mingw/**') != ''
       uses: actions/cache/save@v5
       with:
         path: |
@@ -544,7 +562,7 @@ jobs:
           _Build/_Packages/llvm-mingw_*
         key: ${{ steps.llvm-mingw-cache.outputs.cache-primary-key }}
     - name: Save LLVM package cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release' && always() && steps.llvm-cache.outputs.cache-hit != 'true' && hashFiles('_Build/_PackagesCache/llvm/**') != ''
+      if: matrix.build-fixtures && always() && steps.llvm-cache.outputs.cache-primary-key != '' && steps.llvm-cache.outputs.cache-hit != 'true' && hashFiles('_Build/_PackagesCache/llvm/**') != ''
       uses: actions/cache/save@v5
       with:
         path: |
@@ -552,7 +570,7 @@ jobs:
           _Build/_Packages/llvm_*
         key: ${{ steps.llvm-cache.outputs.cache-primary-key }}
     - name: Save Linux glibc x86_64 sysroot cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release' && always() && steps.linux_sysroot_glibc_x64_cache.outputs.cache-hit != 'true' && hashFiles('_Build/_Packages/linux-sysroot_glibc_x86_64/sc-package-receipt.json') != ''
+      if: matrix.build-fixtures && always() && steps.linux_sysroot_glibc_x64_cache.outputs.cache-primary-key != '' && steps.linux_sysroot_glibc_x64_cache.outputs.cache-hit != 'true' && hashFiles('_Build/_Packages/linux-sysroot_glibc_x86_64/sc-package-receipt.json') != ''
       uses: actions/cache/save@v5
       with:
         path: |
@@ -562,7 +580,7 @@ jobs:
           _Build/_Packages/linux-sysroot_glibc_x86_64
         key: ${{ steps.linux_sysroot_glibc_x64_cache.outputs.cache-primary-key }}
     - name: Save Linux glibc arm64 sysroot cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release' && always() && steps.linux_sysroot_glibc_arm64_cache.outputs.cache-hit != 'true' && hashFiles('_Build/_Packages/linux-sysroot_glibc_arm64/sc-package-receipt.json') != ''
+      if: matrix.build-fixtures && always() && steps.linux_sysroot_glibc_arm64_cache.outputs.cache-primary-key != '' && steps.linux_sysroot_glibc_arm64_cache.outputs.cache-hit != 'true' && hashFiles('_Build/_Packages/linux-sysroot_glibc_arm64/sc-package-receipt.json') != ''
       uses: actions/cache/save@v5
       with:
         path: |
@@ -572,7 +590,7 @@ jobs:
           _Build/_Packages/linux-sysroot_glibc_arm64
         key: ${{ steps.linux_sysroot_glibc_arm64_cache.outputs.cache-primary-key }}
     - name: Save Linux musl x86_64 sysroot cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release' && always() && steps.linux_sysroot_musl_x64_cache.outputs.cache-hit != 'true' && hashFiles('_Build/_Packages/linux-sysroot_musl_x86_64/sc-package-receipt.json') != ''
+      if: matrix.build-fixtures && always() && steps.linux_sysroot_musl_x64_cache.outputs.cache-primary-key != '' && steps.linux_sysroot_musl_x64_cache.outputs.cache-hit != 'true' && hashFiles('_Build/_Packages/linux-sysroot_musl_x86_64/sc-package-receipt.json') != ''
       uses: actions/cache/save@v5
       with:
         path: |
@@ -582,7 +600,7 @@ jobs:
           _Build/_Packages/linux-sysroot_musl_x86_64
         key: ${{ steps.linux_sysroot_musl_x64_cache.outputs.cache-primary-key }}
     - name: Save Linux musl arm64 sysroot cache
-      if: matrix.params.os == 'macos-latest' && matrix.config == 'Release' && always() && steps.linux_sysroot_musl_arm64_cache.outputs.cache-hit != 'true' && hashFiles('_Build/_Packages/linux-sysroot_musl_arm64/sc-package-receipt.json') != ''
+      if: matrix.build-fixtures && always() && steps.linux_sysroot_musl_arm64_cache.outputs.cache-primary-key != '' && steps.linux_sysroot_musl_arm64_cache.outputs.cache-hit != 'true' && hashFiles('_Build/_Packages/linux-sysroot_musl_arm64/sc-package-receipt.json') != ''
       uses: actions/cache/save@v5
       with:
         path: |
@@ -591,17 +609,11 @@ jobs:
           _Build/_PackagesCache/linux-sysroot/downloads/musl-arm64
           _Build/_Packages/linux-sysroot_musl_arm64
         key: ${{ steps.linux_sysroot_musl_arm64_cache.outputs.cache-primary-key }}
-    # - name: install gdb
-    #   run: sudo apt install -y gdb
-    # - name: test in gdb
-    #   run: gdb --batch -ex "run" -ex "quit" --args _Build/_Outputs/linux-x86_64-make-gcc-Debug/SCTest
-    # - name: test in lldb
-    #   run: lldb -o "run" -o "quit" -- _Build/_Outputs/macOS-x86_64-make-clang-Debug/SCTest
 
-  # Preserve the original required check names over both workload groups.
+  # Preserve the original required check names over the Linux and macOS workloads.
   build:
     if: always() && github.event_name != 'schedule'
-    needs: [core, macos-auxiliary, macos-build-fixtures]
+    needs: [core, macos]
     strategy:
       matrix:
         include:

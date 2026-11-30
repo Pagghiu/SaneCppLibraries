@@ -1,6 +1,6 @@
 # TOOLS-0023 - Run macOS Auxiliary Checks Independently
 
-Status: Accepted
+Status: Superseded by [TOOLS-0029](tools-0029-consolidate-macos-ci-by-configuration.md)
 Date: 2026-10-29
 
 ## Context
