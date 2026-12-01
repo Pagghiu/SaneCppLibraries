@@ -32,7 +32,8 @@ struct VisualStudioPathFinder
             return ResultPlugin(PluginError::CompilerNotFound, PluginErrorDetail::CompilerFindConfiguration);
 
         StringPath output;
-        SC_TRY(Process().exec({vsWherePath, "-prerelease", "-latest", "-property", "installationPath"}, output));
+        SC_TRY(Process().exec(
+            {vsWherePath, "-prerelease", "-latest", "-products", "*", "-property", "installationPath"}, output));
 
         if (not vsPath.assign(PluginString::trimEndNewLines(output.view())))
             return ResultPlugin(PluginError::PathCapacityExceeded, PluginErrorDetail::PathAssign);
@@ -49,7 +50,7 @@ struct VisualStudioPathFinder
             return ResultPlugin(PluginError::CompilerNotFound, PluginErrorDetail::CompilerFindConfiguration);
         char       outputStorage[MAX_PATH * 2 + 1];
         Span<char> output = {outputStorage};
-        SC_TRY(Process().exec({vsWherePath, "-prerelease", "-property", "installationPath"}, output));
+        SC_TRY(Process().exec({vsWherePath, "-prerelease", "-products", "*", "-property", "installationPath"}, output));
 
         return parsePaths(output, vsPaths);
     }
