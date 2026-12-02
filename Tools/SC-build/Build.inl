@@ -440,6 +440,7 @@ static constexpr SC::StringView ALL_SC_EXPORT_LIBRARIES[] = {
     "Testing",
     "Threading",
     "Time",
+    "Tls",
 };
 } // namespace
 

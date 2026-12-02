@@ -42,7 +42,8 @@ INPUT                  = ../../_Build/_Dependencies/Dependencies.md \
                          ../../Libraries/Strings \
                          ../../Libraries/Testing \
                          ../../Libraries/Threading \
-                         ../../Libraries/Time
+                         ../../Libraries/Time \
+                         ../../Libraries/Tls
 EXAMPLE_PATH           = ../../
 FILE_PATTERNS          = *.h *.md
 RECURSIVE              = NO

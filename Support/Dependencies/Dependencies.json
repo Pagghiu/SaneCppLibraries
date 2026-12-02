@@ -239,5 +239,16 @@
         "direct_dependencies": [],
         "minimal_dependencies": [],
         "all_dependencies": []
+    },
+    "Tls": {
+        "direct_dependencies": [
+            "AsyncStreams"
+        ],
+        "minimal_dependencies": [
+            "AsyncStreams"
+        ],
+        "all_dependencies": [
+            "AsyncStreams"
+        ]
     }
 }

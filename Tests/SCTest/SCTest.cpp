@@ -1,6 +1,11 @@
 // Copyright (c) Stefano Cristiano
 // SPDX-License-Identifier: MIT
 
+#if defined(_MSC_VER)
+// Fixed-storage integration fixtures can exceed Windows' 1 MiB executable stack reserve in Debug builds.
+#pragma comment(linker, "/STACK:16777216")
+#endif
+
 namespace SC
 {
 struct TestReport;
@@ -81,6 +86,9 @@ void runHttpStressTest(TestReport& report);
 // HttpClient
 void runHttpClientTest(TestReport& report);
 void runHttpClientThreadingTest(TestReport& report);
+
+// Tls
+void runTlsTest(TestReport& report);
 
 // Plugin
 void runPluginTest(TestReport& report);
@@ -496,6 +504,9 @@ int main(int argc, const char* argv[])
     // HttpClient tests
     SC_RUN_TEST(runHttpClientTest);
     SC_RUN_TEST(runHttpClientThreadingTest);
+
+    // Tls tests
+    runTlsTest(report);
 
     // Plugin tests
     SC_RUN_TEST(runPluginDynamicLibraryTest);

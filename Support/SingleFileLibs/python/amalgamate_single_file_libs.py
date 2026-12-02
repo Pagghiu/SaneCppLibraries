@@ -227,6 +227,9 @@ def _process_file_recursively(file_path, processed_files, root_dir, current_libr
         print(f"Error processing file {file_path}: {e}")
         return "" # Return empty string on error
     file_content = file_content.rstrip() + '\n\n'
+    # Definition lists expand once per inclusion. Keep the recursion guard while visiting the file.
+    if normalized_file_path.endswith('.def.inl'):
+        processed_files.remove(normalized_file_path)
     return file_content
 
 def amalgamate_files_recursively(library_files, order_list, root_dir, library_name, processed_files, authors_info,

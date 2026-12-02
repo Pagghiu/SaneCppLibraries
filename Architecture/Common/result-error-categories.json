@@ -149,6 +149,12 @@
       "status": "experimental",
       "declaration": "Extra/Experimental/AsyncExecution/AsyncExecutionError.h",
       "constant": "AsyncExecutionResultCategory"
+    },
+    {
+      "value": 24,
+      "owner": "Tls",
+      "declaration": "Libraries/Tls/TlsError.h",
+      "constant": "TlsResultCategory"
     }
   ]
 }

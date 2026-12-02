@@ -44,3 +44,4 @@ generation and standalone amalgamation must continue to show no Http dependency 
 
 - [HTTP-0001 - Keep HTTP on caller-provided async connection storage](http-0001-keep-http-on-caller-provided-async-connection-storage.md)
 - [HTTP-0004 - Keep transport concerns in HttpAsyncClient](http-0004-keep-transport-concerns-in-httpasyncclient-outside-message-types.md)
+- [TLS-0007 - Use Network.framework as a transport-owned provider](../Tls/tls-0007-use-network-framework-as-a-transport-owned-provider.md)

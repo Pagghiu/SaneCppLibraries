@@ -161,6 +161,8 @@ async function processFileRecursively({ path, processedSet, ctx, targetLibrary, 
 
     content += line + eol;
   }
+  // Definition lists expand once per inclusion. Keep the recursion guard while visiting the file.
+  if (normalizedPath.endsWith('.def.inl')) processedSet.delete(normalizedPath);
   // Match Python: trim trailing whitespace and append exactly two newlines
   content = content.replace(/\s+$/, '') + eol + eol;
   return content;

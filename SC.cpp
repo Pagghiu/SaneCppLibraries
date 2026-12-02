@@ -38,3 +38,5 @@
 #include "Libraries/Threading/ThreadPool.cpp"
 #include "Libraries/Threading/Threading.cpp"
 #include "Libraries/Time/Time.cpp"
+#include "Libraries/Tls/Tls.cpp"
+#include "Libraries/Tls/TlsAsyncStreams.cpp"
