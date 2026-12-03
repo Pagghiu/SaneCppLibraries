@@ -1,0 +1,202 @@
+# Basic HTTPS Server
+
+A fixed-storage HTTP/1.1 server using OS TLS on Windows/macOS and a runtime-loaded
+provider on Linux. It returns exactly `Hello over HTTPS\n`, has four connection
+slots, and stops naturally after 30 seconds. `--seconds` accepts 1 through 3600.
+At that deadline it stops accepting work and cancels remaining connections before
+draining local teardown. It is not a production graceful-drain or certificate
+management service.
+
+| Platform | TLS implementation | Identity supplied by you |
+| --- | --- | --- |
+| Windows | Schannel, TLS 1.2 | Existing CurrentUser Microsoft Software KSP RSA signing key, DER leaf and optional DER intermediate |
+| macOS 15+ | Secure Transport, TLS 1.2 | PKCS#12 file, imported into memory only |
+| Linux | GnuTLS or OpenSSL 3, TLS 1.2 default or explicit TLS 1.3-only | PEM certificate chain and unencrypted PEM private key |
+
+The example defaults to TLS 1.2 for a common native-platform baseline. Select
+`--tls-version 1.3` for an exact TLS 1.3-only policy on a supported provider.
+It never falls back to TLS 1.2. Native Windows and macOS reject it. Schannel
+TLS 1.3 is deferred after an independently reproduced KeyUpdate ordering failure
+on the tested Windows builds. The native Windows/macOS paths need no external TLS
+library, provider headers, `.mm` source or TLS link flags.
+
+## Build
+
+Run from the repository root:
+
+```sh
+./SC.sh build configure BasicHttpsServer
+./SC.sh build compile BasicHttpsServer Debug
+./SC.sh build run BasicHttpsServer Debug -- --help
+```
+
+Use `SC.bat` instead of `./SC.sh` on Windows. Replace `Debug` with `Release` to
+build and run that configuration. `build run` is not a replacement for compiling.
+
+## Linux
+
+Provide your server's PEM chain and private key. At runtime the library tries
+`libgnutls.so.30`, then OpenSSL 3 (`libssl.so.3` and `libcrypto.so.3`). A minimal
+distribution may not install either: setup then reports an error. No provider is
+downloaded or built by this example.
+
+```sh
+./SC.sh build run BasicHttpsServer Debug -- \
+  --certificate certificate.pem --private-key private-key.pem --seconds 30
+```
+
+Use `--backend gnutls` or `--backend openssl` to require a particular installed
+provider. There is no fallback to a different provider for those explicit choices.
+
+For TLS 1.3 only, add `--tls-version 1.3`. For example:
+
+```sh
+./SC.sh build run BasicHttpsServer Debug -- --tls-version 1.3 --backend gnutls \
+  --certificate certificate.pem --private-key private-key.pem --seconds 30
+curl --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert trusted-root.pem https://localhost:8443/
+```
+
+Each request prints the selected backend, negotiated protocol and available cipher
+name. The HTTP response body remains unchanged. To run the bounded independent
+profile check on Linux with your existing test files:
+
+```sh
+sh Support/Scripts/CheckBasicHttpsTls13.sh Debug gnutls certificate.pem private-key.pem trusted-root.pem
+```
+
+Repeat with `openssl` and `Release` as appropriate. The check preserves its logs
+under `_Build/Validation`, verifies TLS 1.3 requests around a rejected TLS 1.2
+request, and waits for natural server shutdown. It does not generate or modify
+identity files. Set `SC_HTTPS_BASIC_TLS13_PORT` when isolating parallel runs.
+
+For an isolated localhost demonstration, these optional tooling commands generate
+test files only. They do not install certificates or change system trust:
+
+```sh
+umask 077
+mkdir -p _Build/BasicHttpsServerDemo
+openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+  -keyout _Build/BasicHttpsServerDemo/key.pem \
+  -out _Build/BasicHttpsServerDemo/certificate.pem
+./SC.sh build run BasicHttpsServer Debug -- \
+  --certificate _Build/BasicHttpsServerDemo/certificate.pem \
+  --private-key _Build/BasicHttpsServerDemo/key.pem --seconds 30
+```
+
+Do not deploy this short-lived, self-signed test identity as a public service.
+
+## macOS 15+
+
+Use a PKCS#12 identity from your certificate tooling. The password comes from an
+environment variable rather than a command-line argument:
+
+```sh
+export SC_HTTPS_IDENTITY_PASSWORD='your-identity-password'
+./SC.sh build run BasicHttpsServer Debug -- --identity identity.p12 --seconds 30
+unset SC_HTTPS_IDENTITY_PASSWORD
+```
+
+For the localhost test files above, package the identity with:
+
+```sh
+export SC_HTTPS_IDENTITY_PASSWORD='local-test-only'
+openssl pkcs12 -export \
+  -in _Build/BasicHttpsServerDemo/certificate.pem \
+  -inkey _Build/BasicHttpsServerDemo/key.pem \
+  -name BasicHttpsServerDemo -passout env:SC_HTTPS_IDENTITY_PASSWORD \
+  -out _Build/BasicHttpsServerDemo/identity.p12
+./SC.sh build run BasicHttpsServer Debug -- \
+  --identity _Build/BasicHttpsServerDemo/identity.p12 --seconds 30
+unset SC_HTTPS_IDENTITY_PASSWORD
+```
+
+The OpenSSL command is optional certificate packaging tooling, not a dependency
+of the running macOS server. The example explicitly selects Secure Transport;
+it does not fall back to external TLS dylibs. It requires the memory-only import
+API and must not add the identity to a persistent keychain or request signing UI.
+Treat an unexpected prompt as a failure to investigate, not a request to grant
+blanket key access. Older native macOS configurations are outside this Draft.
+
+## Windows
+
+Your operator/provisioner supplies `leaf.der`, optional `intermediate.der`, and the
+persisted CNG key's **KeyName**, not its UniqueName. The matching RSA signing key
+must already exist in the current user's loaded profile, use Microsoft Software
+Key Storage Provider, have at least 2048 bits, and be accessible without UI.
+SC does not provision, import, delete or change permissions on this key.
+
+```powershell
+.\SC.bat build configure BasicHttpsServer
+.\SC.bat build compile BasicHttpsServer Debug
+.\SC.bat build run BasicHttpsServer Debug -- --certificate C:\certs\leaf.der `
+  --intermediate C:\certs\intermediate.der --key-name 'existing-key-name' --seconds 30
+```
+
+Omit `--intermediate` for a directly trusted leaf. The example accepts one
+intermediate; the full library API accepts up to four. PEM and PKCS#12 are not
+Windows server identity inputs. LocalMachine keys, services and other KSPs are
+outside this Draft's validated scope.
+
+If your operator has already associated the key with a certificate in
+`Cert:\CurrentUser\My`, this read/export recipe can obtain its name and public DER.
+Replace the thumbprint. This opens the existing private-key object to read its
+properties, but does not provision a key, sign data or export private material.
+The existing key must also be accessible to this tooling without UI:
+
+```powershell
+$certificate = Get-Item 'Cert:\CurrentUser\My\YOUR_CERTIFICATE_THUMBPRINT'
+$rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certificate)
+try {
+    if ($rsa -isnot [System.Security.Cryptography.RSACng] -or
+        $rsa.Key.IsMachineKey -or $rsa.Key.IsEphemeral -or $rsa.KeySize -lt 2048 -or
+        $rsa.Key.Provider.Provider -ne 'Microsoft Software Key Storage Provider' -or
+        ($rsa.Key.KeyUsage -band [System.Security.Cryptography.CngKeyUsages]::Signing) -eq 0) {
+        throw 'A persisted CurrentUser software-KSP RSA signing key is required'
+    }
+    $keyName = $rsa.Key.KeyName
+    [IO.File]::WriteAllBytes("$PWD\leaf.der", $certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+} finally {
+    if ($null -ne $rsa) { $rsa.Dispose() }
+}
+.\SC.bat build run BasicHttpsServer Debug -- --certificate "$PWD\leaf.der" --key-name $keyName --seconds 30
+```
+
+The recipe uses the documented [RSA certificate accessor](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.rsacertificateextensions.getrsaprivatekey?view=netframework-4.8.1)
+and [CNG key properties](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.cngkey?view=netframework-4.8.1).
+Keep the certificate/key available until all borrowing servers have stopped.
+This is not permission to create, delete or replace an unrelated credential.
+
+## Verify And Stop
+
+In a second terminal, an independent curl client with PEM CA support can verify a
+localhost test identity without installing a global root:
+
+```sh
+curl --noproxy '*' --cacert _Build/BasicHttpsServerDemo/certificate.pem https://localhost:8443/
+```
+
+For an issued identity use its trusted root bundle instead. The URL hostname must
+match the certificate. Do not use `-k`/`--insecure` or disable revocation checks to
+hide a trust failure. Native clients may apply additional platform trust policies.
+
+To test from another machine, choose a specific reachable listening address with
+`--interface` and use curl's `--resolve localhost:8443:SERVER_ADDRESS` for the
+localhost fixture. This does not change DNS or trust stores. Choose a free `--port`
+when running multiple instances.
+
+The server exits naturally after `--seconds` and prints request/peer-error counts.
+Plain HTTP on the TLS port and rejected TLS peers may increment peer errors; a
+subsequent valid request should still work. No stdin or signal handler is needed.
+Keep test files private, retain them until the server exits, then remove only your
+own temporary files. The Windows persisted key remains the operator's property.
+
+## Limits And Maintenance
+
+Identity file storage is bounded: Windows 16 KiB per DER certificate, macOS 64 KiB
+PKCS#12, Linux 32 KiB PEM chain and 16 KiB PEM key. Oversized files fail instead
+of being truncated. The library's own per-certificate limits still apply.
+There are no uploads, routing, certificate issuance/reload, HTTP/2 or proxy features.
+
+Further reading in the repository: `Documentation/Libraries/Tls.md`,
+`Documentation/Libraries/Https.md`, and `Documentation/Pages/TlsHttpsDraftPolicy.md`.

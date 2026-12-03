@@ -13,5 +13,7 @@ if [ "$(uname -s)" = "Linux" ]; then
 else
     echo "Skipping the OpenSSL3 stream corpus: it is mandatory on Linux and not applicable on $(uname -s)."
 fi
+./SC.sh build run SCTest "$CONFIGURATION" -- \
+    --test "HttpsTest" --test-section "URL authority mutation corpus"
 
-echo "Applicable TLS boundary mutation targets passed ($CONFIGURATION)."
+echo "Applicable TLS and HTTPS boundary mutation targets passed ($CONFIGURATION)."

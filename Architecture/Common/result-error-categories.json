@@ -155,6 +155,12 @@
       "owner": "Tls",
       "declaration": "Libraries/Tls/TlsError.h",
       "constant": "TlsResultCategory"
+    },
+    {
+      "value": 25,
+      "owner": "Https",
+      "declaration": "Libraries/Https/HttpsError.h",
+      "constant": "HttpsResultCategory"
     }
   ]
 }

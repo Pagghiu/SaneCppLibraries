@@ -1,0 +1,402 @@
+@page library_https Https
+
+@brief 🟥 Build HTTP/1.1 clients and servers over TLS
+
+[TOC]
+
+`Https` adds encrypted, authenticated connections to the SC [Http](@ref library_http) client and server.
+Use it to serve an HTTPS endpoint or make `https://` requests while keeping Http's request/response API,
+asynchronous streams, and caller-owned connection storage.
+
+For example, an application can expose a small HTTPS service with four connection slots, handle each request
+with `HttpConnection`, and send a response with `sendText()`. Https handles the TLS connection underneath;
+your request handler continues to work with HTTP messages.
+
+The API is 🟥 **Draft**, with a bounded support scope covering Windows, macOS 15+, and Linux. Start with the
+example below; the platform requirements and detailed ownership rules follow the tutorials.
+
+# How it works
+
+An HTTPS connection carries ordinary HTTP messages inside a TLS session. The three libraries divide that work:
+
+| Layer | What it does |
+| --- | --- |
+| Your application | Chooses requests, handles endpoints, and produces or consumes bodies |
+| [Http](@ref library_http) | Parses and writes HTTP/1.1 messages and manages TCP connections |
+| `Https` | Attaches TLS to an Http client or server and delays HTTP until the handshake succeeds |
+| [Tls](@ref library_tls) | Authenticates the peer and encrypts/decrypts bytes using an OS or runtime provider |
+
+On a client, Https takes the server name from the URL and verifies its certificate. On a server, you supply a
+certificate and access to its matching private key. A certificate identifies the server; the client must trust its
+issuer and the certificate must match the requested hostname.
+
+You supply the event loop and connection storage. Https supplies adapters: one `HttpsClientTransport` for a client,
+or one `HttpsServerTransport` plus a TLS storage slot for each server connection. Attaching an adapter does not
+start network activity; `client.get()` or `server.start()` does that.
+
+Windows and macOS use OS TLS APIs. Linux loads an installed GnuTLS or OpenSSL 3 provider at runtime. Consumers do
+not need provider headers or TLS link flags. Platform-specific certificate formats are described below.
+
+# Try the basic HTTPS server
+
+`Examples/BasicHttpsServer/BasicHttpsServer.cpp` is a complete fixed-storage server, not a test fixture. From the
+repository root:
+
+@code{.sh}
+./SC.sh build configure BasicHttpsServer
+./SC.sh build compile BasicHttpsServer Debug
+./SC.sh build run BasicHttpsServer Debug -- --help
+@endcode
+
+Use `SC.bat` on Windows. Supply PEM files on Linux, a PKCS#12 file on macOS, or a DER certificate and existing CNG key
+name on Windows. The server returns `Hello over HTTPS` and stops naturally after `--seconds` (30 by default).
+The [example README](../../Examples/BasicHttpsServer/README.md) contains exact platform commands and verified-client
+instructions. No CA needs to be installed globally for the example.
+
+This is the complete runnable starting point, including identity loading, an event loop, error reporting and cleanup.
+Use its README to supply an identity for your platform, then run the verifying client in a second terminal. A successful
+request returns `Hello over HTTPS` followed by a newline. The timer stops the server so that you can observe teardown.
+The following snippets explain the pieces to use in your own application; they are not standalone programs.
+
+# Make an HTTPS request
+
+Assume socket networking and an `AsyncEventLoop` named `loop` are initialized. This fragment belongs inside a
+function returning `Result`, so `SC_TRY` can propagate setup errors. First initialize the HTTP client with its storage,
+then attach Https before starting a request:
+
+@code{.cpp}
+SC::HttpAsyncClientConnection<4, 6, 8 * 1024, 8 * 1024> connectionStorage;
+SC::HttpAsyncClient client;
+SC_TRY(client.init(connectionStorage));
+
+SC::HttpsClientTransport https;
+SC_TRY(https.init(client));
+
+client.onResponse = [](SC::HttpAsyncClientResponse& response)
+{
+    // Consume response.getReadableStream() as with an ordinary Http client.
+};
+
+SC_TRY(client.get(loop, "https://example.com/"));
+SC_TRY(loop.run());
+
+SC_TRY(client.close());
+// Drain pending socket cancellation before releasing the transport's exclusive Http claim.
+SC_TRY(loop.run());
+SC_TRY(https.close());
+@endcode
+
+`get()` starts the asynchronous request; `loop.run()` drives connection setup, TLS and HTTP callbacks.
+The response callback is where you attach a body consumer, using the same stream API as a plain HTTP client.
+The abbreviated callback above is an insertion point for that consumer, not a complete response-body example.
+See [Http](@ref library_http) for body-stream handling. In a real application also install `client.onError` to
+handle asynchronous failures; a successful `get()` does not mean the request has completed.
+
+Certificate and hostname verification are enabled by default. Https derives SNI and the verification identity from the
+URL; callers cannot silently authenticate a different host.
+
+Sequential requests to the same scheme, host, and port can reuse the established TLS connection. A different origin
+creates a new connection and fresh TLS state.
+
+# Build your own HTTPS server
+
+A server needs an identity before it can accept TLS connections. In this fragment, the certificate/key variables
+refer to data you have already loaded and will retain through shutdown. The platform branches select the matching
+identity format. The complete example shows how to load them.
+
+Supply one HTTP connection and one matching HTTPS connection slot per concurrent client. These four slots can be
+reused by later clients; they do not limit the server to four requests in total:
+
+@code{.cpp}
+using ServerConnection = SC::HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
+
+static ServerConnection serverConnections[4];
+static SC::HttpsServerConnection tlsConnections[4];
+
+SC::HttpAsyncServer server;
+SC_TRY(server.init(SC::Span<ServerConnection>(serverConnections)));
+
+SC::HttpsServerOptions options;
+options.tls.maximumVersion = SC::TlsVersion::TLS12;
+#if SC_PLATFORM_WINDOWS
+options.backend.backend = SC::TlsBackendKind::Schannel;
+options.tls.schannelBorrowedIdentity.leafCertificateDer = leafDer;
+options.tls.schannelBorrowedIdentity.intermediateCertificatesDer = intermediateDerSpans;
+options.tls.schannelBorrowedIdentity.keyName = keyNameUtf16;
+#elif SC_PLATFORM_APPLE
+options.backend.backend = SC::TlsBackendKind::SecureTransport;
+options.tls.pkcs12Identity.data     = pkcs12Bytes;
+options.tls.pkcs12Identity.password = identityPassword;
+#else
+options.tls.certificate.pemCertificateChain = certificatePem;
+options.tls.certificate.pemPrivateKey       = privateKeyPem;
+#endif
+
+SC::HttpsServerTransport https;
+https.setOptions(options);
+SC_TRY(https.init(server, SC::Span<SC::HttpsServerConnection>(tlsConnections)));
+
+server.onRequest = [](SC::HttpConnection& connection)
+{
+    (void)connection.response.sendText(200, "Hello over HTTPS");
+};
+
+SC_TRY(server.start(loop, "127.0.0.1", 8443));
+@endcode
+
+After `server.start()`, drive `loop.run()` to accept clients and invoke `onRequest`. Arrange a timer or another
+application event to call `server.stop()` when you want to finish, as the runnable example does. Check the `sendText()`
+result in your handler and report failures through your application's error path.
+
+## Inspect the connection
+
+Inside `onRequest`, use the HTTPS adapter to inspect the negotiated TLS session:
+
+@code{.cpp}
+const SC::TlsBackendInfo* info = https.getTlsInfo(connection);
+if (info != nullptr)
+{
+    console.print("{} / {}\n", info->negotiatedProtocol, info->cipherName);
+}
+@endcode
+
+The query returns null during negotiation, after TLS failure/close, or for another
+server's connection. It is a live view, not a snapshot: query on the server loop
+and copy strings into your own storage if retaining them beyond this connection.
+A fresh query on a reused slot describes its current peer. Provider-dependent
+fields can be empty; native Schannel and Secure Transport currently omit the
+cipher name.
+
+The basic example defaults to TLS 1.2. On Linux, `--tls-version 1.3` requires
+TLS 1.3 exactly, with no lower-version fallback; its README includes a verifying
+client and bounded profile check. Native Windows and macOS reject this profile.
+To try experimental TLS 1.3 in a Windows application, set these fields on your existing `HttpsClientOptions`
+or `HttpsServerOptions` before initializing the transport.
+
+@code{.cpp}
+options.backend.experimentalSchannelTLS13 = true;
+options.tls.minimumVersion = SC::TlsVersion::TLS13;
+options.tls.maximumVersion = SC::TlsVersion::TLS13;
+@endcode
+
+Keep the normal server identity and client verification settings. The connection requires TLS 1.3 and
+fails if the platform or peer cannot provide it. See [Tls](@ref library_tls) for the tested Windows build,
+cipher suites and buffer limits.
+
+## Stop the server
+
+Shutdown has two stages: request a stop, then finish cleanup after the event loop returns. Keep the adapter attached
+until HTTP connections have closed:
+
+@code{.cpp}
+// In the application stop event (for example, the lifetime timer):
+SC_TRY(server.stop());
+
+// After loop.run() returns, outside callbacks:
+SC_TRY(server.close());
+SC_TRY(loop.run());
+SC_TRY(https.close());
+@endcode
+
+Keep both connection arrays and the borrowed identity alive through this sequence and callback return. Check every
+close result. A timed server stop cancels remaining connections; it is not an unlimited graceful-drain service policy.
+
+# Choose the right HTTP layer
+
+Use Https when you want the existing SC HTTP/1.1 parser, streams, keep-alive behavior, and fixed connection storage over
+TLS.
+
+| Need | Library |
+|------|---------|
+| Plain HTTP/1.1 client or server | [Http](@ref library_http) |
+| The SC HTTP/1.1 stack over TLS | `Https` |
+| Native proxy handling, redirects, or HTTP/2 | [HttpClient](@ref library_http_client) |
+| TLS for a non-HTTP protocol | [Tls](@ref library_tls) |
+
+Attaching Https to an `HttpAsyncClient` does not disable plain HTTP. `http://` continues directly over the socket;
+`https://` performs a TLS handshake first.
+
+# Platform support and identities
+
+| Platform | HTTPS client | HTTPS server | Default TLS backend |
+|----------|--------------|--------------|---------------------|
+| Windows | Yes; system trust | Yes; caller-provisioned CurrentUser key | OS Schannel, TLS 1.2 by default, experimental 1.3 |
+| macOS 15+ | Yes; system or custom trust | Yes; memory-only PKCS#12 identity | OS Secure Transport, TLS 1.2 |
+| Linux | Yes | Yes | GnuTLS or OpenSSL 3, TLS 1.2/1.3 |
+
+HTTPS uses full-session TLS close only after an exchange that will not reuse the connection. This drains accepted
+output but does not wait for further peer data. It is not a lossless write-half-close. See [Tls](@ref library_tls).
+
+Windows servers use DER certificates and an existing CurrentUser RSA signing key in Microsoft Software Key Storage
+Provider. Root-only, hostname-verified OpenSSL peers receive HTTPS responses and reuse a server slot in Debug and
+Release in the tested Windows 11 user context. This remains experimental and limited to that user context; services,
+LocalMachine keys and older Windows versions are not established support. Windows PKCS#12 imports are unsupported.
+Do not disable certificate verification to work around a failure.
+
+Native macOS testing includes the 15.8.1 server example and the 27.2.1 library suite. Older native macOS configurations are outside this Draft; the recorded macOS 13
+custom-trust failure is not claimed fixed. Linux validation includes Ubuntu 24 ARM64 with GnuTLS 3.8.3 and OpenSSL 3.0.13.
+
+In plain terms:
+
+- You can make verified HTTP/1.1 HTTPS requests on all three desktop platforms.
+- You can create a basic HTTP/1.1 HTTPS server on Windows, macOS 15 or later, and Linux.
+- Windows servers borrow one caller-provisioned CNG key; macOS servers load one PKCS#12 identity. Both default to TLS 1.2.
+- Linux servers use PEM identities and can also enable ALPN, mutual TLS, and TLS 1.3.
+- Linux needs an accepted GnuTLS or OpenSSL 3 shared library at runtime; setup returns an error when neither is present.
+
+`https.init()` requires a stopped, currently unattached HTTP server. It loads the selected provider and validates the
+server identity, protocol bounds, ALPN policy, client-auth policy, and SNI configuration before attaching to Http or
+accepting a connection. Unsupported policy and malformed or mismatched identities therefore fail before the listener
+starts. Calling `setOptions()` while attached stages policy for the next `init()`; active connections continue using
+the validated snapshot.
+
+The Windows branch requires an already provisioned RSA signing key of at least 2048 bits, accessible without UI in
+the current user's loaded profile. `keyNameUtf16` is a null-terminated UTF-16 span; `intermediateDerSpans` is a
+read-only span of DER certificate spans. Do not combine this identity with PEM or PKCS#12 fields on Schannel.
+The other branches supply only the identity format used by that native/runtime provider.
+
+Native Windows and macOS servers support TLS 1.2, one default identity, and HTTP/1.1
+fallback without ALPN. Explicit Secure Transport selection requires macOS 15's memory-only PKCS#12 import and does
+not silently substitute an external provider. Older-macOS OpenSSL compatibility is outside this native Draft scope.
+
+Schannel does not create, import, replace or delete the persisted key. The application owns its provisioning,
+permissions and rotation; keep the key accessible until all borrowing server/connection state has drained. Use a
+new key name for rotation rather than replacing a live borrowed key. Setup checks the certificate/key match and
+returns an error rather than changing permissions or selecting a different key scope.
+
+Every accepted connection on this listener uses TLS. A server does not mix plain HTTP and HTTPS on one port.
+Certificates, private keys, passwords, CA data, ALPN strings, and SNI mappings in the validated options are borrowed;
+keep them valid and unchanged until `HttpsServerTransport::close()`, including periods with no active connection.
+
+# Configure trust and backend selection
+
+Set options before starting the request that should use them:
+
+@code{.cpp}
+SC::HttpsClientOptions options;
+options.backend.backend = SC::TlsBackendKind::Auto;
+options.tls.verifyMode   = SC::TlsVerifyMode::VerifyPeer;
+options.tls.caCertificates = privateCaPem;
+options.handshakeTimeout   = SC::TimeMs{10000};
+
+https.setOptions(options);
+@endcode
+
+A custom CA PEM buffer works with Secure Transport, GnuTLS, and OpenSSL 3 and replaces system roots for that connection.
+Schannel currently supports system trust only. Windows may retrieve a missing intermediate through AIA, but still
+rejects self-signed and untrusted-root chains. Unsupported options produce a `Result` error instead of being ignored.
+
+`https.getTlsInfo()` exposes available negotiated backend, TLS version, cipher, and ALPN information while the HTTPS
+connection is active.
+
+Changing options while a TLS connection is active marks its policy stale. Close the client before making another HTTPS
+request under the new policy; the old authenticated session is never silently reused.
+
+# Provider-specific options
+
+The basic example deliberately uses TLS 1.2 on every platform. Linux adapters also expose TLS 1.3, ALPN and mutual TLS;
+see the [Tls capability table](@ref library_tls) before enabling them. Https accepts only `http/1.1` ALPN and rejects
+`h2`, `h3`, or other protocols rather than negotiating something Http cannot parse.
+
+# Errors, memory, and lifetimes
+
+Only one transport adapter may attach to an Http client or server. A competing attachment fails without replacing
+the current adapter's hooks. Release occurs after Http and native transport cancellation have completed; `close()`
+may return a quiescence error while socket requests are still cancelling. Drain those requests on the owning loop
+and retry close, keeping both Http and Https storage alive through callback return.
+
+Handshake timeout, unavailable backend, certificate rejection, ALPN mismatch, queue exhaustion, and record errors flow
+through the normal Http `Result` and error paths. HTTP does not send or parse bytes until TLS setup succeeds.
+
+Errors retain their originating category: HTTP errors remain `HttpError`, TLS errors remain `TlsError`, and HTTPS policy
+errors use `HttpsError`. Inspect identities rather than comparing diagnostic text:
+
+@code{.cpp}
+if (result.isError(SC::HttpsResultCategory, SC::HttpsError::ClientTransportInvalidDNSHostname))
+{
+    // Reject the request authority before attempting a connection.
+}
+@endcode
+
+For human-readable diagnostics, explicitly include `Libraries/Https/HttpsErrorFormatter.h` and call
+`SC::formatHttpsError(result, diagnosticBuffer)`. It formats HTTPS-owned errors only; use the corresponding Tls or Http
+formatter for those categories. All formatters write to caller-provided storage without allocation.
+
+Client and server adapter `close()` operations finish all local teardown and return the first provider cleanup failure.
+Failures raised inside Http's transport-close callback are retained until the explicit Https adapter `close()` call.
+
+Https does not allocate SC connection objects. The client adapter embeds one TLS connection; server callers provide a
+matching `HttpsServerConnection` array. Each slot is dominated by fixed `TlsConnection` provider storage, approximately
+81 KiB on Windows and 33 KiB on macOS and Linux, plus stream and queue state. Native TLS providers may allocate
+internally.
+
+Keep these objects alive in this order:
+
+- Keep `HttpsClientTransport` alive until its `HttpAsyncClient` has closed.
+- Keep `HttpsServerTransport`, both server connection arrays, certificates, keys, and option buffers alive until the
+  server and active connections have stopped.
+- Keep request and response spans alive according to the normal [Http](@ref library_http) stream rules.
+
+The default handshake timeout is 30 seconds. Transport teardown removes its timer without pumping unrelated event-loop
+callbacks. After the close sequence, also wait for any in-progress stream notification dispatch to return before
+destroying or reinitializing Https storage. In particular, calling `close()` from a callback does not permit freeing
+the adapter inside that callback: removing listeners does not retire an already captured notification snapshot.
+
+# Not implemented
+
+- Native TLS 1.3 on macOS
+- Server ALPN, SNI certificate selection, or mutual TLS on Windows or macOS
+- HTTP/2, HTTP/3, QUIC, redirects, retries, or native proxy integration
+- Mixed HTTP and HTTPS on one listener
+- Automatic certificate issuance, renewal, reload, or key rotation
+- Portable server-side negotiated TLS metadata
+- Verified IP-literal parity, Unicode IDNA normalization, or browser-equivalent URL policy
+- Network.framework transport or kernel TLS handoff
+
+Use a mature reverse proxy or TLS terminator when certificate automation, HTTP/2/3, rate limiting, or broader
+internet-facing hardening is required.
+
+# Dependencies
+
+- Dependencies: [Http](@ref library_http), [Tls](@ref library_tls)
+- All dependencies: [Async](@ref library_async), [AsyncStreams](@ref library_async_streams), [File](@ref library_file), [FileSystem](@ref library_file_system), [Http](@ref library_http), [Socket](@ref library_socket), [Threading](@ref library_threading), [Tls](@ref library_tls)
+
+![Dependency Graph](Https.svg)
+
+# Design and test details
+
+- [Draft support, updates and security reporting](@ref tls_https_draft_policy)
+- `Architecture/Https/https-architecture.md`
+- `Architecture/Https/https-0001-compose-http-and-tls-without-reversing-dependencies.md`
+- `Architecture/Https/https-0002-defer-http-until-transport-setup-completes.md`
+- `Architecture/Https/https-0003-bind-url-identity-and-http11-alpn.md`
+- [Tls guide](@ref library_tls) for backend-specific capabilities
+- `Tests/Libraries/Https/HttpsTest.cpp` for current end-to-end behavior
+
+# API reference
+
+## HttpsClientOptions
+@copydoc SC::HttpsClientOptions
+
+## HttpsClientTransport
+@copydoc SC::HttpsClientTransport
+
+## HttpsServerOptions
+@copydoc SC::HttpsServerOptions
+
+## HttpsServerConnection
+@copydoc SC::HttpsServerConnection
+
+## HttpsServerTransport
+@copydoc SC::HttpsServerTransport
+
+# Statistics
+
+LOC counts exclude comments. Library counts files physically under `Libraries/Https`.
+Single File counts `SaneCppHttps.h`. Standalone counts `SaneCppHttpsStandalone.h` and includes dependency payloads.
+
+| Metric      | Header | Source | Sum   |
+|-------------|--------|--------|-------|
+| Library     | 89     | 396    | 485   |
+| Single File | 116    | 395    | 511   |
+| Standalone  | 11909  | 28460  | 40369 |

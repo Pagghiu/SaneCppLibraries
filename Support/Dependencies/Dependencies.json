@@ -149,6 +149,26 @@
         "minimal_dependencies": [],
         "all_dependencies": []
     },
+    "Https": {
+        "direct_dependencies": [
+            "Http",
+            "Tls"
+        ],
+        "minimal_dependencies": [
+            "Http",
+            "Tls"
+        ],
+        "all_dependencies": [
+            "Async",
+            "AsyncStreams",
+            "File",
+            "FileSystem",
+            "Http",
+            "Socket",
+            "Threading",
+            "Tls"
+        ]
+    },
     "Memory": {
         "direct_dependencies": [],
         "minimal_dependencies": [],

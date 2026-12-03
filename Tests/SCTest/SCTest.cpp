@@ -90,6 +90,9 @@ void runHttpClientThreadingTest(TestReport& report);
 // Tls
 void runTlsTest(TestReport& report);
 
+// Https
+void runHttpsTest(TestReport& report);
+
 // Plugin
 void runPluginTest(TestReport& report);
 void runPluginDynamicLibraryTest(TestReport& report);
@@ -507,6 +510,9 @@ int main(int argc, const char* argv[])
 
     // Tls tests
     runTlsTest(report);
+
+    // Https tests
+    runHttpsTest(report);
 
     // Plugin tests
     SC_RUN_TEST(runPluginDynamicLibraryTest);

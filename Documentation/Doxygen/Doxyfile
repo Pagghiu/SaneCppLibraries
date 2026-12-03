@@ -31,6 +31,7 @@ INPUT                  = ../../_Build/_Dependencies/Dependencies.md \
                          ../../Libraries/Hashing \
                          ../../Libraries/Http \
                          ../../Libraries/HttpClient \
+                         ../../Libraries/Https \
                          ../../Libraries/Memory \
                          ../../Libraries/Plugin \
                          ../../Libraries/Process \
@@ -44,6 +45,8 @@ INPUT                  = ../../_Build/_Dependencies/Dependencies.md \
                          ../../Libraries/Threading \
                          ../../Libraries/Time \
                          ../../Libraries/Tls
+
+INPUT                 += ../../Examples/BasicHttpsServer/README.md
 EXAMPLE_PATH           = ../../
 FILE_PATTERNS          = *.h *.md
 RECURSIVE              = NO

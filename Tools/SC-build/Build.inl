@@ -428,6 +428,7 @@ static constexpr SC::StringView ALL_SC_EXPORT_LIBRARIES[] = {
     "Hashing",
     "Http",
     "HttpClient",
+    "Https",
     "Memory",
     "Plugin",
     "Process",

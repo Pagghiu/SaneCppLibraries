@@ -616,6 +616,16 @@ struct SupportToolsTest : public TestCase
             SC_TEST_EXPECT(definition.configure("Workspace", action.parameters)
                                .isError(BuildResultCategory, BuildError::UnsupportedPlatform));
         }
+        if (test_section("all library exports include Https"))
+        {
+            Build::Project project;
+            SC_TEST_EXPECT(project.setRootDirectory(report.libraryRootDirectory.view()));
+            SC_TEST_EXPECT(project.addExportAllLibraries());
+            SC_TEST_EXPECT(
+                project.exportLibraries.find([](const String& library) { return library.view() == "Https"; }));
+            SC_TEST_EXPECT(project.files.compile.defines.find(
+                [](const String& define) { return define.view() == "SC_EXPORT_LIBRARY_HTTPS=1"; }));
+        }
     }
 
     SC_TOOLS_TEST_NO_INLINE void testBuildCLIParsing(Tools::Tool::Arguments& arguments, StringView (&args)[10])

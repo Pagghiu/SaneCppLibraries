@@ -37,3 +37,8 @@ generate()
 }
 
 generate Tests/Libraries/Tls/TlsTest.cpp ApiLocalhostPrivateKey AppleApiLocalhostCertificate api.localhost
+generate Tests/Libraries/Https/HttpsTestCertificate.h HttpsTestPrivateKey HttpsTestAppleCertificate localhost
+generate Tests/Libraries/Https/HttpsTestCertificate.h HttpsTestPrivateKey HttpsTestAppleWrongHostCertificate wrong.localhost
+# Requires an OpenSSL req supporting explicit validity dates. Replace before 2050-01-01.
+generate Tests/Libraries/Https/HttpsTestCertificate.h HttpsTestPrivateKey HttpsTestAppleFutureCertificate localhost \
+    -not_before 20500101000000Z -not_after 20510101000000Z
