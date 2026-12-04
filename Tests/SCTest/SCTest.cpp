@@ -307,7 +307,7 @@ struct TestExecution
             StringPath outputPath;
             StringPath errorPath;
             if (not StringBuilder::format(offsets[index], "{}",
-                                          static_cast<size_t>(report.mapPort(0)) + 4000 * index) or
+                                          static_cast<size_t>(report.mapPort(0)) + 4500 * index) or
                 not StringBuilder::format(outputPath, "{}/shard-{}.log", childLogs, index) or
                 not StringBuilder::format(errorPath, "{}/shard-{}.err", childLogs, index))
             {
@@ -509,10 +509,10 @@ int main(int argc, const char* argv[])
     SC_RUN_TEST(runHttpClientThreadingTest);
 
     // Tls tests
-    runTlsTest(report);
+    SC_RUN_TEST(runTlsTest);
 
     // Https tests
-    runHttpsTest(report);
+    SC_RUN_TEST(runHttpsTest);
 
     // Plugin tests
     SC_RUN_TEST(runPluginDynamicLibraryTest);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "Libraries/Http/HttpAsyncFileServer.h"
 #include "HttpTestClient.h"
+#include "Libraries/Common/PlatformMacrosInstructionSet.h"
 #include "Libraries/FileSystem/FileSystem.h"
 #include "Libraries/Http/HttpAsyncServer.h"
 #include "Libraries/Memory/String.h"
@@ -813,7 +814,12 @@ void SC::HttpAsyncFileServerTest::httpFileServerTest(bool useAsyncFileSend)
                              size_t(context.badMultipartCount));
         SC_TEST_EXPECT("Test never finished. Event Loop is stuck. Timeout expired." && false);
     };
+#if SC_PLATFORM_OPENBSD && SC_PLATFORM_ARM64 && SC_CONFIGURATION_DEBUG
+    // The emulated ARM64 guest can spend nearly five seconds on the full sequence including the 640 KiB upload.
+    SC_TEST_EXPECT(timeout.start(eventLoop, TimeMs{12000}));
+#else
     SC_TEST_EXPECT(timeout.start(eventLoop, TimeMs{5000}));
+#endif
     eventLoop.excludeFromActiveCount(timeout);
 
     SC_TEST_EXPECT(eventLoop.run());

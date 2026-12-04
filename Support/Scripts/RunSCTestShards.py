@@ -90,7 +90,7 @@ def main():
     # Keep both listening-port sets below the host's automatic client-port
     # range. A wide 22000 shift enters Linux's ephemeral range and can collide
     # with active/TIME_WAIT client connections from the serial control.
-    bands = [(5000, 8200), (26000, 26200)]
+    bands = [(5000, 9200), (19133, 19138), (26000, 26200)]
     if not 0 <= base_offset <= 2000:
         raise ValueError("SC_TEST_PORT_OFFSET must be 0..2000 for this two-process pilot")
     constants = set()
@@ -107,7 +107,7 @@ def main():
         ephemeral_start = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
     else:
         raise ValueError("Port-range validation currently supports Linux and macOS")
-    reserved = sorted((low + base_offset + 4000 * i, high + base_offset + 4000 * i)
+    reserved = sorted((low + base_offset + 4500 * i, high + base_offset + 4500 * i)
                       for i in range(2) for low, high in bands)
     if (any(left[1] >= right[0] for left, right in zip(reserved, reserved[1:])) or
             reserved[-1][1] >= ephemeral_start):
@@ -197,7 +197,7 @@ def main():
     for text in texts:
         match = re.search(r"TestReport::Using port offset (\d+)", text)
         observed_offsets.append(int(match[1]) if match else 0)
-    offsets_match = observed_offsets == [base_offset, base_offset + 4000]
+    offsets_match = observed_offsets == [base_offset, base_offset + 4500]
     actual = sum((registrations(t) for t in texts), collections.Counter())
     section_counts = sum((sections(t) for t in texts), collections.Counter())
     summary = dict(processes=results, parent=parent, parallel_seconds=parallel_seconds,

@@ -17,6 +17,9 @@ import urllib.request
 import zipfile
 
 
+COMMON_UNITS = 43  # Includes Tls.cpp, TlsAsyncStreams.cpp and Https.cpp.
+
+
 def digest(path):
     value = hashlib.sha256()
     with path.open('rb') as stream:
@@ -109,8 +112,8 @@ def collect(options):
     start = time.monotonic()
     database = json.loads((options.intermediate / 'compile_commands.json').read_text())
     entries = [entry for entry in database if Path(entry['file']).resolve().is_relative_to(root / 'Libraries')]
-    if len(entries) != 40 or len({entry['file'] for entry in entries}) != 40:
-        raise ValueError('Expected exactly 40 separate common library translation units')
+    if len(entries) != COMMON_UNITS or len({entry['file'] for entry in entries}) != COMMON_UNITS:
+        raise ValueError(f'Expected {COMMON_UNITS} separate common library translation units, found {len(entries)}')
     compilers = {command(entry)[0] for entry in entries}
     identities = {compiler: compiler_identity(compiler) for compiler in sorted(compilers)}
     (output / 'identity.json').write_text(json.dumps(
@@ -167,7 +170,7 @@ def compare(options):
             raise ValueError('Revision, workflow run or compiler identity differs')
         left = {row['source']: row for row in local['rows']}
         right = {row['source']: row for row in producer['rows']}
-        if (len(left) != 40 or len(local['rows']) != 40 or len(producer['rows']) != 40
+        if (len(left) != COMMON_UNITS or len(local['rows']) != COMMON_UNITS or len(producer['rows']) != COMMON_UNITS
                 or left.keys() != right.keys()):
             raise ValueError('Common source inventory differs')
         expected_names = {'manifest.json'} | {source + suffix for source in left for suffix in ('.o', '.d')}
@@ -182,7 +185,7 @@ def compare(options):
                 raise ValueError(f'{source}: transmitted object is corrupt')
             if hashlib.sha256(archive.read(source + '.d')).hexdigest() != other['dependency_sha256']:
                 raise ValueError(f'{source}: transmitted dependencies are corrupt')
-        result = dict(compatible_contracts=40, transport_bytes=options.bundle.stat().st_size,
+        result = dict(compatible_contracts=COMMON_UNITS, transport_bytes=options.bundle.stat().st_size,
                       producer_run_attempt=producer.get('run_attempt'), consumer_run_attempt=local.get('run_attempt'),
                       producer_collect_seconds=producer['collect_seconds'],
                       consumer_collect_seconds=local['collect_seconds'],
