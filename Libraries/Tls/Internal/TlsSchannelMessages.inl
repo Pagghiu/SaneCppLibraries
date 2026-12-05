@@ -36,6 +36,7 @@ Result TlsConnectionPrivate::schannel13Emit(char type, const char* data, size_t 
     }
     if (native.outputSize == native.outputOffset)
         native.outputSize = native.outputOffset = 0;
+    const bool serverHello = native.server and not protect and type == 22 and size != 0;
     while (size)
     {
         const size_t count   = size < SchannelPlaintextStorageSize ? size : SchannelPlaintextStorageSize;
@@ -59,6 +60,16 @@ Result TlsConnectionPrivate::schannel13Emit(char type, const char* data, size_t 
         size -= count;
         data += count;
     }
+    // Send once after the first ServerHello, including a HelloRetryRequest (RFC 9846 E.4).
+    if (serverHello and not native.sentCompatibility)
+    {
+        constexpr char compatibility[] = {20, 3, 3, 0, 1, 1};
+        if (sizeof(compatibility) > SchannelEncryptedStorageSize - native.outputSize)
+            return schannel13Error(TlsError::ConnectionSchannelEncryptedOutputStorageFull);
+        memcpy(native.outputStorage + native.outputSize, compatibility, sizeof(compatibility));
+        native.outputSize += sizeof(compatibility);
+        native.sentCompatibility = true;
+    }
     return Result(true);
 }
 
@@ -81,10 +92,11 @@ Result TlsConnectionPrivate::schannel13Step()
     constexpr ULONG capacity   = SchannelEncryptedStorageSize - reserve;
     char*           token      = native.outputStorage + reserve;
     unsigned char   alert[256] = {};
-    struct Secret
+
+    constexpr size_t secretOffset = offsetof(SEC_TRAFFIC_SECRETS, TrafficSecret);
+    struct alignas(SEC_TRAFFIC_SECRETS) SecretBuffer
     {
-        SEC_TRAFFIC_SECRETS value;
-        unsigned char       tail[64];
+        UCHAR bytes[sizeof(SEC_TRAFFIC_SECRETS) + 64];
     } secrets[4]         = {};
     const auto wipe      = MakeDeferred([&] { SecureZeroMemory(secrets, sizeof(secrets)); });
     SecBuffer  outputs[] = {{capacity, SECBUFFER_TOKEN, token},
@@ -95,7 +107,7 @@ Result TlsConnectionPrivate::schannel13Step()
                             {},
                             {}};
     for (size_t i = 0; i < 4; i++)
-        outputs[3 + i] = {sizeof(Secret), SECBUFFER_TRAFFIC_SECRETS, &secrets[i].value};
+        outputs[3 + i] = {sizeof(secrets[i].bytes), SECBUFFER_TRAFFIC_SECRETS, secrets[i].bytes};
     SecBufferDesc   output      = {SECBUFFER_VERSION, 7, outputs};
     ULONG           attributes  = 0;
     TimeStamp       expiry      = {};
@@ -120,19 +132,23 @@ Result TlsConnectionPrivate::schannel13Step()
     size_t position = 0;
     for (size_t i = 0; i < 4; i++)
     {
-        const auto& buffer = outputs[i + 3];
-        const auto& secret = secrets[i].value;
+        const auto&         buffer = outputs[i + 3];
+        const auto&         bytes  = secrets[i].bytes;
+        SEC_TRAFFIC_SECRETS secret = {};
+        // The SDK declares a one-byte tail. Read only the header into the SDK struct.
+        memcpy(&secret, bytes, secretOffset);
         if (secret.TrafficSecretSize == 0)
             continue;
-        if (buffer.BufferType != SECBUFFER_TRAFFIC_SECRETS or buffer.pvBuffer != &secrets[i].value or
-            buffer.cbBuffer > sizeof(Secret) or
-            buffer.cbBuffer < offsetof(SEC_TRAFFIC_SECRETS, TrafficSecret) + secret.TrafficSecretSize or
+        if (buffer.BufferType != SECBUFFER_TRAFFIC_SECRETS or buffer.pvBuffer != bytes or
+            buffer.cbBuffer > sizeof(bytes) or buffer.cbBuffer < secretOffset + secret.TrafficSecretSize or
             (secret.TrafficSecretType != SecTrafficSecret_Client and
              secret.TrafficSecretType != SecTrafficSecret_Server))
             return schannel13Error();
+        const Span<const UCHAR> material = {bytes + secretOffset, secret.TrafficSecretSize};
+
         const bool sending =
             secret.TrafficSecretType == (native.server ? SecTrafficSecret_Server : SecTrafficSecret_Client);
-        const auto transition = native.keys.classify(sending, secret);
+        const auto transition = native.keys.classify(sending, secret, material);
         if (transition == TlsSchannelKeys::Transition::Invalid)
             return schannel13Error(TlsError::ConnectionSchannelHandshakeAlgorithmMismatch);
         // The supported SSPI layout describes either a suffix of this token or the next flight.
@@ -152,7 +168,7 @@ Result TlsConnectionPrivate::schannel13Step()
             SC_TRY(schannel13Emit(22, token + position, split - position));
             position = split;
         }
-        if (not native.keys.install(sending, secret))
+        if (not native.keys.install(sending, material))
             return schannel13Error(TlsError::ConnectionSchannelHandshakeAlgorithmMismatch);
     }
     SC_TRY(schannel13Emit(22, token + position, total - position));
@@ -201,7 +217,7 @@ Result TlsConnectionPrivate::schannel13Messages(const char* data, size_t size)
         {
             // Handshake messages immediately preceding a key change must end the record.
             if (size and (message[0] == 1 or message[0] == 2 or message[0] == 20))
-                return schannel13Error();
+                return schannel13RecordError(10);
             SC_TRY(schannel13Step());
             if (size and native.outputSize != native.outputOffset)
                 return schannel13Error();
@@ -269,8 +285,7 @@ Result TlsConnectionPrivate::schannel13Read()
         char* data = header + 5;
         if (compatibility)
         {
-            if (data[0] != 1 or state != TlsConnectionState::Handshaking or not native.contextInitialized or
-                native.messageSize)
+            if (data[0] != 1 or state != TlsConnectionState::Handshaking or not native.contextInitialized)
                 return schannel13RecordError(unexpectedMessage);
             continue;
         }

@@ -40,7 +40,7 @@ options, SNI, ALPN negotiation, negotiated TLS metadata and `close_notify`.
 
 `Tls` does not own DNS, TCP connection establishment, HTTP messages, URL parsing, application-protocol dispatch,
 certificate issuance/rotation, durable key storage, browser policy, or cryptographic primitives for unrelated callers.
-Each provider owns the handshake and handshake key schedule. In experimental Schannel message mode, SC uses the
+Each provider owns the handshake and handshake key schedule. In Schannel message mode, SC uses the
 returned traffic secrets to derive record keys, form nonces and order KeyUpdate responses. Windows BCrypt performs
 HMAC and authenticated encryption. Other modes delegate record protection to the provider. The library remains
 independent of `Cryptography`.
@@ -50,7 +50,7 @@ queues, and adapters must not hide dynamic allocation.
 
 ## Draft Backend Policy
 
-- Windows clients and servers default to Schannel TLS 1.2. Exact TLS 1.3 requires the experimental backend option.
+- Windows clients and servers default to Schannel TLS 1.2. Exact TLS 1.3 requires a TLS 1.3 connection minimum.
   The server borrows one caller-provisioned CurrentUser software-KSP
   RSA signing key and a supplied DER chain. Windows PKCS#12 import is rejected; server ALPN, SNI identity selection
   and mutual TLS are outside the current capability.
@@ -132,7 +132,7 @@ features as capabilities until the corresponding SC path is implemented and evid
 - Keep the portable connection core as an encrypted/plaintext pump independent of sockets.
 - Layer AsyncStreams transport over the pump; allow a transport-owned adapter for APIs that cannot implement it honestly.
 - Keep authentication enabled by default at the HTTPS composition layer and never silently downgrade policy.
-- Delegate record protection to the provider except for experimental Schannel message mode, which uses BCrypt.
+- Delegate record protection to the provider except for Schannel message mode, which uses BCrypt.
 - Preserve explicit caller ownership for all SC connection, queue, and option storage.
 
 ## Explicitly Excluded Targets
@@ -165,6 +165,8 @@ handoff remain outside the first Draft contract.
 
 ## Decision Log
 
+- [TLS-0030 - Select Schannel record mode by version](tls-0030-select-schannel-record-mode-by-version.md)
+- [TLS-0029 - Limit the Draft to implemented transports](tls-0029-limit-the-draft-to-implemented-transports.md)
 - [TLS-0028 - Bound Windows fixture ownership to the test process](tls-0028-bound-test-key-ownership.md)
 - [TLS-0027 - Delegate TLS 1.3 handshakes to Schannel in message mode](tls-0027-use-schannel-messages-for-tls13.md)
 - [TLS-0026 - Qualify native TLS 1.3 through a private backend opt-in](tls-0026-qualify-native-tls13-through-a-private-backend-opt-in.md)

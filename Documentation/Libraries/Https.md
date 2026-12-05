@@ -167,16 +167,14 @@ A fresh query on a reused slot describes its current peer. Provider-dependent
 fields can be empty; native Schannel and Secure Transport currently omit the
 cipher name.
 
-The basic example defaults to TLS 1.2. On Linux, `--tls-version 1.3` requires
-TLS 1.3 exactly, with no lower-version fallback; its README includes a verifying
-client and bounded profile check. Native Windows and macOS reject this profile.
-To try experimental TLS 1.3 in a Windows application, set these fields on your existing `HttpsClientOptions`
+The basic example defaults to TLS 1.2. On Windows and Linux, `--tls-version 1.3` requires
+TLS 1.3. See the example README for a verified request. Native macOS rejects this profile.
+
+To require TLS 1.3 in a Windows application, set the minimum on `HttpsClientOptions`
 or `HttpsServerOptions` before initializing the transport.
 
 @code{.cpp}
-options.backend.experimentalSchannelTLS13 = true;
 options.tls.minimumVersion = SC::TlsVersion::TLS13;
-options.tls.maximumVersion = SC::TlsVersion::TLS13;
 @endcode
 
 Keep the normal server identity and client verification settings. The connection requires TLS 1.3 and
@@ -220,7 +218,7 @@ Attaching Https to an `HttpAsyncClient` does not disable plain HTTP. `http://` c
 
 | Platform | HTTPS client | HTTPS server | Default TLS backend |
 |----------|--------------|--------------|---------------------|
-| Windows | Yes; system trust | Yes; caller-provisioned CurrentUser key | OS Schannel, TLS 1.2 by default, experimental 1.3 |
+| Windows | Yes; system trust | Yes; caller-provisioned CurrentUser key | OS Schannel, TLS 1.2 by default, explicit 1.3 |
 | macOS 15+ | Yes; system or custom trust | Yes; memory-only PKCS#12 identity | OS Secure Transport, TLS 1.2 |
 | Linux | Yes | Yes | GnuTLS or OpenSSL 3, TLS 1.2/1.3 |
 
@@ -294,7 +292,7 @@ request under the new policy; the old authenticated session is never silently re
 
 # Provider-specific options
 
-The basic example deliberately uses TLS 1.2 on every platform. Linux adapters also expose TLS 1.3, ALPN and mutual TLS;
+The basic example defaults to TLS 1.2 on every platform. Linux adapters also expose TLS 1.3, ALPN and mutual TLS;
 see the [Tls capability table](@ref library_tls) before enabling them. Https accepts only `http/1.1` ALPN and rejects
 `h2`, `h3`, or other protocols rather than negotiating something Http cannot parse.
 

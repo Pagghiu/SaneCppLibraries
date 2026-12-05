@@ -1,6 +1,6 @@
 # TLS-0027 - Delegate TLS 1.3 handshakes to Schannel in message mode
 
-Status: Accepted for experimental use
+Status: Version selection superseded by [TLS-0030](tls-0030-select-schannel-record-mode-by-version.md)
 Date: 2026-12-11
 
 ## Context

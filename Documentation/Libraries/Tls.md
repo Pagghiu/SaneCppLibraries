@@ -214,7 +214,7 @@ DNS, or understand HTTP.
 
 | Platform | Client | Server | `Auto` backend | TLS versions |
 |----------|--------|--------|----------------|--------------|
-| Windows | Yes | Yes; caller-provisioned CurrentUser key | OS Schannel | TLS 1.2 by default, experimental 1.3 |
+| Windows | Yes | Yes; caller-provisioned CurrentUser key | OS Schannel | TLS 1.2 by default, explicit 1.3 |
 | macOS 15+ | Yes | Yes; memory-only PKCS#12 import | OS Secure Transport | TLS 1.2 |
 | Linux | Yes | Yes | GnuTLS, then OpenSSL 3 | TLS 1.2 and 1.3 |
 
@@ -241,17 +241,16 @@ The practical feature differences are:
 | Custom CA PEM | No | Yes, in the macOS 15+ Draft scope | Yes | Yes |
 | Client certificate | No | No | Yes | Yes |
 | Server ALPN | No | No | Yes | Yes |
-| TLS 1.3 | Experimental opt-in | No | Yes | Yes |
+| TLS 1.3 | Explicit minimum | No | Yes | Yes |
 
-## Trying TLS 1.3 on Windows
+## Requiring TLS 1.3 on Windows
 
-Use this experimental mode when both peers can require TLS 1.3. Set the backend option before initialization
-and set **both** connection bounds. The default Windows path still uses TLS 1.2.
+Windows defaults to TLS 1.2. To require TLS 1.3, set the connection minimum. Set the same
+minimum during backend selection if you want initialization to fail early on unsupported systems.
 
 @code{.cpp}
 SC::TlsBackendOptions selection;
 selection.backend = SC::TlsBackendKind::Schannel;
-selection.experimentalSchannelTLS13 = true;
 selection.minimumVersion = SC::TlsVersion::TLS13;
 
 SC::TlsBackend backend;
@@ -262,15 +261,16 @@ SC_TRY(connection.init(backend));
 SC::TlsClientOptions client;
 client.serverName = "example.com";
 client.minimumVersion = SC::TlsVersion::TLS13;
-client.maximumVersion = SC::TlsVersion::TLS13;
 SC_TRY(connection.startClient(client));
 @endcode
 
 Continue with the same byte pump shown earlier. For a server, set `selection.requireServer = true` before
-initialization, supply the existing borrowed Windows identity, and use the same bounds on `TlsServerOptions`.
-Use both bounds even on a backend that supports both versions. Schannel needs a different mode for each
-version. A TLS 1.2 to 1.3 range returns an error before any network I/O. There is no retry with TLS 1.2. Check the initialized backend's
-`getCapabilities()` for opt-in capabilities. The static table describes defaults.
+initialization, supply the existing borrowed Windows identity, and set the same minimum on `TlsServerOptions`.
+
+Schannel uses a different record mode for each version. An omitted maximum selects the minimum.
+An explicit TLS 1.2 to 1.3 range fails locally. There is no retry with TLS 1.2. The static capability
+table reflects SDK support. Check `getCapabilities()` after initialization for runtime support.
+System policy can still prevent a handshake.
 
 Schannel performs the handshake. Clients verify the server using Windows system trust by default. Windows
 BCrypt protects records. SC frames the records and schedules a requested KeyUpdate ahead of the next application

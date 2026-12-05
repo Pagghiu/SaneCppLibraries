@@ -55,7 +55,8 @@ static TlsSchannelCredentialRuntime schannelCredentialRuntime(uint32_t major, ui
 
 static Result schannelVersionPolicy(bool enableTLS13, TlsVersion minimum, TlsVersion maximum)
 {
-    const bool exactTLS13 = enableTLS13 and minimum == TlsVersion::TLS13 and maximum == TlsVersion::TLS13;
+    const bool exactTLS13 = enableTLS13 and minimum == TlsVersion::TLS13 and
+                            (maximum == TlsVersion::Unknown or maximum == TlsVersion::TLS13);
     SC_TRY(checkTls(minimum == TlsVersion::TLS12 or exactTLS13,
                     TlsError::ConnectionSchannelMinimumTLSVersionNotSupported));
     SC_TRY(checkTls(maximum == TlsVersion::Unknown or maximum == TlsVersion::TLS12 or exactTLS13,
@@ -317,6 +318,7 @@ struct TlsConnection::Internal
         size_t          messageSize;
         bool            messages;
         bool            fatalAlert;
+        bool            sentCompatibility;
 
         void clearMessages(size_t alertSize = 0)
         {
@@ -826,10 +828,14 @@ TlsBackendCapabilities TlsBackend::capabilitiesOf(TlsBackendKind backend)
 #else
     (void)backend;
 #endif
-    capabilities.supportsClient         = native or portable;
-    capabilities.supportsServer         = native or portable;
-    capabilities.supportsTLS12          = native or portable;
-    capabilities.supportsTLS13          = portable;
+    capabilities.supportsClient = native or portable;
+    capabilities.supportsServer = native or portable;
+    capabilities.supportsTLS12  = native or portable;
+    capabilities.supportsTLS13  = portable;
+#if defined(SC_TLS_SCHANNEL_MESSAGES)
+    if (native)
+        capabilities.supportsTLS13 = true;
+#endif
     capabilities.supportsALPN           = portable;
     capabilities.supportsWriteHalfClose = portable;
     return capabilities;
@@ -841,12 +847,7 @@ bool TlsBackend::canSatisfy(TlsBackendKind backend, const TlsBackendOptions& opt
     {
         return false;
     }
-    auto available = capabilitiesOf(backend);
-#if defined(SC_TLS_SCHANNEL_MESSAGES)
-    if (backend == TlsBackendKind::Schannel and options.experimentalSchannelTLS13)
-        available.supportsTLS13 = true;
-#endif
-    return capabilitiesSatisfy(available, options);
+    return capabilitiesSatisfy(capabilitiesOf(backend), options);
 }
 
 Result TlsBackend::init(const TlsBackendOptions& options)
@@ -957,11 +958,11 @@ Result TlsBackend::tryLoad(TlsBackendKind backend, const TlsBackendOptions& opti
 
     TlsBackendCapabilities loadedCapabilities = capabilitiesOf(backend);
 #if defined(SC_TLS_SCHANNEL_MESSAGES)
-    if (backend == TlsBackendKind::Schannel and options.experimentalSchannelTLS13 and
-        data.schannelRuntime == TlsSchannelCredentialRuntime::ModernTLS13)
+    if (backend == TlsBackendKind::Schannel)
     {
-        TlsSchannelKeys probe            = {};
-        loadedCapabilities.supportsTLS13 = probe.open();
+        TlsSchannelKeys probe = {};
+        loadedCapabilities.supportsTLS13 =
+            data.schannelRuntime == TlsSchannelCredentialRuntime::ModernTLS13 and probe.open();
         probe.close();
     }
 #endif

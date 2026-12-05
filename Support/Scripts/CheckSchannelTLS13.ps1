@@ -55,7 +55,7 @@ try {
                 $result.Error = 'Schannel TLS 1.3 record checks failed'
                 return
             }
-            & .\SC.bat @buildArgs -- --test HttpsTest --test-section 'experimental Schannel TLS13 serves an Auto HTTPS client' @portArgs
+            & .\SC.bat @buildArgs -- --test HttpsTest --test-section 'Schannel TLS13 serves an Auto HTTPS client' @portArgs
             if ($LASTEXITCODE -ne 0) {
                 $result.Error = 'Schannel HTTPS exchange failed'
                 return

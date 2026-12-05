@@ -1202,12 +1202,11 @@ static SC::Result runSchannelSystemTrustSmoke(SC::uint16_t loopbackPort = 0, boo
     }
 
     SC::TlsBackendOptions backendOptions;
-    backendOptions.backend                   = SC::TlsBackendKind::Schannel;
-    backendOptions.experimentalSchannelTLS13 = not publicDefaults;
-    backendOptions.minimumVersion            = expectedVersion;
+    backendOptions.backend        = SC::TlsBackendKind::Schannel;
+    backendOptions.minimumVersion = expectedVersion;
     SC::TlsBackend backend;
     SC_TRY(backend.init(backendOptions));
-    SC_TRY(SC::Result::Explicit(backend.getCapabilities().supportsTLS13 == (not publicDefaults)));
+    SC_TRY(SC::Result::Explicit(publicDefaults or backend.getCapabilities().supportsTLS13));
     SC::TlsConnection connection;
     SC_TRY(connection.init(backend));
     SC::TlsClientOptions options;
@@ -1337,10 +1336,9 @@ static SC::Result runSchannelTLS13IndependentServer(SC::uint16_t port)
     static TlsTestBorrowedIdentity fixture;
     SC_TRY(SC::Result::Explicit(fixture.load()));
     SC::TlsBackendOptions backendOptions;
-    backendOptions.backend                   = SC::TlsBackendKind::Schannel;
-    backendOptions.requireServer             = true;
-    backendOptions.experimentalSchannelTLS13 = true;
-    backendOptions.minimumVersion            = SC::TlsVersion::TLS13;
+    backendOptions.backend        = SC::TlsBackendKind::Schannel;
+    backendOptions.requireServer  = true;
+    backendOptions.minimumVersion = SC::TlsVersion::TLS13;
     SC::TlsBackend backend;
     SC_TRY(backend.init(backendOptions));
     SC::TlsConnection connection;
@@ -2759,6 +2757,8 @@ struct SC::TlsTest : public SC::TestCase
         {
             options             = defaults;
             options.*test.field = TlsVersion::TLS13;
+            if (schannel and backend.getCapabilities().supportsTLS13 and options.minimumVersion == TlsVersion::TLS13)
+                continue; // An omitted maximum selects the requested version.
             check(options, schannel ? test.schannelError : test.secureTransportError);
         }
 
@@ -3227,7 +3227,10 @@ struct SC::TlsTest : public SC::TestCase
                         SC_TEST_EXPECT(connection.getState() == TlsConnectionState::Idle);
                     };
                     options.minimumVersion = TlsVersion::TLS13;
-                    expectPolicy(TlsError::ConnectionSchannelMinimumTLSVersionNotSupported);
+                    if (backend.getCapabilities().supportsTLS13)
+                        expectInvalid();
+                    else
+                        expectPolicy(TlsError::ConnectionSchannelMinimumTLSVersionNotSupported);
                     options.minimumVersion = TlsVersion::TLS12;
                     options.maximumVersion = TlsVersion::TLS13;
                     expectPolicy(TlsError::ConnectionSchannelMaximumTLSVersionNotSupported);
@@ -3733,7 +3736,13 @@ struct SC::TlsTest : public SC::TestCase
                     SC_TEST_EXPECT(not schannel.supportsServer);
                     SC_TEST_EXPECT(not schannel.supportsTLS12);
 #endif
+#if SC_PLATFORM_WINDOWS && defined(ISC_REQ_MESSAGES) && defined(ASC_REQ_MESSAGES) &&                                   \
+    defined(SECBUFFER_TRAFFIC_SECRETS) && defined(BCRYPT_AES_GCM_ALG_HANDLE) &&                                        \
+    defined(SEC_I_CONTINUE_NEEDED_MESSAGE_OK)
+                    SC_TEST_EXPECT(schannel.supportsTLS13);
+#else
                     SC_TEST_EXPECT(not schannel.supportsTLS13);
+#endif
                     SC_TEST_EXPECT(not schannel.supportsWriteHalfClose);
                     SC_TEST_EXPECT(not schannel.supportsALPN);
 
@@ -3817,7 +3826,8 @@ struct SC::TlsTest : public SC::TestCase
                     tls13Server.minimumVersion = TlsVersion::TLS13;
                     tls13Server.requireServer  = true;
                     SC_TEST_EXPECT(not TlsBackend::canSatisfy(TlsBackendKind::SecureTransport, tls13Server));
-                    SC_TEST_EXPECT(not TlsBackend::canSatisfy(TlsBackendKind::Schannel, tls13Server));
+                    SC_TEST_EXPECT(TlsBackend::canSatisfy(TlsBackendKind::Schannel, tls13Server) ==
+                                   schannel.supportsTLS13);
 #if SC_PLATFORM_LINUX
                     SC_TEST_EXPECT(TlsBackend::canSatisfy(TlsBackendKind::GnuTLS, tls13Server));
 #else
@@ -4992,7 +5002,7 @@ struct SC::TlsTest : public SC::TestCase
             }
         }
 
-        if (test_section("Schannel TLS13 requires an explicit backend opt-in and exact bounds"))
+        if (test_section("Schannel TLS13 selects message mode only for a TLS13 minimum"))
         {
             runTlsTestSection(
                 [&]
@@ -5005,7 +5015,7 @@ struct SC::TlsTest : public SC::TestCase
                             {
                                 const bool expected =
                                     (minimum == TlsVersion::TLS12 and maximum != TlsVersion::TLS13) or
-                                    (qualify and minimum == TlsVersion::TLS13 and maximum == TlsVersion::TLS13);
+                                    (qualify and minimum == TlsVersion::TLS13 and maximum != TlsVersion::TLS12);
                                 const Result policy =
                                     TlsTestHooks::checkSchannelVersionPolicy(qualify, minimum, maximum);
                                 SC_TEST_EXPECT(static_cast<bool>(policy) == expected);
@@ -5016,15 +5026,13 @@ struct SC::TlsTest : public SC::TestCase
                     TlsBackendOptions options;
                     options.backend        = TlsBackendKind::Schannel;
                     options.minimumVersion = TlsVersion::TLS13;
-                    SC_TEST_EXPECT(not backend.init(options));
-                    options.experimentalSchannelTLS13 = true;
-                    const bool eligible               = TlsBackend::canSatisfy(options.backend, options);
-                    const bool initialized            = static_cast<bool>(backend.init(options));
+                    const bool eligible    = TlsBackend::canSatisfy(options.backend, options);
+                    const bool initialized = static_cast<bool>(backend.init(options));
                     SC_TEST_EXPECT(not initialized or (eligible and TlsTestHooks::schannelRuntime(backend) == 2));
                     SC_TEST_EXPECT(backend.getCapabilities().supportsTLS13 == initialized);
                     SC_TEST_EXPECT(backend.close());
                     SC_TEST_EXPECT(backend.init());
-                    SC_TEST_EXPECT(not backend.getCapabilities().supportsTLS13);
+                    SC_TEST_EXPECT(backend.getCapabilities().supportsTLS13 == initialized);
                     SC_TEST_EXPECT(backend.close());
                 });
         }
@@ -5046,7 +5054,8 @@ struct SC::TlsTest : public SC::TestCase
         }
 #endif
 
-#if defined(ISC_REQ_MESSAGES) and defined(ASC_REQ_MESSAGES)
+#if defined(ISC_REQ_MESSAGES) and defined(ASC_REQ_MESSAGES) and defined(SECBUFFER_TRAFFIC_SECRETS) and                 \
+    defined(BCRYPT_AES_GCM_ALG_HANDLE) and defined(SEC_I_CONTINUE_NEEDED_MESSAGE_OK)
         if (test_section("Schannel TLS13 message framing rejects oversized records and permits reuse"))
         {
             runTlsTestSection(
@@ -5062,8 +5071,7 @@ struct SC::TlsTest : public SC::TestCase
                         return;
                     }
                     SC_TEST_EXPECT(backend.close());
-                    options.experimentalSchannelTLS13 = true;
-                    options.minimumVersion            = TlsVersion::TLS13;
+                    options.minimumVersion = TlsVersion::TLS13;
                     SC_TEST_EXPECT(TlsBackend::canSatisfy(options.backend, options));
                     SC_TEST_EXPECT(backend.init(options));
                     SC_TEST_EXPECT(backend.getCapabilities().supportsTLS13);
@@ -5098,6 +5106,11 @@ struct SC::TlsTest : public SC::TestCase
                     const size_t handshakeSize = (size_t(wire[6]) << 16) | (size_t(wire[7]) << 8) | wire[8];
                     SC_TEST_EXPECT(recordSize + 5 == total);
                     SC_TEST_EXPECT(handshakeSize + 9 == total);
+
+                    // A compatibility CCS must not disturb a partial handshake envelope.
+                    const char partial[] = {22, 3, 3, 0, 2, 2, 0, 20, 3, 3, 0, 1, 1};
+                    size_t     accepted  = 0;
+                    SC_TEST_EXPECT(connection.consumeEncrypted(partial, accepted) and accepted == sizeof(partial));
 
                     // Reject the header once its length becomes available, without waiting for the payload.
                     const char oversized[] = {22, 3, 3, 0x7f, 0x7f};
@@ -5140,9 +5153,8 @@ struct SC::TlsTest : public SC::TestCase
                 {
                     TlsBackend        backend;
                     TlsBackendOptions options;
-                    options.backend                   = TlsBackendKind::Schannel;
-                    options.experimentalSchannelTLS13 = true;
-                    options.minimumVersion            = TlsVersion::TLS13;
+                    options.backend        = TlsBackendKind::Schannel;
+                    options.minimumVersion = TlsVersion::TLS13;
                     SC_TEST_EXPECT(backend.init(options));
                     TlsConnection connection;
                     SC_TEST_EXPECT(connection.init(backend));
@@ -5263,9 +5275,8 @@ struct SC::TlsTest : public SC::TestCase
                 [&]
                 {
                     TlsBackendOptions options;
-                    options.requireServer             = true;
-                    options.minimumVersion            = TlsVersion::TLS13;
-                    options.experimentalSchannelTLS13 = true;
+                    options.requireServer  = true;
+                    options.minimumVersion = TlsVersion::TLS13;
                     TlsBackend backend;
                     SC_TEST_EXPECT(backend.init(options));
 
@@ -5277,12 +5288,12 @@ struct SC::TlsTest : public SC::TestCase
                     SC_TEST_EXPECT(fixture.loadLeaf());
                     TlsServerOptions listener;
                     listener.schannelBorrowedIdentity = fixture.identity;
-                    listener.minimumVersion = listener.maximumVersion = TlsVersion::TLS13;
+                    listener.minimumVersion           = TlsVersion::TLS13;
                     SC_TEST_EXPECT(server.startServer(listener));
                     TlsClientOptions caller;
                     caller.serverName     = "localhost";
                     caller.verifyMode     = TlsVerifyMode::InsecureNoVerify;
-                    caller.minimumVersion = caller.maximumVersion = TlsVersion::TLS13;
+                    caller.minimumVersion = TlsVersion::TLS13;
                     SC_TEST_EXPECT(client.startClient(caller));
                     char wire[4096];
                     SC_TEST_EXPECT(completeMemoryBIOHandshake(client, server, wire));
@@ -5309,6 +5320,61 @@ struct SC::TlsTest : public SC::TestCase
                     };
                     exchange(client, server);
                     exchange(server, client);
+
+                    // Queue both requests before delivering either. Every reciprocal update must
+                    // drain before its sender can write application data under the next key.
+                    const auto crossUpdates = [&](TlsConnection& first, TlsConnection& second)
+                    {
+                        SC_TEST_EXPECT(TlsTestHooks::schannelRequestUpdate(first));
+                        SC_TEST_EXPECT(TlsTestHooks::schannelRequestUpdate(second));
+                        SC_TEST_EXPECT(transferEncrypted(first, second, {wire, 5}));
+                        SC_TEST_EXPECT(transferEncrypted(second, first, {wire, 5}));
+                        // The hook emits two records (four and one payload bytes).
+                        // Transfer just the rest of the original request in each direction.
+                        constexpr size_t requestTail = 4 + 1 + 16 + 5 + 1 + 1 + 16;
+                        SC_TEST_EXPECT(transferEncrypted(first, second, {wire, requestTail}));
+                        SC_TEST_EXPECT(transferEncrypted(second, first, {wire, requestTail}));
+
+                        size_t size = 0;
+                        SC_TEST_EXPECT(first.consumePlaintext({"A", 1}, size) and size == 0);
+                        SC_TEST_EXPECT(second.consumePlaintext({"B", 1}, size) and size == 0);
+                        SC_TEST_EXPECT(transferEncrypted(first, second, {wire, 6}));
+                        SC_TEST_EXPECT(transferEncrypted(second, first, {wire, 6}));
+                        SC_TEST_EXPECT(transferEncrypted(first, second, wire));
+                        SC_TEST_EXPECT(transferEncrypted(second, first, wire));
+
+                        SC_TEST_EXPECT(first.consumePlaintext({"A", 1}, size) and size == 1);
+                        SC_TEST_EXPECT(second.consumePlaintext({"B", 1}, size) and size == 1);
+                        SC_TEST_EXPECT(transferEncrypted(first, second, {wire, 5}));
+                        SC_TEST_EXPECT(transferEncrypted(second, first, {wire, 5}));
+                        SC_TEST_EXPECT(transferEncrypted(first, second, wire));
+                        SC_TEST_EXPECT(transferEncrypted(second, first, wire));
+                        char byte = 0;
+                        SC_TEST_EXPECT(first.producePlaintext({&byte, 1}, size) and size == 1 and byte == 'B');
+                        SC_TEST_EXPECT(second.producePlaintext({&byte, 1}, size) and size == 1 and byte == 'A');
+                    };
+                    for (int round = 0; round < 8; ++round)
+                    {
+                        crossUpdates(client, server);
+                        crossUpdates(server, client);
+                    }
+
+                    bool sentClose = false;
+                    SC_TEST_EXPECT(client.closeSession(sentClose) and sentClose);
+                    SC_TEST_EXPECT(transferEncrypted(client, server, {wire, 5}));
+                    SC_TEST_EXPECT(not server.hasReceivedCloseNotify());
+                    SC_TEST_EXPECT(transferEncrypted(client, server, wire));
+                    SC_TEST_EXPECT(server.hasReceivedCloseNotify());
+                    SC_TEST_EXPECT(server.closeSession(sentClose) and sentClose);
+                    SC_TEST_EXPECT(server.close());
+                    SC_TEST_EXPECT(client.close());
+
+                    SC_TEST_EXPECT(server.init(backend));
+                    SC_TEST_EXPECT(client.init(backend));
+                    SC_TEST_EXPECT(server.startServer(listener));
+                    SC_TEST_EXPECT(client.startClient(caller));
+                    SC_TEST_EXPECT(completeMemoryBIOHandshake(client, server, wire));
+                    SC_TEST_EXPECT(transferEncrypted(server, client, wire));
 
                     // At the AES-GCM limit the wire record contains 16 KiB, a type byte and a 16-byte tag.
                     static char block[16384] = {};

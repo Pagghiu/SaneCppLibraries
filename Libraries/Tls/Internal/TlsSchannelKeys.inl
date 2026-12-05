@@ -62,26 +62,28 @@ struct TlsSchannelKeys
         Repeated,
         Next
     };
-    [[nodiscard]] Transition classify(bool sending, const SEC_TRAFFIC_SECRETS& secret) const
+    [[nodiscard]] Transition classify(bool sending, const SEC_TRAFFIC_SECRETS& secret, Span<const UCHAR> material) const
     {
-        if (not supported(secret) or (secretSize and secretSize != secret.TrafficSecretSize))
+        if (not supported(secret) or material.sizeInElements() != secret.TrafficSecretSize or
+            (secretSize and secretSize != secret.TrafficSecretSize))
             return Transition::Invalid;
         const auto& key = keys[sending];
         if (not key.handle)
             return Transition::Next;
         unsigned int difference = 0;
         for (size_t i = 0; i < secretSize; ++i)
-            difference |= key.secret[i] ^ secret.TrafficSecret[i];
+            difference |= key.secret[i] ^ material[i];
         if (difference == 0)
             return Transition::Repeated;
         return application[sending] ? Transition::Invalid : Transition::Next;
     }
 
-    [[nodiscard]] bool install(bool sending, const SEC_TRAFFIC_SECRETS& secret)
+    // Install only material classified as Next.
+    [[nodiscard]] bool install(bool sending, Span<const UCHAR> material)
     {
-        secretSize           = secret.TrafficSecretSize;
+        secretSize           = static_cast<ULONG>(material.sizeInElements());
         application[sending] = active(sending);
-        return replace(keys[sending], secret.TrafficSecret);
+        return replace(keys[sending], material.data());
     }
 
     [[nodiscard]] bool ready() const { return application[0] and application[1]; }

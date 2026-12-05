@@ -811,7 +811,6 @@ static SC::Result runVerifiedHttpsScenario(SC::uint16_t port, SC::TlsBackendKind
         SC_TRY(SC::Result::Explicit(serverTransport.getTlsInfo(connection) == nullptr));
 
     SC::HttpsServerOptions serverOptions;
-    serverOptions.backend.experimentalSchannelTLS13   = protocolVersion == SC::TlsVersion::TLS13;
     serverOptions.backend.backend                     = serverBackend;
     serverOptions.tls.minimumVersion                  = protocolVersion;
     serverOptions.tls.maximumVersion                  = protocolVersion;
@@ -948,12 +947,11 @@ static SC::Result runVerifiedHttpsScenario(SC::uint16_t port, SC::TlsBackendKind
     SC_TRY(client.init(clientStorage));
 
     SC::HttpsClientOptions clientOptions;
-    clientOptions.backend.experimentalSchannelTLS13 = protocolVersion == SC::TlsVersion::TLS13;
-    clientOptions.backend.backend                   = clientBackend;
-    clientOptions.tls.verifyMode                    = clientVerifyMode;
-    clientOptions.tls.minimumVersion                = protocolVersion;
-    clientOptions.tls.maximumVersion                = protocolVersion;
-    clientOptions.tls.caCertificates                = trustedRoots;
+    clientOptions.backend.backend    = clientBackend;
+    clientOptions.tls.verifyMode     = clientVerifyMode;
+    clientOptions.tls.minimumVersion = protocolVersion;
+    clientOptions.tls.maximumVersion = protocolVersion;
+    clientOptions.tls.caCertificates = trustedRoots;
 
     SC::HttpsClientTransport clientTransport;
     clientTransport.setOptions(clientOptions);
@@ -1993,7 +1991,7 @@ struct SC::HttpsTest : public SC::TestCase
         testServerStorageAndBackendPolicy();
 
 #if SC_PLATFORM_WINDOWS
-        if (test_section("Windows HTTPS rejects unsupported TLS13 server policy without an identity"))
+        if (test_section("Windows HTTPS preflights TLS13 availability and identity"))
         {
             using Connection = HttpAsyncConnection<1, 1, 256, 256>;
             Connection                   httpConnections[1];
@@ -2007,10 +2005,22 @@ struct SC::HttpsTest : public SC::TestCase
                 options.backend.backend    = backend;
                 options.tls.minimumVersion = TlsVersion::TLS13;
                 transport.setOptions(options);
-                const auto expected = backend == TlsBackendKind::Auto
-                                          ? TlsError::BackendNoUsableTLSBackendAvailable
-                                          : TlsError::BackendRequestedBackendCannotSatisfyOptions;
-                SC_TEST_EXPECT(transport.init(server, tlsConnections).isError(TlsResultCategory, expected));
+                TlsBackend probe;
+                const bool available = probe.init() and probe.getCapabilities().supportsTLS13;
+                SC_TEST_EXPECT(probe.close());
+                const auto result = transport.init(server, tlsConnections);
+                if (available)
+                {
+                    SC_TEST_EXPECT(
+                        result.isError(TlsResultCategory, TlsError::ConnectionSchannelBorrowedIdentityInvalid));
+                }
+                else
+                {
+                    SC_TEST_EXPECT(
+                        result.isError(TlsResultCategory, TlsError::BackendLoadedBackendCannotSatisfyOptions) or
+                        result.isError(TlsResultCategory, TlsError::BackendNoUsableTLSBackendAvailable) or
+                        result.isError(TlsResultCategory, TlsError::BackendRequestedBackendCannotSatisfyOptions));
+                }
                 SC_TEST_EXPECT(not tlsConnections[0].tlsBackend.isInitialized());
                 SC_TEST_EXPECT(not server.isStarted());
                 SC_TEST_EXPECT(server.claimTransport(&server));
@@ -2084,7 +2094,7 @@ struct SC::HttpsTest : public SC::TestCase
 #endif
 
 #if SC_PLATFORM_WINDOWS
-        if (test_section("experimental Schannel TLS13 serves an Auto HTTPS client", Execute::OnlyExplicit))
+        if (test_section("Schannel TLS13 serves an Auto HTTPS client", Execute::OnlyExplicit))
         {
             // The ephemeral CI leaf is self-signed. Reject it before HTTP, then reopen the same endpoint.
             VerifiedHttpsOutcome rejected;

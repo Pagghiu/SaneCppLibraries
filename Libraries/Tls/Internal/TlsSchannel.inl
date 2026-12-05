@@ -329,9 +329,9 @@ Result TlsConnectionPrivate::startSchannelClient(const TlsClientOptions& options
 
     auto*     credentials = reinterpret_cast<CredHandle*>(internal.get().schannel().credentialsStorage);
     TimeStamp expiry      = {};
-    // Unspecified bounds retain the existing Schannel stream policy.
+    // Schannel chooses the record mode before sending the first byte. Pin an omitted ceiling to the floor.
     const TlsVersion maximum =
-        options.maximumVersion == TlsVersion::Unknown ? TlsVersion::TLS12 : options.maximumVersion;
+        options.maximumVersion == TlsVersion::Unknown ? options.minimumVersion : options.maximumVersion;
     SECURITY_STATUS status = acquireSchannelCredentials(
         backend->internal.get().pSchannelAcquireCredentials, backend->internal.get().schannelRuntime, false,
         options.minimumVersion, maximum, credentialFlags, nullptr, *credentials, expiry);
@@ -540,7 +540,7 @@ Result TlsConnectionPrivate::startSchannelBorrowedServer(const TlsServerOptions&
     backend->activeConnections &= ~SchannelCredentialAcquisitionFailureTestFlag;
 #endif
     const TlsVersion maximum =
-        options.maximumVersion == TlsVersion::Unknown ? TlsVersion::TLS12 : options.maximumVersion;
+        options.maximumVersion == TlsVersion::Unknown ? options.minimumVersion : options.maximumVersion;
     SC_TRY(checkTls(not forceCredentialFailure and
                         acquireSchannelCredentials(runtime.pSchannelAcquireCredentials, runtime.schannelRuntime, true,
                                                    options.minimumVersion, maximum, credentialFlags, certificate,

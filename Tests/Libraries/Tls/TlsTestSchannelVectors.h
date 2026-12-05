@@ -37,12 +37,8 @@ struct TlsSchannelKeyTest
             return false;
         const auto cleanup = MakeDeferred([&] { keys.close(); });
 
-        struct
-        {
-            SEC_TRAFFIC_SECRETS value;
-            UCHAR               tail[48];
-        } storage    = {};
-        auto& secret = storage.value;
+        SEC_TRAFFIC_SECRETS secret = {};
+        UCHAR               bytes[48];
         memcpy(secret.SymmetricAlgId, BCRYPT_AES_ALGORITHM, sizeof(BCRYPT_AES_ALGORITHM));
         memcpy(secret.ChainingMode, BCRYPT_CHAIN_MODE_GCM, sizeof(BCRYPT_CHAIN_MODE_GCM));
         memcpy(secret.HashAlgId, aes256 ? BCRYPT_SHA384_ALGORITHM : BCRYPT_SHA256_ALGORITHM,
@@ -51,23 +47,27 @@ struct TlsSchannelKeyTest
         secret.KeySize           = aes256 ? 32 : 16;
         secret.TrafficSecretSize = aes256 ? 48 : 32;
 
+        const Span<const UCHAR> material = {bytes, secret.TrafficSecretSize};
+
         // Mirror the same synthetic sender on the read side to verify both directions against every answer.
         using Transition = TlsSchannelKeys::Transition;
         for (bool sending : {false, true})
         {
-            memset(secret.TrafficSecret, 0xff, secret.TrafficSecretSize);
-            if (keys.classify(sending, secret) != Transition::Next or not keys.install(sending, secret) or
+            memset(bytes, 0xff, material.sizeInElements());
+            const Span<const UCHAR> truncated = {bytes, material.sizeInElements() - 1};
+            if (keys.classify(sending, secret, truncated) != Transition::Invalid or
+                keys.classify(sending, secret, material) != Transition::Next or not keys.install(sending, material) or
                 keys.advance(sending))
                 return false;
-            for (size_t i = 0; i < secret.TrafficSecretSize; ++i)
-                secret.TrafficSecret[i] = static_cast<UCHAR>(i);
-            if (keys.classify(sending, secret) != Transition::Next or not keys.install(sending, secret))
+            for (size_t i = 0; i < material.sizeInElements(); ++i)
+                bytes[i] = static_cast<UCHAR>(i);
+            if (keys.classify(sending, secret, material) != Transition::Next or not keys.install(sending, material))
                 return false;
             keys.keys[sending].sequence = 0x010203;
-            if (keys.classify(sending, secret) != Transition::Repeated)
+            if (keys.classify(sending, secret, material) != Transition::Repeated)
                 return false;
-            secret.TrafficSecret[secret.TrafficSecretSize - 1] ^= 1;
-            if (keys.classify(sending, secret) != Transition::Invalid)
+            bytes[material.sizeInElements() - 1] ^= 1;
+            if (keys.classify(sending, secret, material) != Transition::Invalid)
                 return false;
         }
 

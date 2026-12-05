@@ -123,10 +123,6 @@ struct SC_TLS_EXPORT TlsBackendOptions
 
     bool requireClient = true;
     bool requireServer = false;
-
-    /// Opt in to Schannel message mode for connections with both version bounds set to TLS13.
-    /// Requires a modern Windows SDK and runtime. Does not change the default TLS 1.2 connection policy.
-    bool experimentalSchannelTLS13 = false;
 };
 
 /// @brief Implemented provider features, not proof of OS policy or peer negotiation.

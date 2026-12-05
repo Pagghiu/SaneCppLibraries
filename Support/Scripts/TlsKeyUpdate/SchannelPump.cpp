@@ -69,7 +69,7 @@ bool exchange(SOCKET socket, SC::TlsConnection& tls)
             {
                 REQUIRE(tls.producePlaintext({&echo, 1}, count));
                 queued = count != 0;
-                REQUIRE(not queued or (echoes < 3 and echo == 'A' + echoes));
+                REQUIRE(not queued or (echoes < 6 and echo == 'A' + echoes));
             }
             // Attempt the application write before draining any queued control output.
             if (queued)
@@ -82,7 +82,7 @@ bool exchange(SOCKET socket, SC::TlsConnection& tls)
             if (tls.hasReceivedCloseNotify() and not tls.hasSentCloseNotify())
             {
                 bool complete = false;
-                REQUIRE(echoes == 3 and not queued);
+                REQUIRE(echoes == 6 and not queued);
                 REQUIRE(tls.closeSession(complete));
             }
         }
@@ -97,7 +97,7 @@ bool exchange(SOCKET socket, SC::TlsConnection& tls)
             continue;
         }
         if (tls.getState() == SC::TlsConnectionState::SessionClosed)
-            return check(tls.hasReceivedCloseNotify() and tls.hasSentCloseNotify() and echoes == 3,
+            return check(tls.hasReceivedCloseNotify() and tls.hasSentCloseNotify() and echoes == 6,
                          "authenticated close");
         if (begin == end)
         {
@@ -121,11 +121,10 @@ bool run(SOCKET socket, bool client)
 
     SC::TlsBackend        backend;
     SC::TlsBackendOptions settings;
-    settings.backend                   = SC::TlsBackendKind::Schannel;
-    settings.requireServer             = not client;
-    settings.requireClient             = client;
-    settings.minimumVersion            = SC::TlsVersion::TLS13;
-    settings.experimentalSchannelTLS13 = true;
+    settings.backend        = SC::TlsBackendKind::Schannel;
+    settings.requireServer  = not client;
+    settings.requireClient  = client;
+    settings.minimumVersion = SC::TlsVersion::TLS13;
     REQUIRE(backend.init(settings));
     SC::TlsConnection tls;
     REQUIRE(tls.init(backend));
@@ -196,6 +195,6 @@ int main(int argc, char** argv)
         closesocket(socket);
     WSACleanup();
     if (success)
-        std::printf("Schannel %s PASS (TLS 1.3, three echoes, authenticated close)\n", argv[1]);
+        std::printf("Schannel %s PASS (TLS 1.3, six echoes, authenticated close)\n", argv[1]);
     return success ? 0 : 1;
 }
