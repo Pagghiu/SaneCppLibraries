@@ -9,16 +9,16 @@ management service.
 
 | Platform | TLS implementation | Identity supplied by you |
 | --- | --- | --- |
-| Windows | Schannel, TLS 1.2 | Existing CurrentUser Microsoft Software KSP RSA signing key, DER leaf and optional DER intermediate |
+| Windows | Schannel, TLS 1.2 default or explicit TLS 1.3-only | Existing CurrentUser Microsoft Software KSP RSA signing key, DER leaf and optional DER intermediate |
 | macOS 15+ | Secure Transport, TLS 1.2 | PKCS#12 file, imported into memory only |
 | Linux | GnuTLS or OpenSSL 3, TLS 1.2 default or explicit TLS 1.3-only | PEM certificate chain and unencrypted PEM private key |
 
 The example defaults to TLS 1.2 for a common native-platform baseline. Select
 `--tls-version 1.3` for an exact TLS 1.3-only policy on a supported provider.
-It never falls back to TLS 1.2. Native Windows and macOS reject it. Schannel
-TLS 1.3 is deferred after an independently reproduced KeyUpdate ordering failure
-on the tested Windows builds. The native Windows/macOS paths need no external TLS
-library, provider headers, `.mm` source or TLS link flags.
+The explicit policy rejects TLS 1.2 clients. Windows selects the experimental
+Schannel TLS 1.3 path when the platform supports it. macOS rejects the TLS 1.3
+policy. The native Windows/macOS paths need no external TLS library, provider
+headers, `.mm` source or TLS link flags.
 
 ## Build
 
@@ -131,6 +131,24 @@ SC does not provision, import, delete or change permissions on this key.
 .\SC.bat build compile BasicHttpsServer Debug
 .\SC.bat build run BasicHttpsServer Debug -- --certificate C:\certs\leaf.der `
   --intermediate C:\certs\intermediate.der --key-name 'existing-key-name' --seconds 30
+```
+
+On a Windows system with the required Schannel support, add `--tls-version 1.3`
+to require TLS 1.3. The server reports an error if that policy is unavailable.
+
+```powershell
+.\SC.bat build run BasicHttpsServer Debug -- --tls-version 1.3 --certificate C:\certs\leaf.der `
+  --intermediate C:\certs\intermediate.der --key-name 'existing-key-name' --seconds 30
+```
+
+Run the local check with a TLS 1.3-capable curl. It uses the repository's Windows
+credential fixture, verifies the localhost server against the fixture root,
+checks that a TLS 1.2-only handshake fails, and verifies a second TLS 1.3 request
+on the same server. It disables Schannel's certificate revocation checks for the
+local fixture. Use `-Port` if port 17453 is in use.
+
+```powershell
+.\Support\Scripts\CheckBasicHttpsTls13.ps1 -Configuration Debug
 ```
 
 Omit `--intermediate` for a directly trusted leaf. The example accepts one

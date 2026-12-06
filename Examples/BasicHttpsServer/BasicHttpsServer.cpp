@@ -109,7 +109,7 @@ struct BasicHttpsServerExample
             return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
 #endif
         SC_TRY((tlsVersion != "1.3" or options.backend.backend == TlsBackendKind::Auto or
-                TlsBackend::capabilitiesOf(options.backend.backend).supportsTLS13)
+                TlsBackend::canSatisfy(options.backend.backend, options.backend))
                    ? Result(true)
                    : Result::Error(TlsResultCategory, TlsError::BackendMinimumTLSVersionNotSupported));
         return Result(true);
