@@ -186,12 +186,57 @@ jobs:
       run: SC.bat build compile SCStdCppHeaderNoLinkTest ${{ matrix.config }} ${{ matrix.params.generator }} %WINDOWS_LONG_PATH_ARGS%
     - name: test SCTest
       shell: pwsh
-      run: ./Support/Scripts/CheckSchannelTLS13.ps1 -Configuration ${{ matrix.config }} -Generator ${{ matrix.params.generator }} -AllTests -CheckMessages:('${{ matrix.params.os }}' -eq 'windows-2025')
+      run: ./Support/Scripts/CheckSchannelTLS13.ps1 -Configuration ${{ matrix.config }} -Generator ${{ matrix.params.generator }} -AllTests -CheckMessages
       env:
         SC_CRYPTOGRAPHY_TEST_REQUIRE_OPENSSL: 1
     - name: test InteropSTL
       shell: cmd
       run: SC.bat build run InteropSTL ${{ matrix.config }} ${{ matrix.params.generator }} %WINDOWS_LONG_PATH_ARGS%
+
+  schannel-key-update:
+    runs-on: windows-2025
+    timeout-minutes: 8
+
+    steps:
+    - uses: actions/checkout@v5
+    - name: Initialize MSVC environment
+      shell: pwsh
+      run: ./Support/Scripts/InitializeMsvcEnvironment.ps1
+    - name: Check TLS 1.3 KeyUpdate with an independent OpenSSL peer
+      shell: pwsh
+      run: |
+        $openSSL = Join-Path $env:ProgramFiles "OpenSSL"
+        $openSSLExe = Join-Path $openSSL "bin\openssl.exe"
+        $env:Path = "$(Join-Path $openSSL 'bin');$env:Path"
+        $version = & $openSSLExe version
+        if ($LASTEXITCODE -ne 0 -or $version -notmatch '^OpenSSL 3\.') {
+          throw "Hosted OpenSSL 3 is required, found: $version"
+        }
+        Write-Output $version
+        $importLibs = Join-Path $openSSL 'lib\VC\x64\MD'
+        if (-not (Test-Path (Join-Path $importLibs 'libssl.lib')) -or
+            -not (Test-Path (Join-Path $importLibs 'libcrypto.lib'))) {
+          throw "Hosted OpenSSL x64 import libraries were not found in $importLibs"
+        }
+        $sources = Join-Path $PWD 'Support\Scripts\TlsKeyUpdate'
+        $tls = Join-Path $PWD 'Libraries\Tls\Tls.cpp'
+        Push-Location $env:RUNNER_TEMP
+        try {
+          cl /nologo /std:c++17 /permissive- /W4 /WX /EHsc /MD /Fe:OpenSslPeer.exe "/I$openSSL\include" `
+            "$sources\OpenSslPeer.cpp" /link "/LIBPATH:$importLibs" libssl.lib libcrypto.lib ws2_32.lib
+          if ($LASTEXITCODE -ne 0) { throw "OpenSSL peer compilation failed ($LASTEXITCODE)" }
+          cl /nologo /std:c++17 /permissive- /W4 /WX /EHsc /Fe:SchannelPump.exe `
+            "$sources\SchannelPump.cpp" $tls crypt32.lib ncrypt.lib ws2_32.lib
+          if ($LASTEXITCODE -ne 0) { throw "Schannel pump compilation failed ($LASTEXITCODE)" }
+          python "$sources\Listen.py" OpenSslPeer.exe --openssl $openSSLExe --port 0 --pump SchannelPump.exe
+          if ($LASTEXITCODE -ne 0) { throw "Schannel KeyUpdate matrix failed ($LASTEXITCODE)" }
+        } finally {
+          Pop-Location
+        }
+
+    - name: Verify the TLS 1.3 example and recovery after a TLS 1.2 request
+      shell: pwsh
+      run: ./Support/Scripts/CheckBasicHttpsTls13.ps1 -Curl "$env:SystemRoot\System32\curl.exe"
 
   core-arm64:
     runs-on: windows-11-vs2026-arm
@@ -334,7 +379,7 @@ jobs:
   # Preserve existing matrix check names as gates over all required workload groups.
   build:
     if: always()
-    needs: [core, core-arm64, auxiliary, build-fixtures]
+    needs: [core, core-arm64, schannel-key-update, auxiliary, build-fixtures]
     strategy:
       matrix:
         config: [ Debug, Release ]
