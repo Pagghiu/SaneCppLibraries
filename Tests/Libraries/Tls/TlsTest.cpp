@@ -5126,6 +5126,16 @@ struct SC::TlsTest : public SC::TestCase
                     SC_TEST_EXPECT(connection.produceEncrypted(encrypted, alertSize) and alertSize == 0);
                     SC_TEST_EXPECT(connection.close());
 
+                    SC_TEST_EXPECT(connection.init(backend));
+                    SC_TEST_EXPECT(connection.startClient(client));
+                    SC_TEST_EXPECT(connection.produceEncrypted(encrypted, total) and total > 0);
+                    const char refused[] = {21, 3, 3, 0, 2, 2, 70}; // fatal protocol_version
+                    const auto rejection = connection.consumeEncrypted(refused, consumed);
+                    SC_TEST_EXPECT(rejection.isError(TlsResultCategory, TlsError::ConnectionSchannelHandshakeFailed));
+                    SC_TEST_EXPECT(connection.getState() == TlsConnectionState::Error);
+                    SC_TEST_EXPECT(connection.produceEncrypted(encrypted, alertSize) and alertSize == 0);
+                    SC_TEST_EXPECT(connection.close());
+
                     client.minimumVersion = TlsVersion::TLS12;
                     SC_TEST_EXPECT(connection.init(backend));
                     SC_TEST_EXPECT(not connection.startClient(client)); // No mixed-range retry.

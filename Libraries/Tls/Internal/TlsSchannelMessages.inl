@@ -310,7 +310,12 @@ Result TlsConnectionPrivate::schannel13Read()
         if (type == 21 and size == 2 and data[1] == 90 and not native.messageSize)
             continue; // user_canceled may precede close_notify.
         if (type == 21 and size == 2 and data[1] != 0)
-            return schannel13Error(); // Do not respond to an error alert.
+        {
+            // A peer can refuse the handshake with a valid alert. Never echo it.
+            if (state == TlsConnectionState::Handshaking)
+                return schannel13Error(TlsError::ConnectionSchannelHandshakeFailed);
+            return schannel13Error();
+        }
         if (type == 22 and size)
         {
             SC_TRY(schannel13Messages(data, size));
