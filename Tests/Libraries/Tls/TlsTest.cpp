@@ -5427,19 +5427,23 @@ struct SC::TlsTest : public SC::TestCase
                     TlsAsyncTransportStorage<> queues;
                     TlsAsyncTransport          transport;
                     TlsHandshakePumpEvents     events;
-                    transport.onError.bind<TlsHandshakePumpEvents, &TlsHandshakePumpEvents::onError>(events);
-                    TlsAsyncTransportOptions settings;
+                    TlsAsyncTransportOptions   settings;
                     settings.sendCloseNotifyOnWritableEnd = false;
-                    SC_TEST_EXPECT(transport.init(backend, input, output, pool, queues.queues(), settings));
-                    auto& receiver = transport.getConnection();
-                    SC_TEST_EXPECT(receiver.startServer(listener));
-                    SC_TEST_EXPECT(client.init(backend));
-                    SC_TEST_EXPECT(client.startClient(caller));
-                    SC_TEST_EXPECT(completeMemoryBIOHandshake(client, receiver, wire));
-                    SC_TEST_EXPECT(transferEncrypted(receiver, client, wire));
-                    SC_TEST_EXPECT(TlsAsyncTestHooks::activate(transport));
-                    SC_TEST_EXPECT(TlsTestHooks::schannelRequestUpdate(client));
-                    SC_TEST_EXPECT(client.produceEncrypted(wire, count) and count == 49);
+                    const auto prepareUpdate              = [&]
+                    {
+                        transport.onError.bind<TlsHandshakePumpEvents, &TlsHandshakePumpEvents::onError>(events);
+                        SC_TEST_EXPECT(transport.init(backend, input, output, pool, queues.queues(), settings));
+                        auto& receiver = transport.getConnection();
+                        SC_TEST_EXPECT(receiver.startServer(listener));
+                        SC_TEST_EXPECT(client.init(backend));
+                        SC_TEST_EXPECT(client.startClient(caller));
+                        SC_TEST_EXPECT(completeMemoryBIOHandshake(client, receiver, wire));
+                        SC_TEST_EXPECT(transferEncrypted(receiver, client, wire));
+                        SC_TEST_EXPECT(TlsAsyncTestHooks::activate(transport));
+                        SC_TEST_EXPECT(TlsTestHooks::schannelRequestUpdate(client));
+                        SC_TEST_EXPECT(client.produceEncrypted(wire, count) and count == 49);
+                    };
+                    prepareUpdate();
                     memcpy(wire + count, oversized, sizeof(oversized));
                     SC_TEST_EXPECT(input.emitEncrypted({wire, count + sizeof(oversized)}));
                     SC_TEST_EXPECT(output.pendingWrite.isValid() and output.used == 27 and events.errors == 0);
@@ -5451,6 +5455,20 @@ struct SC::TlsTest : public SC::TestCase
                     SC_TEST_EXPECT(events.errors == 1 and not output.pendingWrite.isValid());
                     SC_TEST_EXPECT(client.consumeEncrypted({sent, 27}, count) and count == 27);
                     SC_TEST_EXPECT(TlsTestHooks::schannelOverflowAlert(client, {sent + 27, 24}));
+                    SC_TEST_EXPECT(transport.close());
+                    SC_TEST_EXPECT(client.close());
+
+                    // EOF during the second record of a fragmented update cannot authenticate closure.
+                    events.errors = 0;
+                    output.used   = 0;
+                    prepareUpdate();
+                    SC_TEST_EXPECT(input.emitEncrypted({wire, count - 1}));
+                    SC_TEST_EXPECT(events.errors == 0 and output.used == 0);
+                    input.eventEnd.emit();
+                    SC_TEST_EXPECT(
+                        events.errors == 1 and
+                        events.lastError.isError(TlsResultCategory,
+                                                 TlsError::AsyncDecryptStreamEncryptedStreamEndedWithoutCloseNotify));
                     SC_TEST_EXPECT(transport.close());
 
                     // Before the first key the same failure sends one plaintext alert.
