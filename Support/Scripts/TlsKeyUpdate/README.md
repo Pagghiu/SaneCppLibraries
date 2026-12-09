@@ -2,6 +2,8 @@
 
 This diagnostic runs the public SC Schannel TLS 1.3 connection in both roles against OpenSSL 3. Each role negotiates `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` in separate connections. The OpenSSL peer confirms a baseline echo, sends five KeyUpdates across one connection, and requires an authenticated reciprocal KeyUpdate before the echo for each of the three requested updates. The other two updates request no reply. Schannel receives ciphertext in chunks of at most 17 bytes and drains output through a 37-byte buffer. Both peers verify the exchange of `close_notify`. [RFC 9846 §4.7.3](https://www.rfc-editor.org/rfc/rfc9846.html#section-4.7.3)
 
+The OpenSSL server issues two session tickets and presents a certificate with a 10,000-byte comment to exercise handshake reassembly within the 16 KiB message limit. The Schannel client discards the tickets.
+
 The Windows side uses a temporary caller-owned test signing key and self-signed leaf from the existing fixture. OpenSSL verifies the leaf against the copy sent over the fixture channel and checks the name `localhost`. The Schannel client uses `InsecureNoVerify` for the isolated OpenSSL fixture. The test makes no system trust changes and loads OpenSSL only in the independent test peer. The Windows workflow runs the four combinations on native x64 using the runner image’s OpenSSL 3 installation.
 
 ## Run with a separate peer host

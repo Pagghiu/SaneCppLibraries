@@ -275,7 +275,8 @@ System policy can still prevent a handshake.
 Schannel performs the handshake. Clients verify the server using Windows system trust by default. Windows
 BCrypt protects records. SC frames the records and schedules a requested KeyUpdate ahead of the next application
 write. No extra DLL is needed. Use a Windows SDK with SSPI message mode and a TLS 1.3-capable Windows runtime.
-Interoperability tests cover Windows 11 ARM builds 26300.10248 and 26300.10251 with native ARM64 and emulated x64 processes.
+The TLS 1.3 exchange tests cover Windows 11 ARM64 and Windows Server 2022 and 2025 x64.
+The independent OpenSSL peer exercises both roles on Windows 11 ARM64 and Server 2025 x64.
 
 This first implementation accepts AES-128-GCM/SHA-256 and AES-256-GCM/SHA-384. A single incoming handshake
 message must fit in 16 KiB, including its envelope. The 32 KiB output queue must hold the outgoing

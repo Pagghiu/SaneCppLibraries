@@ -15,8 +15,8 @@ management service.
 
 The example defaults to TLS 1.2 for a common native-platform baseline. Select
 `--tls-version 1.3` for an exact TLS 1.3-only policy on a supported provider.
-The explicit policy rejects TLS 1.2 clients. Windows selects the experimental
-Schannel TLS 1.3 path when the platform supports it. macOS rejects the TLS 1.3
+The explicit policy rejects TLS 1.2 clients. Windows uses Schannel
+message mode when the platform supports it. macOS rejects the TLS 1.3
 policy. The native Windows/macOS paths need no external TLS library, provider
 headers, `.mm` source or TLS link flags.
 
@@ -145,7 +145,7 @@ Run the local check with a TLS 1.3-capable curl. It uses the repository's Window
 credential fixture, verifies the localhost server against the fixture root,
 checks that a TLS 1.2-only handshake fails, and verifies a second TLS 1.3 request
 on the same server. It disables Schannel's certificate revocation checks for the
-local fixture. Use `-Port` if port 17453 is in use.
+local fixture. Leave loopback port 8443 free during this check.
 
 ```powershell
 .\Support\Scripts\CheckBasicHttpsTls13.ps1 -Configuration Debug
