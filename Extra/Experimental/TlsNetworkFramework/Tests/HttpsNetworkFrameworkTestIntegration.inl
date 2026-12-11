@@ -5,6 +5,7 @@
 #if SC_PLATFORM_APPLE
 #include "../Libraries/Https/Internal/HttpsNetworkClient.h"
 #include "../Libraries/Https/Internal/HttpsNetworkServer.h"
+#include "../Libraries/Tls/Internal/TlsNetworkError.h"
 
 static SC::Result runNetworkHttpsSystemTrustInterop(SC::StringSpan url)
 {
@@ -303,14 +304,13 @@ static SC::Result runNetworkHttpsLibreSSLInterop(SC::uint16_t port)
     return SC::Result(true);
 }
 
-static SC::Result runNetworkHttpsCurlInterop(SC::uint16_t port)
+static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
 {
-    static constexpr SC::StringSpan caPath = "/tmp/sc-https-network-framework-ca.pem";
-    SC::FileDescriptor              caFile;
-    SC_TRY(caFile.open(caPath, SC::FileOpen::Write));
-    SC_TRY(caFile.write({ApiLocalhostPkcs12Certificate, sizeof(ApiLocalhostPkcs12Certificate) - 1}, 0));
-    SC_TRY(caFile.close());
-
+    SC::ProcessEnvironment environment;
+    SC::StringSpan         script;
+    SC_TRY(environment.get("SC_NETWORK_PEER", script));
+    SC::String portString = SC::StringEncoding::Ascii;
+    SC_TRY(SC::StringBuilder::format(portString, "{}", port));
     char   identityBytes[4096];
     size_t identitySize = 0;
     SC_TRY(decodeBase64({ApiLocalhostPkcs12Base64, sizeof(ApiLocalhostPkcs12Base64) - 1}, identityBytes, identitySize));
@@ -348,103 +348,92 @@ static SC::Result runNetworkHttpsCurlInterop(SC::uint16_t port)
     SC::HttpsNetworkServerConnection networkStorage[1];
     networkStorage[0].setStorage(serverStorage[0], tlsConnection);
     SC::HttpsNetworkServerTransport transport;
+    SC::HttpsNetworkServerOptions   options;
+    options.tls.minimumVersion = SC::TlsVersion::TLS13;
+    options.tls.maximumVersion = SC::TlsVersion::TLS13;
+    transport.setOptions(options);
     SC_TRY(transport.init(server, listener, networkStorage));
 
-    SC::AsyncLoopTimeout stopTimer;
-    SC::AsyncLoopTimeout timeout;
-    struct NetworkCurlContext
+    struct NetworkPeerContext
     {
-        SC::HttpsNetworkServerTransport* transport = nullptr;
-        SC::AsyncEventLoop*              loop      = nullptr;
-        SC::AsyncLoopTimeout*            stopTimer = nullptr;
-        SC::AsyncLoopTimeout*            timeout   = nullptr;
-
-        SC::Result responseResult = SC::Result(true);
-        SC::Result transportError = SC::Result(true);
+        SC::TlsNetworkConnection& tls;
+        SC::Result                responseResult = SC::Result(true);
+        SC::Result                transportError = SC::Result(true);
 
         int  requests = 0;
+        int  refusals = 0;
         bool ready    = false;
-        bool stopped  = false;
         bool timedOut = false;
-
-        void onReady(SC::uint16_t) { ready = true; }
+        bool finished = false;
 
         void onRequest(SC::HttpConnection& connection)
         {
             requests++;
-            responseResult = connection.response.sendBody(200, "INDEPENDENT");
-            if (responseResult)
+            if (tls.getInfo().negotiatedVersion != SC::TlsVersion::TLS13)
             {
-                (void)stopTimer->start(*loop, SC::TimeMs{100});
+                responseResult = SC::Result(false);
+                return;
             }
+            if (responseResult)
+                responseResult = connection.response.sendBody(200, "INDEPENDENT");
         }
 
         void onError(SC::Result result)
         {
+            if (requests == 1 and refusals == 0 and
+                result.isError(SC::TlsResultCategory, SC::TlsNetworkError::NetworkConnectionNativeConnectionFailed))
+            {
+                refusals++;
+                return;
+            }
             transportError = result;
-            if (transport->isActive())
-            {
-                stopped = transport->stop();
-            }
         }
+    } context{tlsConnection};
 
-        void onStop(SC::AsyncLoopTimeout::Result&)
-        {
-            (void)timeout->unschedule(*loop);
-            stopped = transport->stop();
-        }
+    SC::AsyncLoopTimeout timeout;
+    timeout.callback  = [&context](SC::AsyncLoopTimeout::Result&) { context.timedOut = true; };
+    transport.onReady = [&context](SC::uint16_t) { context.ready = true; };
+    transport.onError.bind<NetworkPeerContext, &NetworkPeerContext::onError>(context);
+    server.onRequest.bind<NetworkPeerContext, &NetworkPeerContext::onRequest>(context);
+    server.onError.bind<NetworkPeerContext, &NetworkPeerContext::onError>(context);
 
-        void onTimeout(SC::AsyncLoopTimeout::Result& result)
-        {
-            if (result.isValid())
-            {
-                timedOut = true;
-                stopped  = transport->stop();
-            }
-        }
-    } context;
-    context.transport = &transport;
-    context.loop      = &loop;
-    context.stopTimer = &stopTimer;
-    context.timeout   = &timeout;
-
-    transport.onReady.bind<NetworkCurlContext, &NetworkCurlContext::onReady>(context);
-    transport.onError.bind<NetworkCurlContext, &NetworkCurlContext::onError>(context);
-    server.onRequest.bind<NetworkCurlContext, &NetworkCurlContext::onRequest>(context);
-    server.onError.bind<NetworkCurlContext, &NetworkCurlContext::onError>(context);
-    stopTimer.callback.bind<NetworkCurlContext, &NetworkCurlContext::onStop>(context);
-    timeout.callback.bind<NetworkCurlContext, &NetworkCurlContext::onTimeout>(context);
-
-    SC_TRY(timeout.start(loop, SC::TimeMs{10000}));
+    SC_TRY(timeout.start(loop, SC::TimeMs{20000}));
     SC_TRY(transport.start(loop, port, identity));
+    while (not context.ready and context.transportError and not context.timedOut)
+        SC_TRY(loop.runOnce());
 
-    struct CurlContext
+    SC::AsyncLoopWakeUp finished;
+    finished.callback     = [&context](SC::AsyncLoopWakeUp::Result&) { context.finished = true; };
+    SC::Result peerResult = SC::Result(true);
+    for (int attempt = 0; attempt < 3 and peerResult and context.transportError and not context.timedOut; ++attempt)
     {
-        SC::Process process;
-        SC::String  output     = SC::StringEncoding::Ascii;
-        SC::String  errors     = SC::StringEncoding::Ascii;
-        SC::String  resolve    = SC::StringEncoding::Ascii;
-        SC::String  url        = SC::StringEncoding::Ascii;
-        SC::Result  result     = SC::Result(false);
-        int32_t     exitStatus = -1;
-    } curl;
-    SC_TRY(SC::StringBuilder::format(curl.resolve, "api.localhost:{}:127.0.0.1", port));
-    SC_TRY(SC::StringBuilder::format(curl.url, "https://api.localhost:{}/network", port));
-
-    SC::Thread curlThread;
-    auto       curlThreadFunction = [&curl](SC::Thread& thread)
-    {
-        thread.setThreadName(SC_NATIVE_STR("HttpsNetworkCurl"));
-        curl.result =
-            curl.process.exec({"/usr/bin/curl", "--fail", "--silent", "--show-error", "--http1.1", "--retry", "20",
-                               "--retry-connrefused", "--retry-delay", "0", "--retry-max-time", "5", "--max-time", "10",
-                               "--cacert", caPath, "--resolve", curl.resolve.view(), curl.url.view()},
-                              curl.output, SC::Process::StdIn(), curl.errors);
-        curl.exitStatus = curl.process.getExitStatus();
-    };
-    SC_TRY(curlThread.start(curlThreadFunction));
+        context.finished = false;
+        SC::Thread peerThread;
+        auto       runPeer = [&](SC::Thread&)
+        {
+            SC::Process    process;
+            SC::StringSpan certificate = ApiLocalhostPkcs12Certificate;
+            SC::StringSpan version     = attempt == 1 ? SC::StringSpan("TLSv1.2") : SC::StringSpan("TLSv1.3");
+            peerResult                 = process.exec({"/usr/bin/env", "node", script, portString.view(), version},
+                                                      SC::Process::StdOut(), certificate);
+            if (peerResult)
+                peerResult = SC::Result::Explicit(process.getExitStatus() == 0);
+            (void)finished.wakeUp(loop);
+        };
+        SC_TRY(finished.start(loop));
+        SC_TRY(peerThread.start([&runPeer](SC::Thread& thread) { runPeer(thread); }));
+        // A peer can finish before the native cancellation barrier returns the only slot.
+        SC::Result ran = SC::Result(true);
+        while (ran and not context.timedOut and
+               (not context.finished or tlsConnection.getState() != SC::TlsNetworkConnection::State::Idle))
+            ran = loop.runOnce();
+        SC_TRY(peerThread.join());
+        SC_TRY(ran);
+    }
+    if (not context.timedOut)
+        SC_TRY(timeout.unschedule(loop));
+    SC_TRY(transport.stop());
     SC_TRY(loop.run());
-    SC_TRY(curlThread.join());
 
     SC_TRY(server.close());
     SC_TRY(listener.close());
@@ -457,10 +446,9 @@ static SC::Result runNetworkHttpsCurlInterop(SC::uint16_t port)
 
     SC_TRY(context.responseResult);
     SC_TRY(context.transportError);
-    SC_TRY(curl.result);
-    SC_TRY(SC::Result::Explicit(curl.exitStatus == 0));
-    SC_TRY(SC::Result::Explicit(context.ready and context.requests == 1 and context.stopped and not context.timedOut));
-    SC_TRY(SC::Result::Explicit(curl.output.view() == "INDEPENDENT"));
+    SC_TRY(peerResult);
+    SC_TRY(SC::Result::Explicit(context.ready and context.requests == 2 and context.refusals == 1 and
+                                not context.timedOut));
     return SC::Result(true);
 }
 #endif

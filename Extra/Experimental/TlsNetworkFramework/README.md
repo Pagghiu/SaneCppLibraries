@@ -10,34 +10,36 @@ This folder preserves the Apple-only Network.framework TLS transport prototype, 
 - `Tests/TlsNetworkFrameworkPrototype.inl` contains the raw Network.framework lifecycle probe.
 - `Tests/*Integration.inl` contains the SCTest helpers. `Tests/*Sections.inl` registers the lifecycle, loopback, trust, and interoperability checks.
 
-## Evaluating the prototype
+## Running the local TLS 1.3 matrix
 
-The prototype requires macOS and Apple Clang with blocks enabled. From the repository root, check the three implementation adapters with:
+From the repository root on macOS with Apple Clang, memory-only PKCS#12 import
+and Node.js with TLS 1.3 on PATH:
 
 ```sh
-xcrun clang++ -std=c++14 -fblocks -fsyntax-only -I . \
-  Extra/Experimental/TlsNetworkFramework/Libraries/Tls/TlsNetworkFrameworkRuntimePrototype.cpp \
-  Extra/Experimental/TlsNetworkFramework/Libraries/Tls/TlsAsyncStreamsPrototype.cpp \
-  Extra/Experimental/TlsNetworkFramework/Libraries/Https/HttpsNetworkFrameworkPrototype.cpp
+sh Extra/Experimental/TlsNetworkFramework/CheckNetworkTls13.sh
 ```
 
-To run a prototype test, opt in from a local checkout:
+This compiles the separate `SCTlsNetworkTest` target in Debug and Release.
+The implementation stays in C++ with Clang blocks. Node is an independent
+test peer only. The experimental listener binds IPv4 loopback. Set
+`SC_TEST_NETWORK_OFFSET` to change the default port offset of 4100.
 
-1. In `configureTests` in `Tools/SC-build.cpp`, after the `addSaneCppLibraries` call, add these source selections. Leave the ordinary TLS implementation in the target.
+- The native pair checks TLS 1.3 and ALPN, rejects an incorrect hostname and
+  an untrusted leaf, fills and drains the write queue, and exercises shutdown
+  and cancellation. The HTTPS pair also tests keep-alive.
+- The independent peer receives the public test certificate on stdin. It
+  checks the chain, hostname, protocol, ALPN and HTTP response, then requires
+  a protocol-version alert for TLS 1.2 and repeats the successful request.
+  The listener stays up; the test waits for the same slot to become idle.
+- Server identities are imported in memory only. Do not work around a missing
+  import capability by using a persistent keychain.
 
-   ```cpp
-   SC_TRY(project.addFiles("Extra/Experimental/TlsNetworkFramework/Libraries/Tls", "*Prototype.cpp"));
-   SC_TRY(project.removeFiles("Libraries/Https", "Https.cpp"));
-   SC_TRY(project.addFiles("Extra/Experimental/TlsNetworkFramework/Libraries/Https", "HttpsNetworkFrameworkPrototype.cpp"));
-   ```
+To isolate a section without the external peer:
 
-2. In `Tests/Libraries/Tls/TlsTest.cpp`, include `Extra/Experimental/TlsNetworkFramework/Tests/TlsNetworkFrameworkTestIntegration.inl` immediately before `struct SC::TlsTest`. Include `Extra/Experimental/TlsNetworkFramework/Tests/TlsNetworkFrameworkTestSections.inl` at the start of the `TlsTest` constructor body. Follow the same pattern for `HttpsTest.cpp` with the two `HttpsNetworkFrameworkTest*.inl` files.
-3. Configure and compile `SCTest`, then select a section by its exact name from the corresponding sections file.
+```sh
+./SC.sh build compile SCTlsNetworkTest Debug
+./SC.sh build run SCTlsNetworkTest Debug -- --test TlsTest --test-section "Network.framework private transport exchanges plaintext"
+```
 
-   ```sh
-   ./SC.sh build configure SCTest
-   ./SC.sh build compile SCTest Debug
-   ./SC.sh build run SCTest Debug -- --test HttpsTest --test-section "Network framework adapters serve HTTPS keep-alive"
-   ```
-
-Set `SC_TLS_RUN_NETWORK_FRAMEWORK_PROTOTYPE=1` for the raw lifecycle and peer-EOF probes. Set `SC_HTTPS_RUN_NETWORK_SYSTEM_TRUST_INTEROP=1` for system trust via `https://example.com/` and `SC_HTTPS_RUN_NETWORK_LIBRESSL_INTEROP=1` for the local LibreSSL server. Select each interoperability section explicitly. The curl and LibreSSL sections use the test runner's mapped ports and launch the macOS `/usr/bin/curl` and `/usr/bin/openssl` tools respectively.
+See [TLS-0031](../../../Architecture/Tls/tls-0031-keep-apple-tls13-transport-opt-in.md)
+for the ownership boundary and the limits of these results.

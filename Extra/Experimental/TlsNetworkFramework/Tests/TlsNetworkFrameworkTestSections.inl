@@ -13,7 +13,7 @@ if (test_section("Network.framework runtime loads without transport side effects
             SC_TEST_EXPECT(runtime.isInitialized());
             SC_TEST_EXPECT(runtime.supportsClient());
             SC_TEST_EXPECT(not runtime.init());
-            SC_TEST_EXPECT(not runtime.supportsServerIdentity() or runtime.supportsClient());
+            SC_TEST_EXPECT(runtime.supportsServerIdentity());
             SC_TEST_EXPECT(runtime.close());
             SC_TEST_EXPECT(not runtime.isInitialized());
             SC_TEST_EXPECT(not runtime.supportsServerIdentity());
@@ -266,7 +266,9 @@ if (test_section("Network.framework private transport exchanges plaintext"))
 
                 StringSpan       protocol = "sc-tls-test";
                 TlsServerOptions options;
-                options.alpnProtocols = {&protocol, 1};
+                options.minimumVersion = TlsVersion::TLS13;
+                options.maximumVersion = TlsVersion::TLS13;
+                options.alpnProtocols  = {&protocol, 1};
                 SC_TEST_EXPECT(listener.start(0, identity, options));
                 SC_TEST_EXPECT(loop.run());
                 SC_TEST_EXPECT(exchange.listenerReady);
@@ -293,35 +295,45 @@ if (test_section("Network.framework private transport exchanges plaintext"))
                 SC_TEST_EXPECT(not exchange.timedOut);
                 SC_TEST_EXPECT(exchange.valid);
                 SC_TEST_EXPECT(exchange.exchanged);
+                SC_TEST_EXPECT(exchange.queueFull);
+                SC_TEST_EXPECT(exchange.completedWrites == 3);
+                SC_TEST_EXPECT(exchange.writeOrder == 1234);
+                SC_TEST_EXPECT(exchange.received == 13);
 
                 SC_TEST_EXPECT(listener.close());
                 SC_TEST_EXPECT(client.close());
                 SC_TEST_EXPECT(server.close());
 
-                TlsNetworkExchange rejected;
-                rejected.loop        = &loop;
-                rejected.listener    = &listener;
-                rejected.client      = &client;
-                rejected.timeout     = &timeout;
-                rejected.serverName  = "wrong.localhost";
-                rejected.expectError = true;
-                listener.onReady.bind<TlsNetworkExchange, &TlsNetworkExchange::onListenerReady>(rejected);
-                listener.onAccepted.bind<TlsNetworkExchange, &TlsNetworkExchange::onAccepted>(rejected);
-                listener.onError.bind<TlsNetworkExchange, &TlsNetworkExchange::onError>(rejected);
-                timeout.callback = [&rejected](AsyncLoopTimeout::Result& result) { rejected.onTimeout(result); };
-                SC_TEST_EXPECT(timeout.start(loop, TimeMs{5000}));
-                SC_TEST_EXPECT(listener.start(0, identity, options));
-                SC_TEST_EXPECT(loop.run());
-                SC_TEST_EXPECT(rejected.listenerReady);
-                SC_TEST_EXPECT(rejected.accepted);
-                SC_TEST_EXPECT(rejected.errored);
-                SC_TEST_EXPECT(rejected.clientClosed);
-                SC_TEST_EXPECT(not rejected.clientReady);
-                SC_TEST_EXPECT(not rejected.exchanged);
-                SC_TEST_EXPECT(not rejected.timedOut);
-                SC_TEST_EXPECT(listener.close());
-                SC_TEST_EXPECT(client.close());
-                SC_TEST_EXPECT(server.close());
+                for (int scenario = 0; scenario < 2; ++scenario)
+                {
+                    TlsNetworkExchange rejected;
+                    rejected.loop     = &loop;
+                    rejected.listener = &listener;
+                    rejected.client   = &client;
+                    rejected.timeout  = &timeout;
+                    if (scenario == 0)
+                        rejected.serverName = "wrong.localhost";
+                    else
+                        rejected.useFixtureAnchor = false;
+                    rejected.expectError = true;
+                    listener.onReady.bind<TlsNetworkExchange, &TlsNetworkExchange::onListenerReady>(rejected);
+                    listener.onAccepted.bind<TlsNetworkExchange, &TlsNetworkExchange::onAccepted>(rejected);
+                    listener.onError.bind<TlsNetworkExchange, &TlsNetworkExchange::onError>(rejected);
+                    timeout.callback = [&rejected](AsyncLoopTimeout::Result& result) { rejected.onTimeout(result); };
+                    SC_TEST_EXPECT(timeout.start(loop, TimeMs{5000}));
+                    SC_TEST_EXPECT(listener.start(0, identity, options));
+                    SC_TEST_EXPECT(loop.run());
+                    SC_TEST_EXPECT(rejected.listenerReady);
+                    SC_TEST_EXPECT(rejected.accepted);
+                    SC_TEST_EXPECT(rejected.errored);
+                    SC_TEST_EXPECT(rejected.clientClosed);
+                    SC_TEST_EXPECT(not rejected.clientReady);
+                    SC_TEST_EXPECT(not rejected.exchanged);
+                    SC_TEST_EXPECT(not rejected.timedOut);
+                    SC_TEST_EXPECT(listener.close());
+                    SC_TEST_EXPECT(client.close());
+                    SC_TEST_EXPECT(server.close());
+                }
 
                 TlsNetworkExchange timedOut;
                 timedOut.loop                = &loop;

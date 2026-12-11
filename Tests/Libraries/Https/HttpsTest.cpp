@@ -1818,10 +1818,17 @@ static SC::Result expectLinuxHttpsTrustMatrix(SC::uint16_t basePort, SC::TlsBack
 
 } // namespace
 
+#if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)
+#include "../../../Extra/Experimental/TlsNetworkFramework/Tests/HttpsNetworkFrameworkTestIntegration.inl"
+#endif
+
 struct SC::HttpsTest : public SC::TestCase
 {
     HttpsTest(SC::TestReport& report) : TestCase(report, "HttpsTest")
     {
+#if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)
+#include "../../../Extra/Experimental/TlsNetworkFramework/Tests/HttpsNetworkFrameworkTestSections.inl"
+#endif
 #if SC_PLATFORM_LINUX
         if (test_section("external TLS EOF peer", Execute::OnlyExplicit))
         {

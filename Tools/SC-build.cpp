@@ -398,15 +398,17 @@ enum class TestPartition
     All,
     Core,
     Tools,
+    NetworkFramework,
 };
 
 Result configureTests(const Parameters& parameters, Workspace& workspace, TestPartition partition = TestPartition::All)
 {
     const bool coreTests = partition != TestPartition::Tools;
-    const bool toolTests = partition != TestPartition::Core;
-    Project    project   = {partition == TestPartition::All    ? TEST_PROJECT_NAME
-                            : partition == TestPartition::Core ? StringView("SCTestCore")
-                                                               : StringView("SCTestTools")};
+    const bool toolTests = partition == TestPartition::All or partition == TestPartition::Tools;
+    Project    project   = {partition == TestPartition::All     ? TEST_PROJECT_NAME
+                            : partition == TestPartition::Core  ? StringView("SCTestCore")
+                            : partition == TestPartition::Tools ? StringView("SCTestTools")
+                                                                : StringView("SCTlsNetworkTest")};
     project.setRootDirectory(parameters.directories.projectDirectory.view());
 
     project.addPresetConfiguration(Configuration::Preset::Debug, parameters);
@@ -445,6 +447,14 @@ Result configureTests(const Parameters& parameters, Workspace& workspace, TestPa
     SC_TRY(addSaneCppLibraries(project, parameters, Libraries::Multiple));
     SC_TRY(project.addIncludePaths({parameters.directories.libraryDirectory.view()}));
     addSaneCppDebugVisualizers(project, parameters);
+    if (partition == TestPartition::NetworkFramework)
+    {
+        project.addDefines({"SC_TEST_TLS_NETWORK_FRAMEWORK=1"});
+        SC_TRY(project.addFiles("Extra/Experimental/TlsNetworkFramework/Libraries/Tls", "*Prototype.cpp"));
+        SC_TRY(project.removeFiles("Libraries/Https", "Https.cpp"));
+        SC_TRY(project.addFiles("Extra/Experimental/TlsNetworkFramework/Libraries/Https",
+                                "HttpsNetworkFrameworkPrototype.cpp"));
+    }
     project.addFiles("Tests/SCTest", "*.h");
     if (coreTests)
     {
@@ -964,6 +974,8 @@ Result configure(Definition& definition, const Parameters& parameters)
     SC_TRY(configureTests(parameters, defaultWorkspace));
     SC_TRY(configureTests(parameters, defaultWorkspace, TestPartition::Core));
     SC_TRY(configureTests(parameters, defaultWorkspace, TestPartition::Tools));
+    if (parameters.platform == Platform::Apple)
+        SC_TRY(configureTests(parameters, defaultWorkspace, TestPartition::NetworkFramework));
     SC_TRY(configureSCBuildTest(parameters, defaultWorkspace));
     SC_TRY(configureSCAwaitTest(parameters, defaultWorkspace));
     SC_TRY(configureSCAsyncExecutionTest(parameters, defaultWorkspace));

@@ -43,6 +43,10 @@ if (test_section("Network framework adapters serve HTTPS keep-alive"))
         HttpsNetworkServerConnection serverNetworkStorage[1];
         serverNetworkStorage[0].setStorage(serverStorage[0], serverTls);
         HttpsNetworkServerTransport serverTransport;
+        HttpsNetworkServerOptions   serverOptions;
+        serverOptions.tls.minimumVersion = TlsVersion::TLS13;
+        serverOptions.tls.maximumVersion = TlsVersion::TLS13;
+        serverTransport.setOptions(serverOptions);
         SC_TEST_EXPECT(serverTransport.init(server, listener, serverNetworkStorage));
 
         HttpAsyncClientConnection<4, 6, 8 * 1024, 8 * 1024> clientStorage;
@@ -57,6 +61,8 @@ if (test_section("Network framework adapters serve HTTPS keep-alive"))
                                       clientWritableRequests));
 
         HttpsNetworkClientOptions clientOptions;
+        clientOptions.tls.minimumVersion = TlsVersion::TLS13;
+        clientOptions.tls.maximumVersion = TlsVersion::TLS13;
         clientOptions.tls.caCertificates = {ApiLocalhostPkcs12Certificate, sizeof(ApiLocalhostPkcs12Certificate) - 1};
         clientOptions.endpointHost       = "127.0.0.1";
         HttpsNetworkClientTransport clientTransport;
@@ -254,8 +260,8 @@ if (test_section("Network framework client accepts independent LibreSSL server",
     }
 }
 
-if (test_section("Network framework server accepts independent curl client", Execute::OnlyExplicit))
+if (test_section("Network framework TLS13 server rejects TLS12 and recovers", Execute::OnlyExplicit))
 {
-    SC_TEST_EXPECT(runNetworkHttpsCurlInterop(report.mapPort(9071)));
+    SC_TEST_EXPECT(runNetworkHttpsPeerInterop(report.mapPort(9071)));
 }
 #endif

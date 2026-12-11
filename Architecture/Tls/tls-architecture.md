@@ -165,6 +165,7 @@ handoff remain outside the first Draft contract.
 
 ## Decision Log
 
+- [TLS-0031 - Keep the Apple TLS 1.3 transport opt-in](tls-0031-keep-apple-tls13-transport-opt-in.md)
 - [TLS-0030 - Select Schannel record mode by version](tls-0030-select-schannel-record-mode-by-version.md)
 - [TLS-0029 - Limit the Draft to implemented transports](tls-0029-limit-the-draft-to-implemented-transports.md)
 - [TLS-0028 - Bound Windows fixture ownership to the test process](tls-0028-bound-test-key-ownership.md)

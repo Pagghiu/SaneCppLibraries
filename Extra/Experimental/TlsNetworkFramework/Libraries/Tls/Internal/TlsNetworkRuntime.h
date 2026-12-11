@@ -44,8 +44,9 @@ struct SC_TLS_EXPORT TlsNetworkRuntime
     void* coreFoundationLibrary = nullptr;
     void* systemLibrary         = nullptr;
 
-    void* parametersCreate = nullptr;
-    void* tlsCopyOptions   = nullptr;
+    void* parametersCreate           = nullptr;
+    void* parametersSetLocalEndpoint = nullptr;
+    void* tlsCopyOptions             = nullptr;
 
     void* optionsSetMinimum  = nullptr;
     void* optionsSetMaximum  = nullptr;

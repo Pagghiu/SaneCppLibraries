@@ -2581,6 +2581,10 @@ static SC_TLS_TEST_NO_INLINE void runTlsTestSection(Callback callback)
     callback();
 }
 
+#if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)
+#include "../../../Extra/Experimental/TlsNetworkFramework/Tests/TlsNetworkFrameworkTestIntegration.inl"
+#endif
+
 struct SC::TlsTest : public SC::TestCase
 {
 #if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
@@ -2931,6 +2935,9 @@ struct SC::TlsTest : public SC::TestCase
 
     TlsTest(SC::TestReport& report) : TestCase(report, "TlsTest")
     {
+#if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)
+#include "../../../Extra/Experimental/TlsNetworkFramework/Tests/TlsNetworkFrameworkTestSections.inl"
+#endif
 #if SC_PLATFORM_APPLE || SC_PLATFORM_WINDOWS
         if (test_section("native automatic half-close rejection is atomic"))
         {

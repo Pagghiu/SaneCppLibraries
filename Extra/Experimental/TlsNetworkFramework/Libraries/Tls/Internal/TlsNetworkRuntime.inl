@@ -63,7 +63,9 @@ Result TlsNetworkRuntime::init()
     SC_TLS_NETWORK_LOAD(contentContextIsFinal, networkLibrary, "nw_content_context_get_is_final",
                         TlsNetworkError::NetworkRuntimeNetworkFrameworkContentContextSymbolsMissing);
 
-    SC_TLS_NETWORK_LOAD(listenerCreate, networkLibrary, "nw_listener_create_with_port",
+    SC_TLS_NETWORK_LOAD(parametersSetLocalEndpoint, networkLibrary, "nw_parameters_set_local_endpoint",
+                        TlsNetworkError::NetworkRuntimeNetworkFrameworkParameterSymbolsMissing);
+    SC_TLS_NETWORK_LOAD(listenerCreate, networkLibrary, "nw_listener_create",
                         TlsNetworkError::NetworkRuntimeNetworkFrameworkListenerSymbolsMissing);
     SC_TLS_NETWORK_LOAD(listenerSetQueue, networkLibrary, "nw_listener_set_queue",
                         TlsNetworkError::NetworkRuntimeNetworkFrameworkListenerSymbolsMissing);

@@ -143,7 +143,9 @@ Result TlsNetworkListener::start(uint16_t port, TlsNetworkIdentity& identity, co
     using OptionsSetIdentityFunction = void (*)(TlsNetworkListenerObject, TlsNetworkListenerObject);
     using ReleaseFunction            = void (*)(TlsNetworkListenerObject);
     using QueueCreateFunction        = TlsNetworkListenerObject (*)(const char*, TlsNetworkListenerObject);
-    using ListenerCreateFunction     = TlsNetworkListenerObject (*)(const char*, TlsNetworkListenerObject);
+    using EndpointCreateFunction     = TlsNetworkListenerObject (*)(const char*, const char*);
+    using SetEndpointFunction        = void (*)(TlsNetworkListenerObject, TlsNetworkListenerObject);
+    using ListenerCreateFunction     = TlsNetworkListenerObject (*)(TlsNetworkListenerObject);
     using ListenerSetQueueFunction   = void (*)(TlsNetworkListenerObject, TlsNetworkListenerObject);
     using ListenerSetStateFunction   = void (*)(TlsNetworkListenerObject, TlsNetworkListenerStateBlock);
     using ListenerSetAcceptFunction  = void (*)(TlsNetworkListenerObject, TlsNetworkListenerAcceptBlock);
@@ -179,6 +181,16 @@ Result TlsNetworkListener::start(uint16_t port, TlsNetworkIdentity& identity, co
                ? Result(true)
                : Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerParameterCreationFailed));
 
+    // The experimental listener uses a public test identity. Keep it on loopback.
+    auto endpoint = tlsNetworkListenerFunction<EndpointCreateFunction>(runtime->endpointCreate)("127.0.0.1", service);
+    if (endpoint == nullptr)
+    {
+        networkRelease(parameters);
+        return Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerParameterCreationFailed);
+    }
+    tlsNetworkListenerFunction<SetEndpointFunction>(runtime->parametersSetLocalEndpoint)(parameters, endpoint);
+    networkRelease(endpoint);
+
     dispatchQueue = tlsNetworkListenerFunction<QueueCreateFunction>(runtime->dispatchQueueCreate)(
         "sc.tls.network-listener", nullptr);
     if (dispatchQueue == nullptr)
@@ -186,7 +198,7 @@ Result TlsNetworkListener::start(uint16_t port, TlsNetworkIdentity& identity, co
         networkRelease(parameters);
         return Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerDispatchQueueCreationFailed);
     }
-    nativeListener = tlsNetworkListenerFunction<ListenerCreateFunction>(runtime->listenerCreate)(service, parameters);
+    nativeListener = tlsNetworkListenerFunction<ListenerCreateFunction>(runtime->listenerCreate)(parameters);
     networkRelease(parameters);
     if (nativeListener == nullptr)
     {

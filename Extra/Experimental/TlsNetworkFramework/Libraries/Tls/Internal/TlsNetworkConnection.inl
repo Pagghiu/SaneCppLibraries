@@ -892,18 +892,19 @@ void TlsNetworkConnection::processEvent(const TlsNetworkEvent& event)
             finalInFlight = false;
             finalComplete = event.errorCode == 0;
         }
+        // finishedWriting can start the next send before calling this completion.
+        Function<void(AsyncBufferView::ID)> callback = move(writeCallback);
         if (writableDestroy)
         {
-            if (writeCallback.isValid())
+            if (callback.isValid())
             {
-                Function<void(AsyncBufferView::ID)> callback = move(writeCallback);
                 callback(completedBufferID);
             }
         }
         else
         {
             writableStream.finishedWriting(
-                completedBufferID, move(writeCallback),
+                completedBufferID, move(callback),
                 event.errorCode == 0 ? Result(true)
                                      : Result::Error(TlsResultCategory, TlsNetworkError::NetworkConnectionSendFailed));
         }

@@ -78,7 +78,13 @@ struct TlsNetworkExchange
     bool serverFinalRequested     = false;
     bool serverFinalized          = false;
 
-    SC::StringSpan serverName = "api.localhost";
+    SC::StringSpan serverName       = "api.localhost";
+    bool           useFixtureAnchor = true;
+    bool           queueFull        = false;
+    size_t         received         = 0;
+    size_t         replyBytes       = 0;
+    unsigned       completedWrites  = 0;
+    unsigned       writeOrder       = 0;
 
     void fail()
     {
@@ -119,8 +125,11 @@ struct TlsNetworkExchange
         SC::TlsClientOptions options;
         options.serverName     = serverName;
         options.verifyMode     = SC::TlsVerifyMode::VerifyPeer;
-        options.caCertificates = {ApiLocalhostPkcs12Certificate, sizeof(ApiLocalhostPkcs12Certificate) - 1};
-        options.alpnProtocols  = {&protocol, 1};
+        options.minimumVersion = SC::TlsVersion::TLS13;
+        options.maximumVersion = SC::TlsVersion::TLS13;
+        if (useFixtureAnchor)
+            options.caCertificates = {ApiLocalhostPkcs12Certificate, sizeof(ApiLocalhostPkcs12Certificate) - 1};
+        options.alpnProtocols = {&protocol, 1};
         if (not client->startClient("127.0.0.1", port, options))
         {
             fail();
@@ -159,6 +168,40 @@ struct TlsNetworkExchange
             not clientReadStarted or not clientWriteQueued)
         {
             fail();
+        }
+        else if (not cancelOnReady and not timeoutOnReady)
+        {
+            // One in flight, three queued in the four-entry ring. No callbacks
+            // can drain the queue until this event-loop callback returns.
+            auto&                   stream = client->writable();
+            auto&                   pool   = stream.getBuffersPool();
+            SC::AsyncBufferView::ID id;
+            SC::Span<char>          bytes;
+            if (not pool.requestNewBuffer(3, id, bytes))
+            {
+                fail();
+                return;
+            }
+            memcpy(bytes.data(), "123", 3);
+            pool.setNewBufferSize(id, 3);
+            for (int i = 0; i < 3; ++i)
+            {
+                if (not stream.write(id,
+                                     [this, i](SC::AsyncBufferView::ID)
+                                     {
+                                         completedWrites++;
+                                         writeOrder = writeOrder * 10 + static_cast<unsigned>(i + 2);
+                                     }))
+                {
+                    pool.unrefBuffer(id);
+                    fail();
+                    return;
+                }
+            }
+            queueFull = stream.write(id).isError(SC::AsyncStreamsResultCategory, SC::AsyncStreamsError::WriteQueueFull);
+            pool.unrefBuffer(id);
+            if (not queueFull)
+                fail();
         }
         else if (cancelOnReady)
         {
@@ -207,14 +250,17 @@ struct TlsNetworkExchange
         SC::AsyncBuffersPool&   pool = server->writable().getBuffersPool();
         SC::AsyncBufferView::ID outputID;
         SC::Span<char>          output;
-        if (not server->readable().getBuffersPool().getReadableData(bufferID, data) or data.sizeInBytes() != 4 or
-            memcmp(data.data(), "PING", 4) != 0)
+        const char              expected[] = "PING123123123";
+        if (not server->readable().getBuffersPool().getReadableData(bufferID, data) or
+            data.sizeInBytes() > sizeof(expected) - 1 - received or
+            memcmp(data.data(), expected + received, data.sizeInBytes()) != 0)
         {
             fail();
             return;
         }
         // Cancellation deliberately abandons the exchange, including any queued peer response.
-        if (cancelOnReady or timeoutOnReady)
+        received += data.sizeInBytes();
+        if (cancelOnReady or timeoutOnReady or received < sizeof(expected) - 1)
             return;
         if (not pool.requestNewBuffer(4, outputID, output))
         {
@@ -248,13 +294,14 @@ struct TlsNetworkExchange
         trace("client-data");
         clientData = true;
         SC::Span<const char> data;
-        if (not client->readable().getBuffersPool().getReadableData(bufferID, data) or data.sizeInBytes() != 4 or
-            memcmp(data.data(), "PONG", 4) != 0)
+        if (not client->readable().getBuffersPool().getReadableData(bufferID, data) or
+            data.sizeInBytes() > 4 - replyBytes or memcmp(data.data(), &"PONG"[replyBytes], data.sizeInBytes()) != 0)
         {
             fail();
             return;
         }
-        exchanged = true;
+        replyBytes += data.sizeInBytes();
+        exchanged = replyBytes == 4;
     }
 
     void onClientEnd()
@@ -277,7 +324,11 @@ struct TlsNetworkExchange
         }
     }
 
-    void onClientWritten(SC::AsyncBufferView::ID) { clientWritten = true; }
+    void onClientWritten(SC::AsyncBufferView::ID)
+    {
+        clientWritten = true;
+        writeOrder    = writeOrder * 10 + 1;
+    }
 
     void onServerWritten(SC::AsyncBufferView::ID) { serverWritten = true; }
 
