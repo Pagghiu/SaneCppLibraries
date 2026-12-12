@@ -43,7 +43,17 @@ bool TlsNetworkEventRing::push(const TlsNetworkEvent& event)
 {
     const size_t  write = static_cast<size_t>(loadProducerRelaxed());
     const int32_t next  = static_cast<int32_t>((write + 1) % events.sizeInElements());
-    if (next == loadConsumerAcquire())
+    const auto    read  = loadConsumerAcquire();
+    // Shed excess accepts without losing the failed/cancelled notifications
+    // needed to retire this listener. Only the serial producer writes here.
+    if (event.type == TlsNetworkEventType::AcceptedConnection)
+    {
+        const auto count     = events.sizeInElements();
+        const auto available = (static_cast<size_t>(read) + count - write - 1) % count;
+        if (available <= 2)
+            return false;
+    }
+    if (next == read)
     {
 #if SC_PLATFORM_WINDOWS
         overflow = 1;

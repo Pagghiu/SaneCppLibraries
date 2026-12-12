@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "Libraries/Common/Result.h"
+#include "../../Common/Result.h"
 
 namespace SC
 {
-// Reserved values in the Https result category, used only by this experiment.
+// Reserved values in the Https result category, for the Apple transport.
 enum class HttpsNetworkError : uint32_t
 {
     NetworkClientTransportHTTPClientStillActive = 27,

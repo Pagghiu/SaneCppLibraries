@@ -3,14 +3,15 @@
 #pragma once
 #include "HttpsNetworkError.h"
 
+#include "../../Http/HttpAsyncServer.h"
+#include "../../Https/HttpsExport.h"
 #include "../../Tls/Internal/TlsNetworkListener.h"
-#include "Libraries/Http/HttpAsyncServer.h"
-#include "Libraries/Https/HttpsExport.h"
 
 namespace SC
 {
 struct HttpsNetworkServerOptions
 {
+    StringSpan       address = "127.0.0.1";
     TlsServerOptions tls;
     TimeMs           handshakeTimeout = {30000};
 };
@@ -22,6 +23,8 @@ struct HttpsNetworkServerConnection
 {
     void setStorage(HttpConnection& httpConnection, TlsNetworkConnection& tlsConnection)
     {
+        if (transport != nullptr)
+            return;
         http = &httpConnection;
         tls  = &tlsConnection;
     }
@@ -43,7 +46,7 @@ struct HttpsNetworkServerConnection
     AsyncEventLoop*              loop = nullptr;
 };
 
-/// Internal Https adapter for caller-owned Network.framework listener and connection storage.
+/// Https adapter for caller-owned Network.framework listener and connection storage.
 struct SC_HTTPS_EXPORT HttpsNetworkServerTransport
 {
     HttpsNetworkServerTransport();
@@ -65,6 +68,8 @@ struct SC_HTTPS_EXPORT HttpsNetworkServerTransport
     [[nodiscard]] const HttpsNetworkServerOptions& getOptions() const { return options; }
     [[nodiscard]] uint16_t                         getPort() const;
     [[nodiscard]] bool                             isActive() const { return active; }
+    /// Borrowed for the current request only. Never retain across slot reuse.
+    [[nodiscard]] const TlsBackendInfo* getTlsInfo(const HttpConnection& connection) const;
 
     Function<void(uint16_t)> onReady;
     Function<void(Result)>   onError;

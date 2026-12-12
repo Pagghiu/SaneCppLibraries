@@ -56,7 +56,7 @@ queues, and adapters must not hide dynamic allocation.
   and mutual TLS are outside the current capability.
 - macOS 15+ client/server: native Secure Transport TLS 1.2. The server accepts one memory-only PKCS#12 identity.
   Older-system OpenSSL compatibility exists in the implementation but does not satisfy the native-only Draft claim.
-  The [Network.framework experiment](../../Extra/Experimental/TlsNetworkFramework/README.md) is outside the Draft.
+  The separate [Network.framework API](tls-0032-promote-network-framework-transport.md) owns TCP and supports explicit TLS 1.3.
 - Linux client and server: GnuTLS is the `Auto` preference; OpenSSL 3 is a runtime-loaded fallback. Supported sonames and
   required symbols are part of the release matrix.
 - s2n-tls is deferred and has no public backend identifier in the Draft API.
@@ -139,8 +139,8 @@ features as capabilities until the corresponding SC path is implemented and evid
 
 The Draft library is not a TLS implementation, a certificate authority, a secret store, an ACME client, a browser trust
 engine, a DTLS/QUIC stack, or a guarantee of identical native policy. HTTP/2/3, early data, ticket/resumption policy,
-renegotiation, OCSP stapling, pinning, automatic certificate rotation, portable mTLS parity, Network.framework transport,
-automatic TLS 1.3 negotiation on Windows, native macOS TLS 1.3, advanced native server policy, s2n-tls and kTLS
+renegotiation, OCSP stapling, pinning, automatic certificate rotation, portable mTLS parity,
+automatic TLS 1.3 negotiation on Windows, macOS TLS 1.3 over existing sockets, advanced native server policy, s2n-tls and kTLS
 handoff remain outside the first Draft contract.
 
 ## Sources
@@ -166,6 +166,7 @@ handoff remain outside the first Draft contract.
 ## Decision Log
 
 - [TLS-0031 - Keep the Apple TLS 1.3 transport opt-in](tls-0031-keep-apple-tls13-transport-opt-in.md)
+- [TLS-0032 - Promote Network.framework transport](tls-0032-promote-network-framework-transport.md)
 - [TLS-0030 - Select Schannel record mode by version](tls-0030-select-schannel-record-mode-by-version.md)
 - [TLS-0029 - Limit the Draft to implemented transports](tls-0029-limit-the-draft-to-implemented-transports.md)
 - [TLS-0028 - Bound Windows fixture ownership to the test process](tls-0028-bound-test-key-ownership.md)

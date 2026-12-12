@@ -3,9 +3,9 @@
 #pragma once
 #include "TlsNetworkError.h"
 
-#include "Libraries/Tls/TlsExport.h"
+#include "../../Tls/TlsExport.h"
 
-#include "Libraries/Common/Result.h"
+#include "../../Common/Result.h"
 
 namespace SC
 {
@@ -13,7 +13,7 @@ struct TlsNetworkConnection;
 struct TlsNetworkIdentity;
 struct TlsNetworkListener;
 
-/// Internal runtime-loaded entry points for the transport-owned Apple TLS provider.
+/// runtime-loaded entry points for the transport-owned Apple TLS provider.
 struct SC_TLS_EXPORT TlsNetworkRuntime
 {
     TlsNetworkRuntime();
@@ -85,6 +85,7 @@ struct SC_TLS_EXPORT TlsNetworkRuntime
     void* securityRelease      = nullptr;
 
     void* dispatchQueueCreate = nullptr;
+    void* dispatchSync        = nullptr;
     void* dispatchDataCreate  = nullptr;
     void* dispatchDataApply   = nullptr;
     void* dispatchRetain      = nullptr;

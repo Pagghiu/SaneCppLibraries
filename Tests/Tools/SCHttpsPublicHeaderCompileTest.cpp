@@ -22,6 +22,13 @@ struct ConsumePublicHttpsHeaderSymbols
         (void)serverOptions;
         (void)serverConnection;
         (void)serverTransport;
+#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+        SC::HttpsNetworkClientTransport networkClient;
+        SC::HttpsNetworkServerTransport networkServer;
+        SC::HttpsNetworkServerOptions   networkOptions;
+        networkOptions.tls.minimumVersion = SC::TlsVersion::TLS13;
+        networkServer.setOptions(networkOptions);
+#endif
     }
 } consumePublicHttpsHeaderSymbols;
 } // namespace

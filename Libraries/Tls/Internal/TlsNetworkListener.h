@@ -8,7 +8,7 @@
 
 namespace SC
 {
-/// Internal Network.framework TLS listener assigning accepted peers to caller-owned connection slots.
+/// Network.framework TLS listener assigning accepted peers to caller-owned connection slots.
 struct SC_TLS_EXPORT TlsNetworkListener
 {
     enum class State : uint8_t
@@ -30,7 +30,15 @@ struct SC_TLS_EXPORT TlsNetworkListener
 
     [[nodiscard]] Result init(TlsNetworkRuntime& runtime, AsyncEventLoop& eventLoop,
                               Span<TlsNetworkConnection*> connectionSlots, Span<TlsNetworkEvent> eventStorage);
-    [[nodiscard]] Result start(uint16_t port, TlsNetworkIdentity& identity, const TlsServerOptions& options);
+    [[nodiscard]] Result claimTransport(const void* owner);
+    [[nodiscard]] Result releaseTransport(const void* owner);
+    [[nodiscard]] bool   matches(const AsyncEventLoop& eventLoop) const { return loop == &eventLoop; }
+    [[nodiscard]] bool   matchesSlot(size_t index, const TlsNetworkConnection& connection,
+                                     const AsyncBuffersPool& pool) const;
+    [[nodiscard]] size_t capacity() const { return slots.sizeInElements(); }
+    /// Bind one numeric address. Port zero requests an ephemeral port reported by onReady.
+    [[nodiscard]] Result start(uint16_t port, TlsNetworkIdentity& identity, const TlsServerOptions& options,
+                               StringSpan address = "127.0.0.1", const void* owner = nullptr);
     [[nodiscard]] Result cancel();
     [[nodiscard]] Result close();
     [[nodiscard]] Result shutdown();
@@ -55,6 +63,7 @@ struct SC_TLS_EXPORT TlsNetworkListener
     TlsNetworkRuntime* runtime = nullptr;
     AsyncEventLoop*    loop    = nullptr;
 
+    const void*                 transportOwner = nullptr;
     Span<TlsNetworkConnection*> slots;
     TlsNetworkEventRing         ring;
     AsyncLoopWakeUp             wakeUp;

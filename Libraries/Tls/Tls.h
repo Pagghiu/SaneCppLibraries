@@ -22,7 +22,7 @@ enum class TlsBackendKind : uint8_t
     None,
     Schannel,
     SecureTransport,
-    /// Metadata identifier for the private transport-owned Apple prototype; not selectable through `TlsBackend`.
+    /// Metadata identifier for the separate TlsNetwork API; not selectable through `TlsBackend`.
     NetworkFramework,
     GnuTLS,
     OpenSSL3,

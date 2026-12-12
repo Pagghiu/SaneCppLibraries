@@ -450,10 +450,6 @@ Result configureTests(const Parameters& parameters, Workspace& workspace, TestPa
     if (partition == TestPartition::NetworkFramework)
     {
         project.addDefines({"SC_TEST_TLS_NETWORK_FRAMEWORK=1"});
-        SC_TRY(project.addFiles("Extra/Experimental/TlsNetworkFramework/Libraries/Tls", "*Prototype.cpp"));
-        SC_TRY(project.removeFiles("Libraries/Https", "Https.cpp"));
-        SC_TRY(project.addFiles("Extra/Experimental/TlsNetworkFramework/Libraries/Https",
-                                "HttpsNetworkFrameworkPrototype.cpp"));
     }
     project.addFiles("Tests/SCTest", "*.h");
     if (coreTests)

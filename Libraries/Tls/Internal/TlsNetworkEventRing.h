@@ -3,10 +3,10 @@
 #pragma once
 #include "TlsNetworkError.h"
 
-#include "Libraries/Tls/TlsExport.h"
+#include "../../Tls/TlsExport.h"
 
-#include "Libraries/Common/Result.h"
-#include "Libraries/Common/Span.h"
+#include "../../Common/Result.h"
+#include "../../Common/Span.h"
 
 namespace SC
 {
@@ -40,7 +40,7 @@ struct TlsNetworkEvent
     bool final    = false;
 };
 
-/// Internal single-producer/single-consumer queue between Dispatch and the SC event loop.
+/// single-producer/single-consumer queue between Dispatch and the SC event loop.
 struct SC_TLS_EXPORT TlsNetworkEventRing
 {
     [[nodiscard]] Result init(Span<TlsNetworkEvent> storage);

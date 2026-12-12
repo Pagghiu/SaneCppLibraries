@@ -1257,3 +1257,17 @@ void TlsAsyncTransport::onPlaintextEncryptedEnd()
 }
 
 } // namespace SC
+
+#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+#include "TlsNetwork.h"
+
+#include <arpa/inet.h>
+#include <dlfcn.h>
+#include <string.h>
+
+#include "Internal/TlsNetworkConnection.inl"
+#include "Internal/TlsNetworkEventRing.inl"
+#include "Internal/TlsNetworkIdentity.inl"
+#include "Internal/TlsNetworkListener.inl"
+#include "Internal/TlsNetworkRuntime.inl"
+#endif

@@ -29,7 +29,8 @@ Result HttpsNetworkServerTransport::init(HttpAsyncServer& newServer, TlsNetworkL
     SC_TRY((server == nullptr)
                ? Result(true)
                : Result::Error(HttpsResultCategory, HttpsNetworkError::NetworkServerTransportAlreadyInitialized));
-    SC_TRY((newConnections.sizeInElements() == newServer.getConnections().getNumTotalConnections())
+    SC_TRY((newConnections.sizeInElements() == newServer.getConnections().getNumTotalConnections() and
+            newConnections.sizeInElements() == newListener.capacity())
                ? Result(true)
                : Result::Error(HttpsResultCategory,
                                HttpsNetworkError::NetworkServerTransportHTTPConnectionStorageMismatch));
@@ -46,6 +47,12 @@ Result HttpsNetworkServerTransport::init(HttpAsyncServer& newServer, TlsNetworkL
                    ? Result(true)
                    : Result::Error(HttpsResultCategory,
                                    HttpsNetworkError::NetworkServerTransportConnectionStorageMissing));
+        // The pool exposes a non-const accessor even for identity checks.
+        auto& pool = const_cast<HttpConnectionsPool&>(newServer.getConnections());
+        if (newConnections[idx].transport or newConnections[idx].http != &pool.getConnectionAt(idx) or
+            not newListener.matchesSlot(idx, *newConnections[idx].tls, newConnections[idx].http->buffersPool))
+            return Result::Error(HttpsResultCategory,
+                                 HttpsNetworkError::NetworkServerTransportHTTPConnectionStorageMismatch);
         SC_TRY((newConnections[idx].tls->getState() == TlsNetworkConnection::State::Idle)
                    ? Result(true)
                    : Result::Error(HttpsResultCategory, HttpsNetworkError::NetworkServerTransportTLSConnectionNotIdle));
@@ -58,6 +65,8 @@ Result HttpsNetworkServerTransport::init(HttpAsyncServer& newServer, TlsNetworkL
                                        HttpsNetworkError::NetworkServerTransportDuplicateConnectionStorage));
         }
     }
+    SC_TRY(newListener.claimTransport(this));
+    auto rollbackListener = MakeDeferred([&] { (void)newListener.releaseTransport(this); });
     SC_TRY(newServer.claimTransport(this));
     auto rollback = MakeDeferred(
         [this, &newServer, newConnections]() mutable
@@ -85,6 +94,7 @@ Result HttpsNetworkServerTransport::init(HttpAsyncServer& newServer, TlsNetworkL
         {[this](HttpConnection& connection) -> Result { return onTransportReuse(connection); }}, this));
     SC_TRY(server->setTransportClose({[this](HttpConnection& connection) { onTransportClose(connection); }}, this));
     rollback.disarm();
+    rollbackListener.disarm();
     return Result(true);
 }
 
@@ -99,20 +109,38 @@ Result HttpsNetworkServerTransport::start(AsyncEventLoop& eventLoop, uint16_t po
                ? Result(true)
                : Result::Error(HttpsResultCategory, HttpsNetworkError::NetworkServerTransportHttp11ALPNSupported));
 
+    if (not listener->matches(eventLoop) or listener->getState() != TlsNetworkListener::State::Idle)
+        return Result::Error(HttpsResultCategory, HttpsNetworkError::NetworkServerTransportListenerNotIdle);
+    for (auto& connection : connections)
+        if (connection.tls->getState() != TlsNetworkConnection::State::Idle or not connection.deferredClose.isFree() or
+            not connection.handshakeTimeout.isFree())
+            return Result::Error(HttpsResultCategory, HttpsNetworkError::NetworkServerTransportTLSConnectionNotIdle);
+    if (server->isStarted() or server->getConnections().getNumTotalConnections() != connections.sizeInElements())
+        return Result::Error(HttpsResultCategory,
+                             HttpsNetworkError::NetworkServerTransportHTTPConnectionStorageMismatch);
     loop                 = &eventLoop;
     listener->onReady    = {[this](uint16_t boundPort) { onListenerReady(boundPort); }};
     listener->onAccepted = {[this](TlsNetworkConnection& connection) { onAccepted(connection); }};
     listener->onError    = {[this](Result result) { onListenerError(result); }};
 
-    SC_TRY(server->startExternal(eventLoop));
     TlsServerOptions tlsOptions = options.tls;
     tlsOptions.alpnProtocols    = {SC_HTTPS_HTTP11_PROTOCOLS, 1};
-    Result started              = listener->start(port, identity, tlsOptions);
+    Result started              = listener->start(port, identity, tlsOptions, options.address, this);
     if (not started)
     {
-        (void)server->stop();
-        loop = nullptr;
+        listener->onReady    = {};
+        listener->onAccepted = {};
+        listener->onError    = {};
+        loop                 = nullptr;
         return started;
+    }
+    // Native notifications are delivered only when the caller drives the loop.
+    // Leave HTTP stopped on synchronous identity, policy or bind failures.
+    const Result attached = server->startExternal(eventLoop);
+    if (not attached)
+    {
+        rememberCloseFailure(listener->cancel());
+        return attached;
     }
     active = true;
     return Result(true);
@@ -123,17 +151,18 @@ Result HttpsNetworkServerTransport::stop()
     SC_TRY((active and server != nullptr and listener != nullptr)
                ? Result(true)
                : Result::Error(HttpsResultCategory, HttpsNetworkError::NetworkServerTransportServerNotStarted));
-    SC_TRY(server->stop());
-    active = false;
     SC_TRY(listener->cancel());
+    SC_TRY(server->stop());
+    active         = false;
+    Result stopped = Result(true);
     for (HttpsNetworkServerConnection& connection : connections)
     {
         if (connection.tls->getState() != TlsNetworkConnection::State::Idle)
         {
-            SC_TRY(connection.tls->cancel());
+            httpsPreserveFirstError(stopped, connection.tls->cancel());
         }
     }
-    return Result(true);
+    return stopped;
 }
 
 Result HttpsNetworkServerTransport::close()
@@ -183,14 +212,16 @@ Result HttpsNetworkServerTransport::close()
         {
             return firstError;
         }
-        connection.http      = nullptr;
-        connection.tls       = nullptr;
-        connection.transport = nullptr;
-        connection.loop      = nullptr;
     }
     if (server != nullptr)
     {
         SC_TRY(server->releaseTransport(this));
+        SC_TRY(listener->releaseTransport(this));
+    }
+    for (HttpsNetworkServerConnection& connection : connections)
+    {
+        connection.transport = nullptr;
+        connection.loop      = nullptr;
     }
     server      = nullptr;
     listener    = nullptr;
@@ -202,6 +233,14 @@ Result HttpsNetworkServerTransport::close()
 }
 
 uint16_t HttpsNetworkServerTransport::getPort() const { return listener == nullptr ? 0 : listener->getPort(); }
+
+const TlsBackendInfo* HttpsNetworkServerTransport::getTlsInfo(const HttpConnection& connection) const
+{
+    for (const auto& slot : connections)
+        if (active and slot.http == &connection and slot.tls->getState() == TlsNetworkConnection::State::Ready)
+            return &slot.tls->getInfo();
+    return nullptr;
+}
 
 void HttpsNetworkServerTransport::onListenerReady(uint16_t port)
 {

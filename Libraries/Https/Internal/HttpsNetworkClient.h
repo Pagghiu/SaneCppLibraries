@@ -3,9 +3,9 @@
 #pragma once
 #include "HttpsNetworkError.h"
 
+#include "../../Http/HttpAsyncClient.h"
+#include "../../Https/HttpsExport.h"
 #include "../../Tls/Internal/TlsNetworkConnection.h"
-#include "Libraries/Http/HttpAsyncClient.h"
-#include "Libraries/Https/HttpsExport.h"
 
 namespace SC
 {
@@ -20,7 +20,7 @@ struct HttpsNetworkClientOptions
     TimeMs     handshakeTimeout = {30000};
 };
 
-/// Internal Https adapter for a caller-owned Network.framework connection.
+/// Https adapter for a caller-owned Network.framework connection.
 struct SC_HTTPS_EXPORT HttpsNetworkClientTransport
 {
     HttpsNetworkClientTransport();

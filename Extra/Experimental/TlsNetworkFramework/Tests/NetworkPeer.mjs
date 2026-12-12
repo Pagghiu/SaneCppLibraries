@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {get} from 'node:https';
+import {Agent, get} from 'node:https';
 
 const ca = readFileSync(0);
 const port = Number(process.argv[2]);
@@ -12,10 +12,10 @@ const deadline = setTimeout(() => {
     process.exit(1);
 }, 5000);
 
-function request(version) {
+function request(version, agent = false, path = '/network') {
     return new Promise((resolve, reject) => {
         const req = get({
-            host: '127.0.0.1', port, path: '/network', agent: false, ca,
+            host: '127.0.0.1', port, path, agent, ca,
             servername: 'api.localhost', headers: {Host: 'api.localhost'},
             ALPNProtocols: ['http/1.1'], minVersion: version, maxVersion: version,
             rejectUnauthorized: true
@@ -31,20 +31,55 @@ function request(version) {
             response.on('data', chunk => body += chunk);
             response.on('error', reject);
             response.on('end', () => {
-                assert.equal(body, 'INDEPENDENT');
-                resolve();
+                resolve({body, socket});
             });
         });
         req.on('error', reject);
     });
 }
 
-if (process.argv[3] === 'TLSv1.2') {
-    await assert.rejects(request('TLSv1.2'), error =>
+function rejectTls12() {
+    return assert.rejects(request('TLSv1.2'), error =>
         error.code === 'ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION' ||
         (error.code === 'EPROTO' && /SSL alert number 70\b/.test(error.message)));
+}
+
+if (process.argv[3] === 'concurrent') {
+    const first = new Agent({keepAlive: true, maxSockets: 1});
+    const second = new Agent({keepAlive: true, maxSockets: 1});
+    const replacement = new Agent({keepAlive: true, maxSockets: 1});
+    const read = (agent, path) => request('TLSv1.3', agent, path);
+    const a = await read(first, '/first');
+    assert.equal(a.body, 'FIRST');
+    async function waitForSlot() {
+        for (;;) {
+            const status = await read(first, '/idle');
+            assert.equal(status.socket, a.socket);
+            if (status.body === 'IDLE') return;
+            assert.equal(status.body, 'BUSY');
+        }
+    }
+    await rejectTls12();
+    await waitForSlot();
+    const b = await read(second, '/second');
+    assert.equal(b.body, 'SECOND');
+    assert.notEqual(a.socket, b.socket);
+    await assert.rejects(read(false, '/excess'), {code: 'ECONNRESET'});
+    const [again, other] = await Promise.all([read(first, '/first'), read(second, '/second')]);
+    assert.equal(again.socket, a.socket);
+    assert.equal(other.socket, b.socket);
+    assert.equal(again.body, 'FIRST');
+    assert.equal(other.body, 'SECOND');
+    second.destroy();
+    await waitForSlot();
+    assert.equal((await read(replacement, '/replacement')).body, 'REUSED');
+    await assert.rejects(read(first, '/stop'), {code: 'ECONNRESET'});
+    first.destroy();
+    replacement.destroy();
+} else if (process.argv[3] === 'TLSv1.2') {
+    await rejectTls12();
 } else {
     assert.equal(process.argv[3], 'TLSv1.3');
-    await request('TLSv1.3');
+    assert.equal((await request('TLSv1.3')).body, 'INDEPENDENT');
 }
 clearTimeout(deadline);

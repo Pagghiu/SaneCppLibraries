@@ -15,6 +15,8 @@ Result HttpsNetworkClientTransport::init(HttpAsyncClient& newClient, TlsNetworkC
     SC_TRY((newConnection.getState() == TlsNetworkConnection::State::Idle)
                ? Result(true)
                : Result::Error(HttpsResultCategory, HttpsNetworkError::NetworkClientTransportConnectionNotIdle));
+    SC_TRY(newConnection.claimTransport(this));
+    auto rollbackConnection = MakeDeferred([&] { (void)newConnection.releaseTransport(this); });
     SC_TRY(newClient.claimTransport(this));
     auto rollback = MakeDeferred(
         [this, &newClient]
@@ -35,6 +37,7 @@ Result HttpsNetworkClientTransport::init(HttpAsyncClient& newClient, TlsNetworkC
         {[this](HttpAsyncClientExternalConnection& request) -> Result { return onConnect(request); }}, this));
     SC_TRY(client->setTransportClose({[this]() { closeTransport(); }}, this));
     rollback.disarm();
+    rollbackConnection.disarm();
     return Result(true);
 }
 
@@ -75,6 +78,7 @@ Result HttpsNetworkClientTransport::close()
     if (client != nullptr)
     {
         SC_TRY(client->releaseTransport(this));
+        SC_TRY(connection->releaseTransport(this));
     }
     client      = nullptr;
     connection  = nullptr;
@@ -129,6 +133,9 @@ Result HttpsNetworkClientTransport::onConnect(HttpAsyncClientExternalConnection&
                ? Result(true)
                : Result::Error(HttpsResultCategory,
                                HttpsNetworkError::NetworkClientTransportInvalidHTTPConnectionRequest));
+    if (not connection->matches(*request.eventLoop, request.connection->buffersPool))
+        return Result::Error(HttpsResultCategory,
+                             HttpsNetworkError::NetworkClientTransportInvalidHTTPConnectionRequest);
     SC_TRY(onPreflight(*request.url));
 
     ::memset(serverNameStorage, 0, sizeof(serverNameStorage));
@@ -166,10 +173,15 @@ Result HttpsNetworkClientTransport::startPendingConnection()
 
     handshakeTimeout.callback.bind<HttpsNetworkClientTransport, &HttpsNetworkClientTransport::onHandshakeTimeout>(
         *this);
-    SC_TRY(handshakeTimeout.start(*eventLoop, options.handshakeTimeout));
+    const Result timer = handshakeTimeout.start(*eventLoop, options.handshakeTimeout);
+    if (not timer)
+    {
+        httpStorage->resetTransportStreams();
+        return timer;
+    }
     handshakeLoop = eventLoop;
 
-    Result started = connection->startClient(endpoint, port, tlsOptions);
+    Result started = connection->startClient(endpoint, port, tlsOptions, this);
     if (not started)
     {
         rememberCloseFailure(unscheduleHandshakeTimeout());

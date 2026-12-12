@@ -167,8 +167,51 @@ A fresh query on a reused slot describes its current peer. Provider-dependent
 fields can be empty; native Schannel and Secure Transport currently omit the
 cipher name.
 
-The basic example defaults to TLS 1.2. On Windows and Linux, `--tls-version 1.3` requires
-TLS 1.3. See the example README for a verified request. Native macOS rejects this profile.
+The basic example defaults to TLS 1.2. On all three platforms, `--tls-version 1.3`
+requires TLS 1.3. On macOS this selects Network.framework rather than Secure Transport.
+
+## macOS TLS 1.3
+
+Use the separate network adapters with Apple Clang blocks enabled. They own TCP;
+they cannot upgrade an existing socket. This path was tested on macOS 27.2.1,
+not yet on the minimum macOS 15 release.
+
+**Client:** initialize the [TLS channel](@ref library_tls) with the HTTP client's
+`httpStorage.buffersPool`. Let the adapter start the connection from the URL:
+
+@code{.cpp}
+SC::HttpsNetworkClientTransport transport;
+SC::HttpsNetworkClientOptions options;
+options.tls.minimumVersion = SC::TlsVersion::TLS13;
+transport.setOptions(options);
+SC_TRY(transport.init(client, channel));
+@endcode
+
+Use the usual HTTP request API. After the exchange, close the client, drain
+pending callbacks, close the adapter, then shut down the channel.
+
+**Server:** initialize the TLS listener with two slots, each using its matching
+HTTP connection's buffer pool. Keep the mappings alive alongside the server:
+
+@code{.cpp}
+SC::HttpsNetworkServerConnection mappings[2];
+for (int i = 0; i < 2; ++i)
+    mappings[i].setStorage(connections[i], slots[i]);
+
+SC::HttpsNetworkServerTransport transport;
+SC::HttpsNetworkServerOptions options;
+options.tls.minimumVersion = SC::TlsVersion::TLS13;
+transport.setOptions(options);
+SC_TRY(transport.init(server, listener, mappings));
+SC_TRY(transport.start(loop, 8443, identity));
+@endcode
+
+Install the HTTP request handler and transport readiness/error handlers before
+starting. Each busy peer occupies one slot. Call `transport.stop()`, drain the
+loop, close the server, listener and adapter, then shut down the listener and
+channels. See `Examples/BasicHttpsServer` for the complete four-slot version.
+
+## Windows TLS 1.3
 
 To require TLS 1.3 in a Windows application, set the minimum on `HttpsClientOptions`
 or `HttpsServerOptions` before initializing the transport.
@@ -219,7 +262,7 @@ Attaching Https to an `HttpAsyncClient` does not disable plain HTTP. `http://` c
 | Platform | HTTPS client | HTTPS server | Default TLS backend |
 |----------|--------------|--------------|---------------------|
 | Windows | Yes; system trust | Yes; caller-provisioned CurrentUser key | OS Schannel, TLS 1.2 by default, explicit 1.3 |
-| macOS 15+ | Yes; system or custom trust | Yes; memory-only PKCS#12 identity | OS Secure Transport, TLS 1.2 |
+| macOS 15+ | Yes; system or custom trust | Yes; memory-only PKCS#12 identity | Secure Transport 1.2 or explicit Network.framework 1.3 |
 | Linux | Yes | Yes | GnuTLS or OpenSSL 3, TLS 1.2/1.3 |
 
 HTTPS uses full-session TLS close only after an exchange that will not reuse the connection. This drains accepted
@@ -342,14 +385,14 @@ the adapter inside that callback: removing listeners does not retire an already 
 
 # Not implemented
 
-- Native TLS 1.3 on macOS
-- Server ALPN, SNI certificate selection, or mutual TLS on Windows or macOS
+- Native TLS 1.3 on an existing macOS socket
+- Server ALPN with Secure Transport or Schannel, native SNI certificate selection or mutual TLS
 - HTTP/2, HTTP/3, QUIC, redirects, retries, or native proxy integration
 - Mixed HTTP and HTTPS on one listener
 - Automatic certificate issuance, renewal, reload, or key rotation
 - Portable server-side negotiated TLS metadata
 - Verified IP-literal parity, Unicode IDNA normalization, or browser-equivalent URL policy
-- Network.framework transport or kernel TLS handoff
+- Kernel TLS handoff
 
 Use a mature reverse proxy or TLS terminator when certificate automation, HTTP/2/3, rate limiting, or broader
 internet-facing hardening is required.

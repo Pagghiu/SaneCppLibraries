@@ -10,14 +10,14 @@ management service.
 | Platform | TLS implementation | Identity supplied by you |
 | --- | --- | --- |
 | Windows | Schannel, TLS 1.2 default or explicit TLS 1.3-only | Existing CurrentUser Microsoft Software KSP RSA signing key, DER leaf and optional DER intermediate |
-| macOS 15+ | Secure Transport, TLS 1.2 | PKCS#12 file, imported into memory only |
+| macOS 15+ | Secure Transport 1.2 by default; Network.framework for 1.3 | PKCS#12 file, imported into memory only |
 | Linux | GnuTLS or OpenSSL 3, TLS 1.2 default or explicit TLS 1.3-only | PEM certificate chain and unencrypted PEM private key |
 
 The example defaults to TLS 1.2 for a common native-platform baseline. Select
 `--tls-version 1.3` for an exact TLS 1.3-only policy on a supported provider.
 The explicit policy rejects TLS 1.2 clients. Windows uses Schannel
-message mode when the platform supports it. macOS rejects the TLS 1.3
-policy. The native Windows/macOS paths need no external TLS library, provider
+message mode when the platform supports it. macOS uses the Network.framework
+listener for 1.3. The native Windows/macOS paths need no external TLS library, provider
 headers, `.mm` source or TLS link flags.
 
 ## Build
@@ -112,7 +112,15 @@ unset SC_HTTPS_IDENTITY_PASSWORD
 ```
 
 The OpenSSL command is optional certificate packaging tooling, not a dependency
-of the running macOS server. The example explicitly selects Secure Transport;
+of the running macOS server. To use Network.framework instead of Secure Transport,
+run this with the password environment variable set:
+
+```sh
+./SC.sh build run BasicHttpsServer Debug -- --identity identity.p12 --tls-version 1.3 --seconds 30
+```
+
+The listener defaults to 127.0.0.1 with four concurrent slots. Supply a numeric
+address via `--interface` to change the binding. If native TLS is unavailable,
 it does not fall back to external TLS dylibs. It requires the memory-only import
 API and must not add the identity to a persistent keychain or request signing UI.
 Treat an unexpected prompt as a failure to investigate, not a request to grant

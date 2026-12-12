@@ -215,7 +215,7 @@ DNS, or understand HTTP.
 | Platform | Client | Server | `Auto` backend | TLS versions |
 |----------|--------|--------|----------------|--------------|
 | Windows | Yes | Yes; caller-provisioned CurrentUser key | OS Schannel | TLS 1.2 by default, explicit 1.3 |
-| macOS 15+ | Yes | Yes; memory-only PKCS#12 import | OS Secure Transport | TLS 1.2 |
+| macOS 15+ | Yes | Yes; memory-only PKCS#12 import | OS Secure Transport | TLS 1.2; separate Network.framework transport for 1.3 |
 | Linux | Yes | Yes | GnuTLS, then OpenSSL 3 | TLS 1.2 and 1.3 |
 
 Use explicit full-session close when no further peer data is needed.
@@ -231,7 +231,7 @@ credential rollback/reuse pass in Debug and Release in the tested Windows 11 use
 and older Windows versions are not established support. PKCS#12 imports on Windows return an error.
 Do not disable client verification to work around a failure.
 
-The practical feature differences are:
+The socket-independent `TlsConnection` providers differ as follows:
 
 | Feature | Schannel | Secure Transport | GnuTLS | OpenSSL 3 |
 |---------|----------|------------------|---------|-----------|
@@ -242,6 +242,60 @@ The practical feature differences are:
 | Client certificate | No | No | Yes | Yes |
 | Server ALPN | No | No | Yes | Yes |
 | TLS 1.3 | Explicit minimum | No | Yes | Yes |
+
+## Native TLS 1.3 on macOS
+
+Use `SaneCppTls.h` with Apple Clang blocks enabled (`-fblocks`). No Objective-C++
+file is needed. Network.framework opens its own TCP connection. If you already
+own the socket, keep using the byte pump; choosing NetworkFramework in
+`TlsBackend` does not convert it into a socket adapter.
+
+With an initialized event loop and buffer pool, keep this state in your session:
+
+@code{.cpp}
+SC::TlsNetworkRuntime runtime;
+SC::TlsNetworkConnectionStorage scratch;
+SC::TlsNetworkConnection channel;
+
+SC_TRY(runtime.init());
+SC_TRY(scratch.init(channel, runtime, loop, pool));
+SC::TlsClientOptions options;
+options.serverName = "example.com";
+options.minimumVersion = SC::TlsVersion::TLS13;
+SC_TRY(channel.startClient("example.com", 443, options));
+@endcode
+
+Set `onReady`, `onError` and `onClosed` before starting. On readiness, inspect
+`getInfo()` and use `readable()` and `writable()` for plaintext. System trust
+is the default. A single PEM certificate in `caCertificates` replaces system
+anchors for this connection; hostname checks still apply.
+
+For a server, initialize one channel and pool per slot. The listener borrows
+the pointer array, event storage and slots through `shutdown()`.
+
+@code{.cpp}
+SC::TlsNetworkIdentity identity;
+SC::TlsNetworkEvent events[16];
+SC::TlsNetworkConnection* slots[] = {&first, &second};
+SC::TlsNetworkListener listener;
+SC_TRY(identity.init(runtime, pkcs12));
+SC_TRY(listener.init(runtime, loop, slots, events));
+SC::TlsServerOptions policy;
+policy.minimumVersion = SC::TlsVersion::TLS13;
+SC_TRY(listener.start(8443, identity, policy));
+@endcode
+
+Set `onAccepted` before start to install per-channel callbacks before TLS
+readiness. Binding defaults to IPv4 loopback; pass a numeric address as the
+fourth argument to change it. Excess peers are closed when all slots are busy.
+For HTTP/1.1 use [Https](@ref library_https) instead of installing callbacks yourself.
+
+**Lifetime:** use one event-loop thread. Cancel the listener and active channels,
+drive the loop until callbacks return and `canClose()` is true, then `close()`
+each channel and the listener. Closing a channel makes its slot reusable.
+For final teardown call `shutdown()` on the listener before the channels,
+then close the identity and runtime. Cancellation is not a write-half-close.
+Do not destroy or relocate storage inside callbacks.
 
 ## Requiring TLS 1.3 on Windows
 
@@ -413,11 +467,11 @@ errors; use the originating library's formatter. Formatting requires caller-prov
 
 # Not implemented
 
-- Native TLS 1.3 servers on macOS
-- Native server ALPN, SNI certificate selection, or mutual TLS on Windows or macOS
+- Native TLS 1.3 on an existing macOS socket
+- Server ALPN with Secure Transport or Schannel, native SNI certificate selection or mutual TLS
 - HTTP, DNS, TCP connection management, proxies, or retries
 - Certificate issuance, ACME, renewal, or automatic identity reload
-- The private Network.framework transport-owned prototype and any s2n-tls backend
+- An s2n-tls backend
 - Kernel TLS handoff
 - Uniform revocation controls, portable mTLS parity, DTLS, QUIC, or TLS early data
 
@@ -426,8 +480,8 @@ operations, rate limiting, or broader interoperability matters more than owning 
 
 # Dependencies
 
-- Dependencies: [AsyncStreams](@ref library_async_streams)
-- All dependencies: [AsyncStreams](@ref library_async_streams)
+- Dependencies: [Async](@ref library_async), [AsyncStreams](@ref library_async_streams)
+- All dependencies: [Async](@ref library_async), [AsyncStreams](@ref library_async_streams), [File](@ref library_file), [FileSystem](@ref library_file_system), [Socket](@ref library_socket), [Threading](@ref library_threading)
 
 ![Dependency Graph](Tls.svg)
 

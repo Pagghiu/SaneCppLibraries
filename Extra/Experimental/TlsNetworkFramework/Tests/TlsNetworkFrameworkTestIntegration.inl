@@ -3,7 +3,7 @@
 
 // Include before the TlsTest declaration in Tests/Libraries/Tls/TlsTest.cpp.
 #if SC_PLATFORM_APPLE
-#include "../Libraries/Tls/Internal/TlsNetworkListener.h"
+#include "Libraries/Tls/TlsNetwork.h"
 
 namespace SC
 {

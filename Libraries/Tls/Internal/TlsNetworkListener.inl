@@ -53,12 +53,20 @@ Result TlsNetworkListener::init(TlsNetworkRuntime& networkRuntime, AsyncEventLoo
     SC_TRY((not connectionSlots.empty())
                ? Result(true)
                : Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerConnectionSlotsAreEmpty));
-    for (TlsNetworkConnection* connection : connectionSlots)
+    if (eventStorage.sizeInElements() < 8)
+        return Result::Error(TlsResultCategory, TlsError::NetworkInvalidStorage);
+    for (size_t idx = 0; idx < connectionSlots.sizeInElements(); ++idx)
     {
+        TlsNetworkConnection* connection = connectionSlots[idx];
         SC_TRY((connection != nullptr and connection->runtime == &networkRuntime and connection->loop == &eventLoop)
                    ? Result(true)
                    : Result::Error(TlsResultCategory,
                                    TlsNetworkError::NetworkListenerConnectionSlotNotInitializedForThisRuntimeAndLoop));
+        if (connection->transportOwner != nullptr)
+            return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
+        for (size_t previous = 0; previous < idx; ++previous)
+            if (connectionSlots[previous]->buffers == connection->buffers)
+                return Result::Error(TlsResultCategory, TlsError::NetworkInvalidStorage);
         SC_TRY((connection->state == TlsNetworkConnection::State::Idle)
                    ? Result(true)
                    : Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerConnectionSlotNotIdle));
@@ -67,12 +75,40 @@ Result TlsNetworkListener::init(TlsNetworkRuntime& networkRuntime, AsyncEventLoo
     runtime = &networkRuntime;
     loop    = &eventLoop;
     slots   = connectionSlots;
+    for (auto* connection : slots)
+        connection->transportOwner = this;
     runtime->activeListeners += 1;
     return Result(true);
 }
 
-Result TlsNetworkListener::start(uint16_t port, TlsNetworkIdentity& identity, const TlsServerOptions& options)
+bool TlsNetworkListener::matchesSlot(size_t idx, const TlsNetworkConnection& connection,
+                                     const AsyncBuffersPool& pool) const
 {
+    return idx < capacity() and slots[idx] == &connection and connection.buffers == &pool and
+           connection.transportOwner == this;
+}
+
+Result TlsNetworkListener::claimTransport(const void* owner)
+{
+    if (not owner or transportOwner or not runtime or state != State::Idle)
+        return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
+    transportOwner = owner;
+    return Result(true);
+}
+
+Result TlsNetworkListener::releaseTransport(const void* owner)
+{
+    if (not owner or transportOwner != owner or state != State::Idle)
+        return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
+    transportOwner = nullptr;
+    return Result(true);
+}
+
+Result TlsNetworkListener::start(uint16_t port, TlsNetworkIdentity& identity, const TlsServerOptions& options,
+                                 StringSpan address, const void* owner)
+{
+    if (owner != transportOwner)
+        return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
     SC_TRY((runtime != nullptr and runtime->isInitialized())
                ? Result(true)
                : Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerNotInitialized));
@@ -114,12 +150,18 @@ Result TlsNetworkListener::start(uint16_t port, TlsNetworkIdentity& identity, co
     for (const StringSpan protocol : options.alpnProtocols)
     {
         SC_TRY((protocol.getEncoding() != StringEncoding::Utf16 and not protocol.isEmpty() and
-                protocol.sizeInBytes() < 256)
+                protocol.sizeInBytes() < 256 and
+                not ::memchr(protocol.bytesWithoutTerminator(), 0, protocol.sizeInBytes()))
                    ? Result(true)
                    : Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerInvalidALPNProtocol));
     }
 
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+    char          host[INET6_ADDRSTRLEN] = {};
+    unsigned char numeric[16];
+    if (not tlsNetworkCopyCString(address, host, TlsNetworkError::NetworkConnectionInvalidEndpointHost) or
+        (::inet_pton(AF_INET, host, numeric) != 1 and ::inet_pton(AF_INET6, host, numeric) != 1))
+        return Result::Error(TlsResultCategory, TlsError::NetworkInvalidBindAddress);
     char     service[6] = {};
     uint16_t remaining  = port;
     int      digits     = 0;
@@ -181,8 +223,7 @@ Result TlsNetworkListener::start(uint16_t port, TlsNetworkIdentity& identity, co
                ? Result(true)
                : Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerParameterCreationFailed));
 
-    // The experimental listener uses a public test identity. Keep it on loopback.
-    auto endpoint = tlsNetworkListenerFunction<EndpointCreateFunction>(runtime->endpointCreate)("127.0.0.1", service);
+    auto endpoint = tlsNetworkListenerFunction<EndpointCreateFunction>(runtime->endpointCreate)(host, service);
     if (endpoint == nullptr)
     {
         networkRelease(parameters);
@@ -302,11 +343,19 @@ Result TlsNetworkListener::close()
 
 Result TlsNetworkListener::shutdown()
 {
+    if (transportOwner)
+        return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
     SC_TRY((runtime != nullptr) ? Result(true)
                                 : Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerNotInitialized));
     SC_TRY((state == State::Idle and nativeListener == nullptr and wakeUp.isFree())
                ? Result(true)
                : Result::Error(TlsResultCategory, TlsNetworkError::NetworkListenerCloseActiveListenerBeforeShutdown));
+    for (auto* connection : slots)
+        if (connection->state != TlsNetworkConnection::State::Idle)
+            return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
+    for (auto* connection : slots)
+        connection->transportOwner = nullptr;
+    ring = {};
     runtime->activeListeners -= 1;
     runtime = nullptr;
     loop    = nullptr;
@@ -349,6 +398,8 @@ void TlsNetworkListener::onWakeUp(AsyncLoopWakeUp::Result& result)
     }
     if (nativeTerminal and ring.isEmpty())
     {
+        tlsNetworkListenerFunction<void (*)(TlsNetworkListenerObject, TlsNetworkDispatchBlock)>(runtime->dispatchSync)(
+            dispatchQueue, ^{});
         barrierComplete = true;
         if (onClosed.isValid())
         {
@@ -366,7 +417,7 @@ void TlsNetworkListener::processEvent(const TlsNetworkEvent& event)
     }
     else if (event.type == TlsNetworkEventType::ListenerState)
     {
-        if (event.state == 2)
+        if (event.state == 2 and state == State::Starting)
         {
             state     = State::Ready;
             boundPort = event.port;

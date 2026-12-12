@@ -88,7 +88,7 @@ SC_TLS_ERROR(78, BackendGnuTLSTransportPullSymbolMissing, "GnuTLS transport pull
 SC_TLS_ERROR(79, BackendGnuTLSTransportPushSymbolMissing, "GnuTLS transport push symbol missing")
 SC_TLS_ERROR(80, BackendGnuTLSVerifySymbolMissing, "GnuTLS verify symbol missing")
 SC_TLS_ERROR(81, BackendNetworkFrameworkUsesPrivateTransportOwnedAdapter,
-    "Network.framework uses a private transport-owned adapter")
+    "Network.framework requires the separate TlsNetwork transport API")
 SC_TLS_ERROR(82, BackendOpenSSL3ALPNClientSymbolMissing, "OpenSSL 3 ALPN client symbol missing")
 SC_TLS_ERROR(83, BackendOpenSSL3ALPNServerSymbolMissing, "OpenSSL 3 ALPN server symbol missing")
 SC_TLS_ERROR(84, BackendOpenSSL3BIOAttachSymbolMissing, "OpenSSL 3 BIO attach symbol missing")
@@ -524,4 +524,7 @@ SC_TLS_ERROR(590, ConnectionSchannelControlProgressLimit, "Schannel control prog
 SC_TLS_ERROR(591, ConnectionSchannelControlPending, "Schannel control continuation is pending")
 SC_TLS_ERROR(592, ConnectionSchannelControlVersionChanged, "Schannel control continuation changed TLS version")
 SC_TLS_ERROR(593, ConnectionSchannelControlVersionUnavailable, "Schannel control TLS version query unavailable")
+SC_TLS_ERROR(594, NetworkStorageInUse, "Network transport storage is already claimed")
+SC_TLS_ERROR(595, NetworkInvalidStorage, "Network transport requires distinct slots, eight events and usable stream queues")
+SC_TLS_ERROR(596, NetworkInvalidBindAddress, "Network listener requires a numeric IPv4 or IPv6 address")
 // clang-format on

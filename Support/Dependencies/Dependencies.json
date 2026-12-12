@@ -262,13 +262,20 @@
     },
     "Tls": {
         "direct_dependencies": [
+            "Async",
             "AsyncStreams"
         ],
         "minimal_dependencies": [
+            "Async",
             "AsyncStreams"
         ],
         "all_dependencies": [
-            "AsyncStreams"
+            "Async",
+            "AsyncStreams",
+            "File",
+            "FileSystem",
+            "Socket",
+            "Threading"
         ]
     }
 }

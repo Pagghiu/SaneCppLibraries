@@ -6,9 +6,9 @@
 #include "TlsNetworkEventRing.h"
 #include "TlsNetworkRuntime.h"
 
-#include "Libraries/Async/Async.h"
-#include "Libraries/AsyncStreams/AsyncStreams.h"
-#include "Libraries/Tls/Tls.h"
+#include "../../Async/Async.h"
+#include "../../AsyncStreams/AsyncStreams.h"
+#include "../../Tls/Tls.h"
 
 namespace SC
 {
@@ -40,7 +40,7 @@ struct SC_TLS_EXPORT TlsNetworkWritableStream : public AsyncWritableStream
     TlsNetworkConnection* connection = nullptr;
 };
 
-/// Internal Network.framework connection with plaintext streams and caller-owned callback storage.
+/// Network.framework connection with plaintext streams and caller-owned callback storage.
 struct SC_TLS_EXPORT TlsNetworkConnection
 {
     enum class State : uint8_t
@@ -63,8 +63,15 @@ struct SC_TLS_EXPORT TlsNetworkConnection
     [[nodiscard]] Result init(TlsNetworkRuntime& runtime, AsyncEventLoop& eventLoop, AsyncBuffersPool& buffersPool,
                               Span<TlsNetworkEvent> eventStorage, Span<AsyncReadableStream::Request> readableRequests,
                               Span<AsyncWritableStream::Request> writableRequests);
-    [[nodiscard]] Result startClient(StringSpan endpointHost, uint16_t port, const TlsClientOptions& options);
-    [[nodiscard]] Result startAccepted(void* retainedNativeConnection);
+    /// An adapter may reserve the connection across requests until releaseTransport.
+    [[nodiscard]] Result claimTransport(const void* owner);
+    [[nodiscard]] Result releaseTransport(const void* owner);
+    [[nodiscard]] bool   matches(const AsyncEventLoop& eventLoop, const AsyncBuffersPool& pool) const
+    {
+        return loop == &eventLoop and buffers == &pool;
+    }
+    [[nodiscard]] Result startClient(StringSpan endpointHost, uint16_t port, const TlsClientOptions& options,
+                                     const void* owner = nullptr);
     [[nodiscard]] Result restartWritable();
     /// Queues the final plaintext buffer, then cancels locally after native send acknowledgement so the peer sees EOF.
     /// This closes the whole connection; Network.framework TLS half-close is not supported.
@@ -90,6 +97,7 @@ struct SC_TLS_EXPORT TlsNetworkConnection
     friend struct TlsNetworkReadableStream;
     friend struct TlsNetworkListener;
     friend struct TlsNetworkWritableStream;
+    [[nodiscard]] Result startAccepted(void* retainedNativeConnection);
 
     [[nodiscard]] Result startRead();
     [[nodiscard]] Result startWrite(AsyncBufferView::ID bufferID, Function<void(AsyncBufferView::ID)>&& callback);
@@ -107,9 +115,10 @@ struct SC_TLS_EXPORT TlsNetworkConnection
     [[nodiscard]] Result createCustomAnchors(Span<const char> pemCertificate);
     [[nodiscard]] Result resetAfterClose();
 
-    TlsNetworkRuntime* runtime = nullptr;
-    AsyncEventLoop*    loop    = nullptr;
-    AsyncBuffersPool*  buffers = nullptr;
+    TlsNetworkRuntime* runtime        = nullptr;
+    const void*        transportOwner = nullptr;
+    AsyncEventLoop*    loop           = nullptr;
+    AsyncBuffersPool*  buffers        = nullptr;
 
     TlsNetworkEventRing ring;
     AsyncLoopWakeUp     wakeUp;

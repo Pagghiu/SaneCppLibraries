@@ -16,7 +16,7 @@ This directory is for TLS transport primitives and runtime TLS backend loading.
 - Apple: Secure Transport for native TLS 1.2 clients and basic servers, with runtime-loaded OpenSSL 3 as the TLS 1.3
   and advanced-server fallback.
 - Linux: GnuTLS first, then OpenSSL 3 fallback.
-- Network.framework is a private, disabled-by-default prototype; s2n-tls and kTLS are not supported Draft backends.
+- Network.framework is an explicit macOS transport (TLS-0032), never a byte pump or Auto selection. Keep the independent peer suite opt-in. s2n-tls and kTLS are not supported Draft backends.
 
 ## Architecture
 

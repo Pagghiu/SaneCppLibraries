@@ -133,7 +133,7 @@ protocols Http cannot speak, or present client-only platform backends as HTTPS s
 Https is not a native HTTP client, reverse proxy, HTTP/2/3 implementation, mixed cleartext/TLS listener, certificate
 manager, retry/redirect layer, or universal TLS server. Native servers default to TLS 1.2. Windows also accepts an explicit
 [experimental Schannel TLS 1.3 option](../Tls/tls-0027-use-schannel-messages-for-tls13.md). Native server ALPN,
-SNI identity selection, mutual TLS, macOS TLS 1.3, Network.framework transport, automatic identity reload and
+SNI identity selection, mutual TLS, macOS TLS 1.3 over existing sockets, automatic identity reload and
 portable mTLS parity remain outside the Draft contract.
 
 ## Sources

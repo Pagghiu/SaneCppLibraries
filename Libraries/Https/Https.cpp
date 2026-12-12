@@ -669,3 +669,9 @@ void HttpsServerTransport::onClose(HttpConnection& httpConnection)
     rememberCloseFailure(closeConnection(*connection));
 }
 } // namespace SC
+
+#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+#include "HttpsNetwork.h"
+#include "Internal/HttpsNetworkClient.inl"
+#include "Internal/HttpsNetworkServer.inl"
+#endif

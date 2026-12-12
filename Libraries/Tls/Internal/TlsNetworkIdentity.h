@@ -5,14 +5,14 @@
 
 #include "TlsNetworkRuntime.h"
 
-#include "Libraries/Tls/Tls.h"
+#include "../../Tls/Tls.h"
 
 namespace SC
 {
 struct TlsNetworkConnection;
 struct TlsNetworkListener;
 
-/// Internal memory-only server identity for the transport-owned Apple TLS provider.
+/// memory-only server identity for the transport-owned Apple TLS provider.
 struct SC_TLS_EXPORT TlsNetworkIdentity
 {
     TlsNetworkIdentity();

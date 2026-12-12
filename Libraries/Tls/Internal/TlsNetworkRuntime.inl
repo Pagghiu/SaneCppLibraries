@@ -130,6 +130,8 @@ Result TlsNetworkRuntime::init()
 
     SC_TLS_NETWORK_LOAD(dispatchQueueCreate, systemLibrary, "dispatch_queue_create",
                         TlsNetworkError::NetworkRuntimeDispatchQueueSymbolsMissing);
+    SC_TLS_NETWORK_LOAD(dispatchSync, systemLibrary, "dispatch_sync",
+                        TlsNetworkError::NetworkRuntimeDispatchQueueSymbolsMissing);
     SC_TLS_NETWORK_LOAD(dispatchDataCreate, systemLibrary, "dispatch_data_create",
                         TlsNetworkError::NetworkRuntimeDispatchDataSymbolsMissing);
     SC_TLS_NETWORK_LOAD(dispatchDataApply, systemLibrary, "dispatch_data_apply",

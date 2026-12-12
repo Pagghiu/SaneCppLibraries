@@ -42,7 +42,8 @@ static BlockType tlsNetworkConnectionBlock(const void* symbol)
 static Result tlsNetworkCopyCString(StringSpan source, Span<char> destination, TlsNetworkError error)
 {
     if (source.getEncoding() == StringEncoding::Utf16 or source.isEmpty() or
-        source.sizeInBytes() >= destination.sizeInBytes())
+        source.sizeInBytes() >= destination.sizeInBytes() or
+        ::memchr(source.bytesWithoutTerminator(), 0, source.sizeInBytes()) != nullptr)
     {
         return Result::Error(TlsResultCategory, error);
     }
@@ -97,6 +98,9 @@ Result TlsNetworkConnection::init(TlsNetworkRuntime& networkRuntime, AsyncEventL
     SC_TRY((networkRuntime.isInitialized())
                ? Result(true)
                : Result::Error(TlsResultCategory, TlsNetworkError::NetworkConnectionRuntimeNotInitialized));
+    if (eventStorage.sizeInElements() < 8 or readableRequests.sizeInElements() < 2 or
+        writableRequests.sizeInElements() < 2)
+        return Result::Error(TlsResultCategory, TlsError::NetworkInvalidStorage);
     SC_TRY(ring.init(eventStorage));
 
     readableStream.connection = this;
@@ -212,8 +216,27 @@ Result TlsNetworkConnection::createCustomAnchors(Span<const char> pemCertificate
 #endif
 }
 
-Result TlsNetworkConnection::startClient(StringSpan endpointHost, uint16_t port, const TlsClientOptions& options)
+Result TlsNetworkConnection::claimTransport(const void* owner)
 {
+    if (not owner or transportOwner or not runtime or state != State::Idle)
+        return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
+    transportOwner = owner;
+    return Result(true);
+}
+
+Result TlsNetworkConnection::releaseTransport(const void* owner)
+{
+    if (not owner or transportOwner != owner or state != State::Idle)
+        return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
+    transportOwner = nullptr;
+    return Result(true);
+}
+
+Result TlsNetworkConnection::startClient(StringSpan endpointHost, uint16_t port, const TlsClientOptions& options,
+                                         const void* owner)
+{
+    if (owner != transportOwner)
+        return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
     SC_TRY((runtime != nullptr and runtime->isInitialized())
                ? Result(true)
                : Result::Error(TlsResultCategory, TlsNetworkError::NetworkConnectionNotInitialized));
@@ -246,7 +269,8 @@ Result TlsNetworkConnection::startClient(StringSpan endpointHost, uint16_t port,
     for (const StringSpan protocol : options.alpnProtocols)
     {
         SC_TRY((protocol.getEncoding() != StringEncoding::Utf16 and not protocol.isEmpty() and
-                protocol.sizeInBytes() < 256)
+                protocol.sizeInBytes() < 256 and
+                not ::memchr(protocol.bytesWithoutTerminator(), 0, protocol.sizeInBytes()))
                    ? Result(true)
                    : Result::Error(TlsResultCategory, TlsNetworkError::NetworkConnectionInvalidALPNProtocol));
     }
@@ -599,6 +623,8 @@ Result TlsNetworkConnection::close()
 
 Result TlsNetworkConnection::shutdown()
 {
+    if (transportOwner)
+        return Result::Error(TlsResultCategory, TlsError::NetworkStorageInUse);
     SC_TRY((runtime != nullptr) ? Result(true)
                                 : Result::Error(TlsResultCategory, TlsNetworkError::NetworkConnectionNotInitialized));
     SC_TRY(
@@ -606,6 +632,7 @@ Result TlsNetworkConnection::shutdown()
             ? Result(true)
             : Result::Error(TlsResultCategory, TlsNetworkError::NetworkConnectionCloseActiveConnectionBeforeShutdown));
     runtime->activeConnections -= 1;
+    ring    = {};
     runtime = nullptr;
     loop    = nullptr;
     buffers = nullptr;
@@ -1028,6 +1055,10 @@ void TlsNetworkConnection::maybeFinishBarrier()
     {
         return;
     }
+    // The consumer may have seen the final event before its producer returned from wakeUp.
+    if (dispatchQueue)
+        tlsNetworkConnectionFunction<void (*)(TlsNetworkObject, TlsNetworkDispatchBlock)>(runtime->dispatchSync)(
+            dispatchQueue, ^{});
     barrierComplete = true;
     if (onClosed.isValid())
     {

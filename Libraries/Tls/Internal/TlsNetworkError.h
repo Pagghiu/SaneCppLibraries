@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "Libraries/Common/Result.h"
+#include "../../Common/Result.h"
 
 namespace SC
 {
-// Reserved values in the Tls result category, used only by this experiment.
+// Reserved values in the Tls result category, for the Apple transport.
 enum class TlsNetworkError : uint32_t
 {
     NetworkConnectionDispatchDataCreationFailed = 435,
