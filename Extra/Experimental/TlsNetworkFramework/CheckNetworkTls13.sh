@@ -22,4 +22,5 @@ for config in Debug Release; do
     section TlsTest "Network.framework private transport exchanges plaintext"
     section HttpsTest "Network framework adapters serve HTTPS keep-alive"
     section HttpsTest "Network framework TLS13 server rejects TLS12 and recovers"
+    section HttpsTest "Network framework HTTPS connection stress"
 done

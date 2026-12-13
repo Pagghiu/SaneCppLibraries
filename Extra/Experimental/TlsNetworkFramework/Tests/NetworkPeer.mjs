@@ -4,13 +4,16 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Agent, get} from 'node:https';
+import {connect} from 'node:net';
+import {once} from 'node:events';
+import {execFileSync} from 'node:child_process';
 
 const ca = readFileSync(0);
 const port = Number(process.argv[2]);
 const deadline = setTimeout(() => {
     console.error('Network.framework HTTPS peer timed out');
     process.exit(1);
-}, 5000);
+}, process.argv[3] === 'stress' ? 100000 : 5000);
 
 function request(version, agent = false, path = '/network') {
     return new Promise((resolve, reject) => {
@@ -44,7 +47,49 @@ function rejectTls12() {
         (error.code === 'EPROTO' && /SSL alert number 70\b/.test(error.message)));
 }
 
-if (process.argv[3] === 'concurrent') {
+if (process.argv[3] === 'stress') {
+    const read = (agent, path) => request('TLSv1.3', agent, path);
+    for (let i = 0; i < 2000; ++i) {
+        const path = '/fresh/' + i;
+        assert.equal((await read(false, path)).body, path);
+        if ((i + 1) % 500 === 0) {
+            const rss = execFileSync('/bin/ps', ['-p', String(process.ppid), '-o', 'rss='], {encoding: 'utf8'});
+            console.log('Server RSS (KiB) after', i + 1, 'connections:', rss.trim());
+        }
+    }
+    const peers = Array.from({length: 16}, () => new Agent({keepAlive: true, maxSockets: 1}));
+    const sockets = [];
+    for (const [i, peer] of peers.entries()) {
+        const path = '/active/' + i;
+        const response = await read(peer, path);
+        assert.equal(response.body, path);
+        sockets.push(response.socket);
+    }
+    assert.equal(new Set(sockets).size, peers.length);
+    await assert.rejects(read(false, '/excess'), {code: 'ECONNRESET'});
+    await Promise.all(peers.map(async (peer, i) => {
+        const path = '/again/' + i;
+        const result = await read(peer, path);
+        assert.equal(result.socket, sockets[i]);
+        assert.equal(result.body, path);
+    }));
+    async function waitFor(path, expected) {
+        for (;;) {
+            const result = await read(peers[0], path);
+            assert.equal(result.socket, sockets[0]);
+            if (result.body === expected) return;
+            assert.equal(result.body, 'BUSY');
+        }
+    }
+    peers.pop().destroy();
+    await waitFor('/idle', 'IDLE');
+    const pending = connect(port, '127.0.0.1');
+    await once(pending, 'connect');
+    await waitFor('/pending', 'WAITING');
+    await assert.rejects(read(peers[0], '/stop'), {code: 'ECONNRESET'});
+    pending.destroy();
+    for (const peer of peers) peer.destroy();
+} else if (process.argv[3] === 'concurrent') {
     const first = new Agent({keepAlive: true, maxSockets: 1});
     const second = new Agent({keepAlive: true, maxSockets: 1});
     const replacement = new Agent({keepAlive: true, maxSockets: 1});

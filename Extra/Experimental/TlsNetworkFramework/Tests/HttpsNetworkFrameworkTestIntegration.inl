@@ -302,6 +302,7 @@ static SC::Result runNetworkHttpsLibreSSLInterop(SC::uint16_t port)
     return SC::Result(true);
 }
 
+template <size_t Count>
 static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
 {
     SC::ProcessEnvironment environment;
@@ -327,18 +328,18 @@ static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
     SC_TRY(createHttpsTestEventLoop(loop));
 
     using ServerConnection = SC::HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
-    ServerConnection    serverStorage[2];
+    ServerConnection    serverStorage[Count];
     SC::HttpAsyncServer server;
     SC_TRY(server.init(SC::Span<ServerConnection>(serverStorage)));
 
-    SC::TlsNetworkEvent              connectionEvents[2][16];
-    SC::AsyncReadableStream::Request readableRequests[2][4];
-    SC::AsyncWritableStream::Request writableRequests[2][4];
-    SC::TlsNetworkConnection         connections[2];
-    SC::TlsNetworkConnection*        tlsSlots[] = {&connections[0], &connections[1]};
-    for (size_t idx = 0; idx < 2; ++idx)
-        SC_TRY(connections[idx].init(runtime, loop, serverStorage[idx].buffersPool, connectionEvents[idx],
-                                     readableRequests[idx], writableRequests[idx]));
+    SC::TlsNetworkConnectionStorage scratch[Count];
+    SC::TlsNetworkConnection        connections[Count];
+    SC::TlsNetworkConnection*       tlsSlots[Count];
+    for (size_t idx = 0; idx < Count; ++idx)
+    {
+        tlsSlots[idx] = &connections[idx];
+        SC_TRY(scratch[idx].init(connections[idx], runtime, loop, serverStorage[idx].buffersPool));
+    }
 
     SC::TlsNetworkEvent       listenerEvents[16];
     SC::TlsNetworkListener    listener;
@@ -349,12 +350,12 @@ static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
     SC::TlsNetworkListener competing;
     SC_TRY(SC::Result::Explicit(not competing.init(runtime, loop, tlsSlots, listenerEvents)));
 
-    SC::HttpsNetworkServerConnection networkStorage[2];
+    SC::HttpsNetworkServerConnection networkStorage[Count];
     SC::HttpsNetworkServerTransport  transport;
     networkStorage[0].setStorage(serverStorage[0], connections[1]);
     networkStorage[1].setStorage(serverStorage[1], connections[0]);
     SC_TRY(SC::Result::Explicit(not transport.init(server, listener, networkStorage)));
-    for (size_t idx = 0; idx < 2; ++idx)
+    for (size_t idx = 0; idx < Count; ++idx)
         networkStorage[idx].setStorage(serverStorage[idx], connections[idx]);
     SC::HttpsNetworkServerOptions options;
     options.tls.minimumVersion = SC::TlsVersion::TLS13;
@@ -385,6 +386,15 @@ static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
         bool timedOut = false;
         bool finished = false;
 
+        size_t countState(SC::TlsNetworkConnection::State state) const
+        {
+            size_t count = 0;
+            for (size_t i = 0; i < Count; ++i)
+                if (slots[i].getState() == state)
+                    ++count;
+            return count;
+        }
+
         void onRequest(SC::HttpConnection& connection)
         {
             const size_t idx  = &connection == &storage[0] ? 0 : 1;
@@ -395,7 +405,24 @@ static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
                 return;
             }
             const auto path = connection.request.getURL();
-            if (path == "/network")
+            if (Count > 2)
+            {
+                using State = SC::TlsNetworkConnection::State;
+                if (path == "/idle")
+                    responseResult = connection.response.sendBody(
+                        200, countState(State::Idle) ? SC::StringSpan("IDLE") : SC::StringSpan("BUSY"));
+                else if (path == "/pending")
+                    responseResult = connection.response.sendBody(
+                        200, countState(State::Starting) ? SC::StringSpan("WAITING") : SC::StringSpan("BUSY"));
+                else if (path == "/stop")
+                    stopRequested = countState(State::Starting) == 1 and countState(State::Ready) == Count - 1;
+                else
+                {
+                    ++requests;
+                    responseResult = connection.response.sendBody(200, path);
+                }
+            }
+            else if (path == "/network")
             {
                 requests++;
                 responseResult = connection.response.sendBody(200, "INDEPENDENT");
@@ -442,7 +469,7 @@ static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
     server.onRequest.bind<NetworkPeerContext, &NetworkPeerContext::onRequest>(context);
     server.onError.bind<NetworkPeerContext, &NetworkPeerContext::onError>(context);
 
-    SC_TRY(timeout.start(loop, SC::TimeMs{20000}));
+    SC_TRY(timeout.start(loop, SC::TimeMs{Count > 2 ? 110000 : 20000}));
     SC_TRY(transport.start(loop, port, identity));
     SC_TRY(SC::Result::Explicit(not transport.close() and not listener.shutdown()));
     while (not context.ready and context.transportError and not context.timedOut)
@@ -451,7 +478,9 @@ static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
     SC::AsyncLoopWakeUp finished;
     finished.callback     = [&context](SC::AsyncLoopWakeUp::Result&) { context.finished = true; };
     SC::Result peerResult = SC::Result(true);
-    for (int attempt = 0; attempt < 4 and peerResult and context.transportError and not context.timedOut; ++attempt)
+    const int  attempts   = Count > 2 ? 1 : 4;
+    for (int attempt = 0; attempt < attempts and peerResult and context.transportError and not context.timedOut;
+         ++attempt)
     {
         context.finished = false;
         SC::Thread peerThread;
@@ -459,7 +488,8 @@ static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
         {
             SC::Process    process;
             SC::StringSpan certificate = ApiLocalhostPkcs12Certificate;
-            SC::StringSpan version     = attempt == 3   ? SC::StringSpan("concurrent")
+            SC::StringSpan version     = Count > 2      ? SC::StringSpan("stress")
+                                         : attempt == 3 ? SC::StringSpan("concurrent")
                                          : attempt == 1 ? SC::StringSpan("TLSv1.2")
                                                         : SC::StringSpan("TLSv1.3");
             peerResult                 = process.exec({"/usr/bin/env", "node", script, portString.view(), version},
@@ -473,8 +503,7 @@ static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
         // A peer can finish before the native cancellation barrier returns the slot.
         SC::Result ran = SC::Result(true);
         while (ran and not context.timedOut and
-               (not context.finished or connections[0].getState() != SC::TlsNetworkConnection::State::Idle or
-                connections[1].getState() != SC::TlsNetworkConnection::State::Idle))
+               (not context.finished or context.countState(SC::TlsNetworkConnection::State::Idle) != Count))
         {
             ran = loop.runOnce();
             if (ran and context.stopRequested and transport.isActive())
@@ -511,8 +540,9 @@ static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
     SC_TRY(context.responseResult);
     SC_TRY(context.transportError);
     SC_TRY(peerResult);
-    SC_TRY(SC::Result::Explicit(context.ready and context.stopRequested and context.requests == 2 and
-                                context.refusals == 2 and not context.timedOut));
+    SC_TRY(SC::Result::Explicit(context.ready and context.stopRequested and not context.timedOut));
+    SC_TRY(SC::Result::Explicit(Count > 2 ? context.requests == 2032 and context.refusals == 0
+                                          : context.requests == 2 and context.refusals == 2));
     return SC::Result(true);
 }
 #endif

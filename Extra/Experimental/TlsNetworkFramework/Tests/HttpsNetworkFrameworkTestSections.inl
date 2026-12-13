@@ -262,6 +262,11 @@ if (test_section("Network framework client accepts independent LibreSSL server",
 
 if (test_section("Network framework TLS13 server rejects TLS12 and recovers", Execute::OnlyExplicit))
 {
-    SC_TEST_EXPECT(runNetworkHttpsPeerInterop(report.mapPort(9071)));
+    SC_TEST_EXPECT(runNetworkHttpsPeerInterop<2>(report.mapPort(9071)));
+}
+
+if (test_section("Network framework HTTPS connection stress", Execute::OnlyExplicit))
+{
+    SC_TEST_EXPECT(runNetworkHttpsPeerInterop<16>(report.mapPort(9071)));
 }
 #endif

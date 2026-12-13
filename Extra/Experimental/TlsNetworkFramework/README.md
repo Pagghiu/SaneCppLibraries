@@ -32,6 +32,10 @@ test peer only. The tests bind IPv4 loopback. Set
   a protocol-version alert for TLS 1.2 and repeats the successful request.
   Two simultaneous clients keep separate sessions across saturation, a failed
   handshake and slot reuse. The test stops the listener with peers still live.
+- The stress section checks 2,000 fresh exchanges, samples server RSS every
+  500 exchanges, fills 16 slots and checks distinct responses over the same
+  sessions. It stops with 15 live peers and one unfinished TLS handshake.
+  RSS is diagnostic, not a portable leak threshold.
 - Server identities are imported in memory only. Do not work around a missing
   import capability by using a persistent keychain.
 
