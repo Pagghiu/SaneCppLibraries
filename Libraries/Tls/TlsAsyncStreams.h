@@ -43,7 +43,9 @@ struct SC_TLS_EXPORT TlsAsyncHandshakePump
     AsyncReadableStream* readable   = nullptr;
     AsyncWritableStream* writable   = nullptr;
 
+    friend struct TlsAsyncTransport;
     AsyncBufferView::ID pendingOutputBufferID;
+    bool                inputEnded = false;
 
     bool   alertInFlight = false;
     void   finishAlert();
@@ -248,6 +250,7 @@ struct SC_TLS_EXPORT TlsAsyncTransport
 
     bool initialized         = false;
     bool recordStreamsActive = false;
+    bool replayEncryptedEnd  = false;
     bool closing             = false;
     bool sessionShutdown     = false;
 

@@ -21,6 +21,104 @@ struct TlsAsyncTestHooks
 };
 } // namespace SC
 
+#if defined(ISC_REQ_MESSAGES) && defined(ASC_REQ_MESSAGES)
+// Deliver the server flight without completing its write. Finished and the following
+// records then reach the handshake pump before it can activate the record streams.
+static __declspec(noinline) SC::Result checkSchannel13Handoff(SC::TlsBackend&             backend,
+                                                              const SC::TlsServerOptions& listener,
+                                                              const SC::TlsClientOptions& caller)
+{
+    using namespace SC;
+    static TlsTestBufferPool<6, 65536> buffers;
+    SC_TRY(buffers.init());
+    TlsManualEncryptedReadable input;
+    FixedTlsEncryptedWritable  output;
+    static char                sent[65536];
+    static char                flight[65536];
+    static char                block[16384] = {};
+    output.storage                          = sent;
+    output.deferCompletion                  = true;
+    SC_TRY(input.init(buffers.pool));
+    SC_TRY(output.init(buffers.pool));
+    TlsAsyncTransportStorage<> queues;
+    TlsAsyncTransport          transport;
+    TlsAsyncTransportOptions   settings;
+    settings.sendCloseNotifyOnWritableEnd = false;
+    TlsConnection client;
+    for (int scenario = 0; scenario < 4; ++scenario)
+    {
+        TlsHandshakePumpEvents events;
+        output.used = 0;
+        SC_TRY(transport.init(backend, input, output, buffers.pool, queues.queues(), settings));
+        transport.onConnected.bind<TlsHandshakePumpEvents, &TlsHandshakePumpEvents::onConnected>(events);
+        transport.onError.bind<TlsHandshakePumpEvents, &TlsHandshakePumpEvents::onError>(events);
+        SC_TRY(transport.startServer(listener));
+        SC_TRY(client.init(backend));
+        SC_TRY(client.startClient(caller));
+        size_t count = 0;
+        SC_TRY(client.produceEncrypted(flight, count));
+        SC_TRY(input.emitEncrypted({flight, count}));
+        SC_TRY(Result::Explicit(output.pendingWrite.isValid()));
+        SC_TRY(client.consumeEncrypted({sent, output.used}, count));
+        SC_TRY(Result::Explicit(count == output.used and client.getState() == TlsConnectionState::Connected));
+        size_t used = 0;
+        SC_TRY(client.produceEncrypted(flight, used));
+        SC_TRY(Result::Explicit(used != 0));
+        if (scenario == 0)
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                SC_TRY(client.consumePlaintext(block, count));
+                SC_TRY(Result::Explicit(count == sizeof(block)));
+                SC_TRY(client.produceEncrypted({flight + used, sizeof(flight) - used}, count));
+                used += count;
+            }
+        }
+        else if (scenario >= 2)
+        {
+            if (scenario == 3)
+            {
+                SC_TRY(input.emitEncrypted({flight, used}));
+                used = 0;
+            }
+            bool closed = false;
+            SC_TRY(client.closeSession(closed));
+            SC_TRY(Result::Explicit(closed));
+            SC_TRY(client.produceEncrypted({flight + used, sizeof(flight) - used}, count));
+            used += count;
+        }
+        SC_TRY(input.emitEncrypted({flight, used}));
+        input.eventEnd.emit();
+        SC_TRY(Result::Explicit(events.connected == 0));
+        for (int i = 0; i < 8 and output.pendingWrite.isValid(); ++i)
+            output.completePendingWrite();
+        SC_TRY(Result::Explicit(not output.pendingWrite.isValid()));
+        if (scenario == 0)
+        {
+            SC_TRY(
+                Result::Explicit(events.connected == 0 and events.errors == 1 and
+                                 events.lastError.isError(
+                                     TlsResultCategory, TlsError::AsyncHandshakePumpTLSHandshakeInputMadeNoProgress)));
+        }
+        else if (scenario == 1)
+        {
+            SC_TRY(Result::Explicit(
+                events.connected == 1 and events.errors == 1 and
+                events.lastError.isError(TlsResultCategory,
+                                         TlsError::AsyncDecryptStreamEncryptedStreamEndedWithoutCloseNotify)));
+        }
+        else
+        {
+            SC_TRY(Result::Explicit(events.connected == 1 and events.errors == 0 and
+                                    transport.getConnection().hasReceivedCloseNotify()));
+        }
+        SC_TRY(transport.close());
+        SC_TRY(client.close());
+    }
+    return Result(true);
+}
+#endif
+
 static __declspec(noinline) SC::Result runSchannelAsyncShutdownAdmissionTest(bool server, bool queuedOutput)
 {
     using namespace SC;

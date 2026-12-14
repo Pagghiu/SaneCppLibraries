@@ -1717,8 +1717,6 @@ struct TlsHandshakePumpEvents
     }
 };
 
-#include "TlsTestSchannelAsync.h"
-
 static SC::Result deliverPendingTlsHandshake(FixedTlsEncryptedWritable& source, TlsManualEncryptedReadable& target)
 {
     SC::Span<const char> pending = source.pending();
@@ -1748,6 +1746,8 @@ struct TlsTestBufferPool
         return SC::Result(true);
     }
 };
+
+#include "TlsTestSchannelAsync.h"
 
 struct TlsTestEncryptedStreams
 {
@@ -5491,6 +5491,7 @@ struct SC::TlsTest : public SC::TestCase
                     SC_TEST_EXPECT(sent[0] == 21 and sent[5] == 2 and sent[6] == 22 and events.errors == 1);
                     SC_TEST_EXPECT(transport.close());
                     SC_TEST_EXPECT(client.close());
+                    SC_TEST_EXPECT(checkSchannel13Handoff(backend, listener, caller));
                     SC_TEST_EXPECT(backend.close());
                 });
         }

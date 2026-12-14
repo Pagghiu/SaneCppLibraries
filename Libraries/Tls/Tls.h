@@ -159,7 +159,7 @@ struct SC_TLS_EXPORT TlsClientOptions
     /// Null-terminated narrow hostname (UTF-16 is rejected by implemented client adapters).
     StringSpan serverName;
 
-    /// Inclusive range. Unknown maximum leaves the provider ceiling unchanged; Unknown minimum is invalid.
+    /// Inclusive range. Unknown maximum uses the minimum on Schannel, otherwise the provider ceiling.
     TlsVersion    minimumVersion = TlsVersion::TLS12;
     TlsVersion    maximumVersion = TlsVersion::Unknown;
     TlsVerifyMode verifyMode     = TlsVerifyMode::Default;
@@ -178,7 +178,7 @@ struct SC_TLS_EXPORT TlsClientOptions
 /// `startServer()` call.
 struct SC_TLS_EXPORT TlsServerOptions
 {
-    /// Inclusive range. Unknown maximum leaves the provider ceiling unchanged; Unknown minimum is invalid.
+    /// Inclusive range. Unknown maximum uses the minimum on Schannel, otherwise the provider ceiling.
     TlsVersion    minimumVersion = TlsVersion::TLS12;
     TlsVersion    maximumVersion = TlsVersion::Unknown;
     TlsVerifyMode verifyMode     = TlsVerifyMode::Default;

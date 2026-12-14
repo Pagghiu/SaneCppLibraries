@@ -111,6 +111,7 @@ Result TlsAsyncHandshakePump::close()
     writable              = nullptr;
     pendingOutputBufferID = {};
     connectedEmitted      = false;
+    inputEnded            = false;
     drainingEncrypted     = false;
     drainRequested        = false;
     outputInFlight        = false;
@@ -171,7 +172,12 @@ Result TlsAsyncHandshakePump::startReading()
 
 bool TlsAsyncHandshakePump::isConnected() const
 {
-    return connection != nullptr and connection->getState() == TlsConnectionState::Connected;
+    if (connection == nullptr)
+        return false;
+    // A single provider pass can authenticate Finished and the peer's close alert.
+    const auto state = connection->getState();
+    return state == TlsConnectionState::Connected or
+           (state == TlsConnectionState::Closing and connection->hasReceivedCloseNotify());
 }
 
 Result TlsAsyncHandshakePump::consumeEncrypted(Span<const char> data)
@@ -181,12 +187,8 @@ Result TlsAsyncHandshakePump::consumeEncrypted(Span<const char> data)
         size_t consumed = 0;
         SC_TRY(connection->consumeEncrypted(data, consumed));
         SC_TRY(checkTls(consumed <= data.sizeInBytes(), TlsError::AsyncHandshakePumpTLSConsumedTooMuchEncryptedData));
-        if (consumed == 0)
-        {
-            SC_TRY(checkTls(connection->getState() == TlsConnectionState::Connected,
-                            TlsError::AsyncHandshakePumpTLSHandshakeInputMadeNoProgress));
-            return Result(true);
-        }
+        // The input span expires on return. Never acknowledge a suffix the provider could not buffer.
+        SC_TRY(checkTls(consumed != 0, TlsError::AsyncHandshakePumpTLSHandshakeInputMadeNoProgress));
         SC_TRY(data.sliceStart(consumed, data));
         SC_TRY(drainEncrypted());
         if (connection == nullptr)
@@ -267,7 +269,8 @@ Result TlsAsyncHandshakePump::drainEncrypted()
 
 void TlsAsyncHandshakePump::maybeEmitConnected()
 {
-    if (not connectedEmitted and isConnected() and not pendingOutputBufferID.isValid() and not outputInFlight)
+    if (alertError and not connectedEmitted and isConnected() and not pendingOutputBufferID.isValid() and
+        not outputInFlight)
     {
         connectedEmitted = true;
         if (onConnected.isValid())
@@ -281,10 +284,10 @@ void TlsAsyncHandshakePump::fail(Result result)
 {
     if (closing or connection == nullptr or not alertError)
         return;
+    alertError        = result;
     const size_t size = connection->pendingFatalAlertSize();
     if (size)
     {
-        alertError    = result;
         alertInFlight = true;
         if (writeFatalAlert(*connection, *writable, size))
             return;
@@ -358,6 +361,7 @@ void TlsAsyncHandshakePump::onEncryptedWritableDrain()
 
 void TlsAsyncHandshakePump::onEncryptedReadableEnd()
 {
+    inputEnded = true;
     if (not isConnected())
     {
         fail(Result::Error(TlsResultCategory, TlsError::AsyncHandshakePumpEncryptedStreamEndedDuringHandshake));
@@ -897,6 +901,7 @@ Result TlsAsyncTransport::close()
 
     const bool destroyRecordStreams = recordStreamsActive;
     recordStreamsActive             = false;
+    replayEncryptedEnd              = false;
     if (destroyRecordStreams)
     {
         decryptStream.AsyncReadableStream::destroy();
@@ -1025,6 +1030,7 @@ bool TlsAsyncTransport::isConnected() const
 Result TlsAsyncTransport::activateRecordStreams()
 {
     SC_TRY(checkTls(initialized, TlsError::AsyncTransportInitNotCalled));
+    replayEncryptedEnd = handshakePump.inputEnded;
     SC_TRY(handshakePump.close());
     SC_TRY(
         decryptStream.init(*buffersPool, connection, queues.decryptReadableRequests, queues.decryptWritableRequests));
@@ -1042,7 +1048,8 @@ Result TlsAsyncTransport::activateRecordStreams()
         return listenerResult;
     }
     SC_TRY(encryptStream.AsyncReadableStream::start());
-    encryptedReadable->resumeReading();
+    if (not replayEncryptedEnd)
+        encryptedReadable->resumeReading();
     return Result(true);
 }
 
@@ -1163,6 +1170,9 @@ void TlsAsyncTransport::onHandshakeConnected()
     {
         onConnected();
     }
+    // The application can now consume buffered plaintext. close() clears this latch on reuse.
+    if (replayEncryptedEnd)
+        onEncryptedReadableEnd();
 }
 
 void TlsAsyncTransport::onEncryptedData(AsyncBufferView::ID bufferID)
@@ -1178,6 +1188,7 @@ void TlsAsyncTransport::onEncryptedData(AsyncBufferView::ID bufferID)
 
 void TlsAsyncTransport::onEncryptedReadableEnd()
 {
+    replayEncryptedEnd = false;
     if (recordStreamsActive and not sessionShutdown and recordResult)
     {
         decryptStream.AsyncWritableStream::end();
