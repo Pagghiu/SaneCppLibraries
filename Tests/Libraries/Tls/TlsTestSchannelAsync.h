@@ -22,6 +22,64 @@ struct TlsAsyncTestHooks
 } // namespace SC
 
 #if defined(ISC_REQ_MESSAGES) && defined(ASC_REQ_MESSAGES)
+static __declspec(noinline) SC::Result checkSchannel13Rejections(SC::TlsBackend&             backend,
+                                                                 const SC::TlsServerOptions& listener,
+                                                                 SC::TlsClientOptions        caller)
+{
+    using namespace SC;
+    TlsConnection client;
+    TlsConnection server;
+    char          wire[4096];
+    size_t        size = 0;
+    // The test key's self-signed certificate is not installed in Windows trust.
+    caller.verifyMode = TlsVerifyMode::VerifyPeer;
+    SC_TRY(server.init(backend));
+    SC_TRY(server.startServer(listener));
+    SC_TRY(client.init(backend));
+    SC_TRY(client.startClient(caller));
+    const Result trust = completeMemoryBIOHandshake(client, server, wire);
+    SC_TRY(Result::Explicit(trust.isError(TlsResultCategory, TlsError::ConnectionSchannelPeerCertificateNotTrusted)));
+    SC_TRY(client.close());
+    SC_TRY(server.close());
+
+    SC_TRY(client.init(backend));
+    SC_TRY(client.startClient(caller));
+    SC_TRY(client.produceEncrypted(wire, size));
+    SC_TRY(Result::Explicit(size != 0));
+    const char   refused[] = {21, 3, 3, 0, 2, 2, 70};
+    const Result rejection = client.consumeEncrypted(refused, size);
+    SC_TRY(Result::Explicit(rejection.isError(TlsResultCategory, TlsError::ConnectionSchannelHandshakeFailed)));
+    SC_TRY(client.produceEncrypted(wire, size));
+    SC_TRY(Result::Explicit(size == 0));
+    SC_TRY(client.close());
+
+    // Only the following record-layer tests bypass trust for this local pair.
+    caller.verifyMode = TlsVerifyMode::InsecureNoVerify;
+    for (int scenario = 0; scenario < 2; ++scenario)
+    {
+        SC_TRY(server.init(backend));
+        SC_TRY(server.startServer(listener));
+        SC_TRY(client.init(backend));
+        SC_TRY(client.startClient(caller));
+        SC_TRY(completeMemoryBIOHandshake(client, server, wire));
+        SC_TRY(transferEncrypted(server, client, wire));
+        SC_TRY(Result::Explicit(TlsTestHooks::schannelInvalidControl(client, scenario == 1)));
+        SC_TRY(client.produceEncrypted(wire, size));
+        size_t consumed = 0;
+        SC_TRY(Result::Explicit(not server.consumeEncrypted({wire, size}, consumed)));
+        SC_TRY(server.produceEncrypted({wire, 5}, size));
+        SC_TRY(Result::Explicit(size == 5));
+        SC_TRY(server.produceEncrypted({wire + 5, 19}, size));
+        SC_TRY(Result::Explicit(size == 19));
+        SC_TRY(Result::Explicit(TlsTestHooks::schannelFatalAlert(client, {wire, 24}, scenario == 1 ? 47 : 10)));
+        SC_TRY(server.produceEncrypted(wire, size));
+        SC_TRY(Result::Explicit(size == 0));
+        SC_TRY(client.close());
+        SC_TRY(server.close());
+    }
+    return Result(true);
+}
+
 // Deliver the server flight without completing its write. Finished and the following
 // records then reach the handshake pump before it can activate the record streams.
 static __declspec(noinline) SC::Result checkSchannel13Handoff(SC::TlsBackend&             backend,

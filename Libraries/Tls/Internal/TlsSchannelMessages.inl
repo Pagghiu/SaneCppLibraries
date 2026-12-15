@@ -243,7 +243,7 @@ Result TlsConnectionPrivate::schannel13Messages(const char* data, size_t size)
         }
         else if (message[0] != 4 or native.server)
         {
-            return schannel13Error(TlsError::ConnectionSchannelPostHandshakeLayoutUnsupported);
+            return schannel13RecordError(10); // unexpected_message
         }
         // NewSessionTicket is optional. No resumption cache is maintained.
         native.messageSize = 0;

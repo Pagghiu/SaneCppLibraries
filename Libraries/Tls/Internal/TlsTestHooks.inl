@@ -280,7 +280,7 @@ bool TlsTestHooks::schannelProtocols(bool server, TlsVersion minimum, TlsVersion
     return result;
 }
 
-bool TlsTestHooks::schannelOverflowAlert(TlsConnection& connection, Span<char> record)
+bool TlsTestHooks::schannelFatalAlert(TlsConnection& connection, Span<char> record, char description)
 {
 #if defined(SC_TLS_SCHANNEL_MESSAGES)
     TlsConnectionPrivate peer(connection);
@@ -289,10 +289,29 @@ bool TlsTestHooks::schannelOverflowAlert(TlsConnection& connection, Span<char> r
         return false;
     auto& native = peer.internal.get().schannel();
     return native.messages and native.keys.crypt(false, record.data(), record.data() + 5, 3) and record[5] == 2 and
-           record[6] == 22 and record[7] == 21;
+           record[6] == description and record[7] == 21;
 #else
     (void)connection;
     (void)record;
+    (void)description;
+    return false;
+#endif
+}
+
+bool TlsTestHooks::schannelInvalidControl(TlsConnection& connection, bool invalidUpdate)
+{
+#if defined(SC_TLS_SCHANNEL_MESSAGES)
+    TlsConnectionPrivate peer(connection);
+    if (peer.state != TlsConnectionState::Connected or peer.info.backend != TlsBackendKind::Schannel or
+        not peer.internal.get().schannel().messages)
+        return false;
+    const char update[]       = {24, 0, 0, 1, 2};
+    const char helloRequest[] = {0, 0, 0, 0};
+    return invalidUpdate ? bool(peer.schannel13Emit(22, update, sizeof(update)))
+                         : bool(peer.schannel13Emit(22, helloRequest, sizeof(helloRequest)));
+#else
+    (void)connection;
+    (void)invalidUpdate;
     return false;
 #endif
 }

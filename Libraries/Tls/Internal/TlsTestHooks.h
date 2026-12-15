@@ -34,7 +34,8 @@ struct TlsTestHooks
     static Span<const char> schannelInput(const TlsConnection& connection);
     static Result           checkSchannelVersionPolicy(bool enableTLS13, TlsVersion minimum, TlsVersion maximum);
     static bool             schannelProtocols(bool server, TlsVersion minimum, TlsVersion maximum, uint32_t& disabled);
-    static bool             schannelOverflowAlert(TlsConnection& connection, Span<char> record);
+    static bool             schannelFatalAlert(TlsConnection& connection, Span<char> record, char description);
+    static bool             schannelInvalidControl(TlsConnection& connection, bool invalidUpdate);
     static bool             schannelRequestUpdate(TlsConnection& connection);
     static Result           advanceSchannelHandshake(TlsConnection& connection, bool postHandshake, bool& complete);
 #endif

@@ -5461,7 +5461,7 @@ struct SC::TlsTest : public SC::TestCase
                         output.completePendingWrite();
                     SC_TEST_EXPECT(events.errors == 1 and not output.pendingWrite.isValid());
                     SC_TEST_EXPECT(client.consumeEncrypted({sent, 27}, count) and count == 27);
-                    SC_TEST_EXPECT(TlsTestHooks::schannelOverflowAlert(client, {sent + 27, 24}));
+                    SC_TEST_EXPECT(TlsTestHooks::schannelFatalAlert(client, {sent + 27, 24}, 22));
                     SC_TEST_EXPECT(transport.close());
                     SC_TEST_EXPECT(client.close());
 
@@ -5492,6 +5492,7 @@ struct SC::TlsTest : public SC::TestCase
                     SC_TEST_EXPECT(transport.close());
                     SC_TEST_EXPECT(client.close());
                     SC_TEST_EXPECT(checkSchannel13Handoff(backend, listener, caller));
+                    SC_TEST_EXPECT(checkSchannel13Rejections(backend, listener, caller));
                     SC_TEST_EXPECT(backend.close());
                 });
         }
