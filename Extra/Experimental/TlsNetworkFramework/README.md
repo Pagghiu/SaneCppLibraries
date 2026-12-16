@@ -32,6 +32,10 @@ test peer only. The tests bind IPv4 loopback. Set
   a protocol-version alert for TLS 1.2 and repeats the successful request.
   Two simultaneous clients keep separate sessions across saturation, a failed
   handshake and slot reuse. The test stops the listener with peers still live.
+- In the reverse direction, Node imports the repository's public PKCS#12 test
+  identity directly in memory. It starts the SC client only once listening,
+  checks SNI, ALPN and the HTTP request, and returns a fixed response body
+  that the SC client verifies over an authenticated TLS 1.3 connection.
 - The stress section checks 2,000 fresh exchanges, samples server RSS every
   500 exchanges, fills 16 slots and checks distinct responses over the same
   sessions. It stops with 15 live peers and one unfinished TLS handshake.

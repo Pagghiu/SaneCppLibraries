@@ -247,17 +247,9 @@ if (test_section("Network framework client uses independent system trust", Execu
     }
 }
 
-if (test_section("Network framework client accepts independent LibreSSL server", Execute::OnlyExplicit))
+if (test_section("Network framework client verifies independent TLS13 server", Execute::OnlyExplicit))
 {
-    const char* enabled = ::getenv("SC_HTTPS_RUN_NETWORK_LIBRESSL_INTEROP");
-    if (enabled != nullptr and strcmp(enabled, "1") == 0)
-    {
-        SC_TEST_EXPECT(runNetworkHttpsLibreSSLInterop(report.mapPort(9072)));
-    }
-    else
-    {
-        SC_TEST_EXPECT(true);
-    }
+    SC_TEST_EXPECT(runNetworkHttpsClientInterop(report.mapPort(9072)));
 }
 
 if (test_section("Network framework TLS13 server rejects TLS12 and recovers", Execute::OnlyExplicit))

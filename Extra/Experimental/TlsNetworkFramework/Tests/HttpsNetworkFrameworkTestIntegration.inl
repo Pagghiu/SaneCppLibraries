@@ -133,30 +133,8 @@ static SC::Result runNetworkHttpsSystemTrustInterop(SC::StringSpan url)
     return SC::Result(true);
 }
 
-static SC::Result runNetworkHttpsLibreSSLInterop(SC::uint16_t port)
+static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
 {
-    SC::String identityPath = SC::StringEncoding::Ascii;
-    SC::String peerPemPath  = SC::StringEncoding::Ascii;
-    SC::String portString   = SC::StringEncoding::Ascii;
-    SC_TRY(SC::StringBuilder::format(identityPath, "/tmp/sc-https-network-client-identity-{}.p12", port));
-    SC_TRY(SC::StringBuilder::format(peerPemPath, "/tmp/sc-https-network-client-peer-{}.pem", port));
-    SC_TRY(SC::StringBuilder::format(portString, "{}", port));
-
-    char       identityBytes[4096];
-    SC::size_t identitySize = 0;
-    SC_TRY(decodeBase64({ApiLocalhostPkcs12Base64, sizeof(ApiLocalhostPkcs12Base64) - 1}, identityBytes, identitySize));
-
-    SC::FileDescriptor identityFile;
-    SC_TRY(identityFile.open(identityPath.view(), SC::FileOpen::Write));
-    SC_TRY(identityFile.write({identityBytes, identitySize}, 0));
-    SC_TRY(identityFile.close());
-
-    SC::Process extractor;
-    SC_TRY(extractor.exec({"/usr/bin/openssl", "pkcs12", "-in", identityPath.view(), "-out", peerPemPath.view(),
-                           "-nodes", "-passin", "pass:test"},
-                          SC::Process::StdOut::Ignore(), SC::Process::StdIn(), SC::Process::StdErr::Ignore()));
-    SC_TRY(SC::Result::Explicit(extractor.getExitStatus() == 0));
-
     SC::TlsNetworkRuntime runtime;
     SC_TRY(runtime.init());
 
@@ -185,7 +163,8 @@ static SC::Result runNetworkHttpsLibreSSLInterop(SC::uint16_t port)
     SC_TRY(transport.init(client, networkConnection));
 
     HttpsBodyCollector collector;
-    collector.discardData = true;
+    char               body[16];
+    collector.storage = body;
 
     struct Context
     {
@@ -251,13 +230,6 @@ static SC::Result runNetworkHttpsLibreSSLInterop(SC::uint16_t port)
     client.onError.bind<Context, &Context::onError>(context);
     timeout.callback.bind<Context, &Context::onTimeout>(context);
 
-    SC::Process           server;
-    static constexpr char response[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
-    SC_TRY(server.launch({"/usr/bin/openssl", "s_server", "-accept", portString.view(), "-cert", peerPemPath.view(),
-                          "-key", peerPemPath.view(), "-alpn", "http/1.1", "-quiet", "-tls1_3"},
-                         SC::Process::StdOut::Ignore(), SC::StringSpan(response), SC::Process::StdErr::Ignore()));
-    SC::Thread::Sleep(200);
-
     SC::String url       = SC::StringEncoding::Ascii;
     SC::Result runResult = SC::Result(true);
     if (not SC::StringBuilder::format(url, "https://api.localhost:{}/", port))
@@ -277,9 +249,6 @@ static SC::Result runNetworkHttpsLibreSSLInterop(SC::uint16_t port)
         runResult = loop.run();
     }
 
-    (void)::kill(server.processID.pid, SIGTERM);
-    const SC::Result serverExit = server.waitForExitSync();
-
     collector.detach();
     (void)client.close();
     const SC::Result transportClose  = transport.close();
@@ -288,7 +257,8 @@ static SC::Result runNetworkHttpsLibreSSLInterop(SC::uint16_t port)
     const SC::Result runtimeClose    = runtime.close();
 
     SC_TRY(SC::Result::Explicit(runResult));
-    SC_TRY(SC::Result::Explicit(serverExit));
+    SC_TRY(SC::Result::Explicit(collector.valid and collector.ended and collector.used == 11 and
+                                memcmp(body, "INDEPENDENT", 11) == 0));
     SC_TRY(SC::Result::Explicit(context.clientError));
     SC_TRY(SC::Result::Explicit(transportClose));
     SC_TRY(SC::Result::Explicit(connectionClose));

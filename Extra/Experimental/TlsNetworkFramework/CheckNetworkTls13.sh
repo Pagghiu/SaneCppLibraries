@@ -4,12 +4,13 @@
 set -eu
 
 cd "$(dirname "$0")/../../.."
+PORT_OFFSET=${SC_TEST_NETWORK_OFFSET:-4100}
 export SC_NETWORK_PEER="$PWD/Extra/Experimental/TlsNetworkFramework/Tests/NetworkPeer.mjs"
 command -v node >/dev/null || { echo "Node.js is required for the independent peer" >&2; exit 1; }
 
 section() {
     ./SC.sh build run SCTlsNetworkTest "$config" -- --test "$1" --test-section "$2" \
-        --port-offset "${SC_TEST_NETWORK_OFFSET:-4100}"
+        --port-offset "$PORT_OFFSET"
 }
 
 for config in Debug Release; do
@@ -21,6 +22,7 @@ for config in Debug Release; do
     section TlsTest "Network.framework listener waits for cancellation barrier"
     section TlsTest "Network.framework private transport exchanges plaintext"
     section HttpsTest "Network framework adapters serve HTTPS keep-alive"
+    node Extra/Experimental/TlsNetworkFramework/Tests/NetworkServer.mjs "$config" "$PORT_OFFSET"
     section HttpsTest "Network framework TLS13 server rejects TLS12 and recovers"
     section HttpsTest "Network framework HTTPS connection stress"
 done

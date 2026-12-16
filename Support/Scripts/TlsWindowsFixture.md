@@ -36,6 +36,14 @@ See also the [independent KeyUpdate matrix](TlsKeyUpdate/README.md) for both rol
 
 ## Independent TLS 1.3 peer
 
+The explicit Schannel client system-trust tests use an IPv4 address supplied
+through `SC_TLS13_SYSTEM_TRUST_IPV4`. Resolve **each test's own endpoint**
+immediately before running it: `www.cloudflare.com` for the HTTP HEAD smoke
+and close checks, `wrong-host.testserver.host` for the name-mismatch check.
+Reusing the first address with a different SNI can fail before certificate
+validation and is not evidence of hostname verification. These optional
+external checks depend on DNS, the remote certificate and Windows trust.
+
 Compile `SCTest` first. Choose a new fixture directory and a free loopback port.
 The command below serves one connection on port `19433`.
 
