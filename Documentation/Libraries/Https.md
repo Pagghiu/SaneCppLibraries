@@ -12,7 +12,7 @@ For example, an application can expose a small HTTPS service with four connectio
 with `HttpConnection`, and send a response with `sendText()`. Https handles the TLS connection underneath;
 your request handler continues to work with HTTP messages.
 
-The API is 🟥 **Draft**, with a bounded support scope covering Windows, macOS 15+, and Linux. Start with the
+The API is 🟥 **Draft**, with a bounded support scope covering Windows, macOS, and Linux. Start with the
 example below; the platform requirements and detailed ownership rules follow the tutorials.
 
 # How it works
@@ -169,8 +169,7 @@ requires TLS 1.3. On macOS this selects Network.framework rather than Secure Tra
 ## macOS TLS 1.3
 
 Use the separate network adapters with Apple Clang blocks enabled. They own TCP;
-they cannot upgrade an existing socket. This path was tested on macOS 27.2.1,
-not yet on the minimum macOS 15 release.
+they cannot upgrade an existing socket. This path was tested on macOS 27.2.1 on Apple Silicon.
 
 **Client:** initialize the [TLS channel](@ref library_tls) with the HTTP client's
 `httpStorage.buffersPool`. Let the adapter start the connection from the URL:
@@ -257,7 +256,7 @@ Attaching Https to an `HttpAsyncClient` does not disable plain HTTP. `http://` c
 | Platform | HTTPS client | HTTPS server | Default TLS backend |
 |----------|--------------|--------------|---------------------|
 | Windows | Yes; system trust | Yes; caller-provisioned CurrentUser key | OS Schannel, TLS 1.2 by default, explicit 1.3 |
-| macOS 15+ | Yes; system or custom trust | Yes; memory-only PKCS#12 identity | Secure Transport 1.2 or explicit Network.framework 1.3 |
+| macOS | Yes; system or custom trust | Yes; memory-only PKCS#12 identity | Secure Transport 1.2 or explicit Network.framework 1.3 |
 | Linux | Yes | Yes | GnuTLS or OpenSSL 3, TLS 1.2/1.3 |
 
 HTTPS uses full-session TLS close only after an exchange that will not reuse the connection. This drains accepted
@@ -269,13 +268,12 @@ Release in the tested Windows 11 user context. This remains experimental and lim
 LocalMachine keys and older Windows versions are not established support. Windows PKCS#12 imports are unsupported.
 Do not disable certificate verification to work around a failure.
 
-Native macOS testing includes the 15.8.1 server example and the 27.2.1 library suite. Older native macOS configurations are outside this Draft; the recorded macOS 13
-custom-trust failure is not claimed fixed. Linux validation includes Ubuntu 24 ARM64 with GnuTLS 3.8.3 and OpenSSL 3.0.13.
+The macOS Draft covers Apple Silicon on macOS 27.2.1 only. Linux validation includes Ubuntu 24 ARM64 with GnuTLS 3.8.3 and OpenSSL 3.0.13.
 
 In plain terms:
 
 - You can make verified HTTP/1.1 HTTPS requests on all three desktop platforms.
-- You can create a basic HTTP/1.1 HTTPS server on Windows, macOS 15 or later, and Linux.
+- You can create a basic HTTP/1.1 HTTPS server on Windows, macOS, and Linux.
 - Windows servers borrow one caller-provisioned CNG key; macOS servers load one PKCS#12 identity. Both default to TLS 1.2.
 - Linux servers use PEM identities and can also enable ALPN, mutual TLS, and TLS 1.3.
 - Linux needs an accepted GnuTLS or OpenSSL 3 shared library at runtime; setup returns an error when neither is present.
@@ -292,7 +290,7 @@ read-only span of DER certificate spans. Do not combine this identity with PEM o
 The other branches supply only the identity format used by that native/runtime provider.
 
 Native Windows and macOS servers support TLS 1.2, one default identity, and HTTP/1.1
-fallback without ALPN. Explicit Secure Transport selection requires macOS 15's memory-only PKCS#12 import and does
+fallback without ALPN. Explicit Secure Transport selection requires memory-only PKCS#12 import and does
 not silently substitute an external provider. Older-macOS OpenSSL compatibility is outside this native Draft scope.
 
 Schannel does not create, import, replace or delete the persisted key. The application owns its provisioning,

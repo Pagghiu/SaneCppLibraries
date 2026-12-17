@@ -15,7 +15,7 @@ on all three systems. The server and four HTTP slots live in static storage.
 | Platform | TLS implementation | Identity supplied by you |
 | --- | --- | --- |
 | Windows | Schannel, TLS 1.2 default or explicit TLS 1.3-only | Existing CurrentUser Microsoft Software KSP RSA signing key, DER leaf and optional DER intermediate |
-| macOS 15+ | Secure Transport 1.2 by default; Network.framework for 1.3 | PKCS#12 file, imported into memory only |
+| macOS (tested on 27.2.1, Apple Silicon) | Secure Transport 1.2 by default; Network.framework for 1.3 | PKCS#12 file, imported into memory only |
 | Linux | GnuTLS or OpenSSL 3, TLS 1.2 default or explicit TLS 1.3-only | PEM certificate chain and unencrypted PEM private key |
 
 The example defaults to TLS 1.2 for a common native-platform baseline. Select
@@ -91,7 +91,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
 
 Do not deploy this short-lived, self-signed test identity as a public service.
 
-## macOS 15+
+## macOS
 
 Use a PKCS#12 identity from your certificate tooling. The password comes from an
 environment variable rather than a command-line argument:

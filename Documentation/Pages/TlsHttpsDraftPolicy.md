@@ -10,7 +10,7 @@ or substitutes plaintext when setup fails.
 | Platform | Draft provider/role | Current validation baseline |
 | --- | --- | --- |
 | Windows | Schannel TLS 1.2 and explicit 1.3 client/server; CurrentUser software-KSP RSA server key, supplied DER chain | Windows 11 ARM64 user context and Windows Server 2022 and 2025 x64 CI |
-| macOS 15+ | Secure Transport TLS 1.2; separate Network.framework TLS 1.3 client/server; memory-only PKCS#12 server identity | Apple Silicon, Secure Transport example on 15.8.1; Network.framework tested on 27.2.1 only |
+| macOS | Secure Transport TLS 1.2; separate Network.framework TLS 1.3 client/server; memory-only PKCS#12 server identity | Apple Silicon, macOS 27.2.1 for both transports |
 | Linux | Runtime GnuTLS or OpenSSL 3 client/server; PEM identity; TLS 1.2/1.3 as implemented | Ubuntu 24 ARM64, GnuTLS 3.8.3 and OpenSSL 3.0.13 |
 
 These are tested configurations, not evidence for every OS release, distribution,
@@ -18,8 +18,8 @@ execution identity or provider build. Linux still requires an installed accepted
 provider. The native Windows/macOS paths do not require external TLS libraries.
 The basic server example defaults to TLS 1.2 on all platforms. Its TLS 1.3-only
 profile is available on Linux and supported Windows and macOS configurations.
-The Apple transport requires Clang blocks and runtime symbols. The new path
-has not been verified on the minimum macOS 15 release.
+The Apple transport requires Clang blocks and runtime symbols. The Draft covers the tested
+macOS configuration only. It does not promise support for macOS 15.
 
 On Windows, set the connection minimum to TLS 1.3 to require that version.
 The handshake stays in Schannel. SC owns record ordering and uses BCrypt for protection. This mode has

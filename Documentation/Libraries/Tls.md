@@ -12,7 +12,7 @@ For example, a custom client can connect a socket, wrap its streams in TLS, veri
 then read and write its own protocol bytes. Your application still decides how messages are framed and when the
 connection should finish. Tls handles the handshake and TLS records.
 
-The API is 🟥 **Draft**. Windows and macOS 15+ use OS TLS APIs; Linux uses an installed runtime provider.
+The API is 🟥 **Draft**. Windows and macOS use OS TLS APIs; Linux uses an installed runtime provider.
 No provider headers or TLS link flags are required by consumers. Platform capabilities and limits appear later.
 
 # How it works
@@ -215,7 +215,7 @@ DNS, or understand HTTP.
 | Platform | Client | Server | `Auto` backend | TLS versions |
 |----------|--------|--------|----------------|--------------|
 | Windows | Yes | Yes; caller-provisioned CurrentUser key | OS Schannel | TLS 1.2 by default, explicit 1.3 |
-| macOS 15+ | Yes | Yes; memory-only PKCS#12 import | OS Secure Transport | TLS 1.2; separate Network.framework transport for 1.3 |
+| macOS | Yes | Yes; memory-only PKCS#12 import | OS Secure Transport | TLS 1.2; separate Network.framework transport for 1.3 |
 | Linux | Yes | Yes | GnuTLS, then OpenSSL 3 | TLS 1.2 and 1.3 |
 
 Use explicit full-session close when no further peer data is needed.
@@ -236,9 +236,9 @@ The socket-independent `TlsConnection` providers differ as follows:
 | Feature | Schannel | Secure Transport | GnuTLS | OpenSSL 3 |
 |---------|----------|------------------|---------|-----------|
 | Verified client | Yes | Yes | Yes | Yes |
-| Basic server | Yes | macOS 15+ | Yes | Yes |
+| Basic server | Yes | Yes | Yes | Yes |
 | System trust | Yes | Yes | Yes | Yes |
-| Custom CA PEM | No | Yes, in the macOS 15+ Draft scope | Yes | Yes |
+| Custom CA PEM | No | Yes | Yes | Yes |
 | Client certificate | No | No | Yes | Yes |
 | Server ALPN | No | No | Yes | Yes |
 | TLS 1.3 | Explicit minimum | No | Yes | Yes |
@@ -343,8 +343,8 @@ buffer of at least 24 bytes and a writable queue slot. Keep your transport deadl
 
 Secure Transport remains limited to TLS 1.2.
 
-The recorded macOS 13 custom-trust failure is not fixed; that older configuration is outside this Draft. Native
-testing includes the macOS 15.8.1 server example and the 27.2.1 library suite. Linux validation includes Ubuntu 24 ARM64 with GnuTLS 3.8.3 and OpenSSL 3.0.13.
+The macOS Draft covers Apple Silicon on macOS 27.2.1 only.
+Linux validation includes Ubuntu 24 ARM64 with GnuTLS 3.8.3 and OpenSSL 3.0.13.
 See [the Draft policy](@ref tls_https_draft_policy) for tested scope and explicitly deferred work.
 
 Schannel accepts one borrowed CNG identity; Secure Transport accepts one PKCS#12 identity. Neither native adapter
@@ -384,7 +384,7 @@ Self-signed and untrusted-root chains are rejected.
 
 # Server identity and storage details
 
-This basic path works on Windows, macOS 15 or later, and Linux. Schannel and Secure Transport default to TLS 1.2
+This basic path works on Windows, macOS, and Linux. Schannel and Secure Transport default to TLS 1.2
 with one identity. GnuTLS and OpenSSL 3 additionally support ALPN and mutual TLS. OpenSSL supports selecting
 different certificates by SNI; the current GnuTLS adapter accepts only the default server identity.
 

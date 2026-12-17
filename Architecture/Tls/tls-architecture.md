@@ -6,7 +6,7 @@
 client and server state machines without requiring TLS headers or link flags at build time, while preserving caller-owned
 SC state, bounded buffers, explicit `Result` failures, and public headers free of platform TLS types.
 
-The Draft target is authenticated clients and basic servers on tested Windows, native macOS 15+, and Linux
+The Draft target is authenticated clients and basic servers on tested Windows, native macOS, and Linux
 configurations. Advanced provider policy is not portable feature parity. The
 [Draft policy](../../Documentation/Pages/TlsHttpsDraftPolicy.md) records scope, maintenance and deferments.
 Capability checks describe the selected provider and its supported roles.
@@ -54,7 +54,7 @@ queues, and adapters must not hide dynamic allocation.
   The server borrows one caller-provisioned CurrentUser software-KSP
   RSA signing key and a supplied DER chain. Windows PKCS#12 import is rejected; server ALPN, SNI identity selection
   and mutual TLS are outside the current capability.
-- macOS 15+ client/server: native Secure Transport TLS 1.2. The server accepts one memory-only PKCS#12 identity.
+- macOS client/server (tested on 27.2.1, Apple Silicon): native Secure Transport TLS 1.2. The server accepts one memory-only PKCS#12 identity.
   Older-system OpenSSL compatibility exists in the implementation but does not satisfy the native-only Draft claim.
   The separate [Network.framework API](tls-0032-promote-network-framework-transport.md) owns TCP and supports explicit TLS 1.3.
 - Linux client and server: GnuTLS is the `Auto` preference; OpenSSL 3 is a runtime-loaded fallback. Supported sonames and
