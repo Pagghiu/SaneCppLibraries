@@ -22,6 +22,7 @@ for config in Debug Release; do
     section TlsTest "Network.framework listener waits for cancellation barrier"
     section TlsTest "Network.framework private transport exchanges plaintext"
     section HttpsTest "Network framework adapters serve HTTPS keep-alive"
+    section HttpsTest "portable HTTPS server lifecycle"
     node Extra/Experimental/TlsNetworkFramework/Tests/NetworkServer.mjs "$config" "$PORT_OFFSET"
     section HttpsTest "Network framework TLS13 server rejects TLS12 and recovers"
     section HttpsTest "Network framework HTTPS connection stress"

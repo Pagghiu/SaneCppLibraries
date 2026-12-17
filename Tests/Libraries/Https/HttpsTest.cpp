@@ -4,6 +4,7 @@
 #include "Libraries/Common/Deferred.h"
 #include "Libraries/File/File.h"
 #include "Libraries/Https/HttpsErrorFormatter.h"
+#include "Libraries/Https/HttpsServer.h"
 #include "Libraries/Memory/String.h"
 #include "Libraries/Process/Process.h"
 #include "Libraries/Socket/Socket.h"
@@ -1816,6 +1817,86 @@ static SC::Result expectLinuxHttpsTrustMatrix(SC::uint16_t basePort, SC::TlsBack
 #endif
 #endif
 
+#if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
+static SC::Result checkPortableHttpsServer(SC::uint16_t port)
+{
+    using namespace SC;
+    using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
+    using Server     = HttpsServer<2>;
+    printf("Fixed bytes: HTTP slot=%zu TLS connection=%zu HTTPS socket slot=%zu server(1)=%zu server(2)=%zu "
+           "server(4)=%zu\n",
+           sizeof(Connection), sizeof(TlsConnection), sizeof(HttpsServerConnection), sizeof(HttpsServer<1>),
+           sizeof(Server), sizeof(HttpsServer<4>));
+#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+    printf("Network slot=%zu\n", sizeof(TlsNetworkConnection) + sizeof(TlsNetworkConnectionStorage) +
+                                     sizeof(TlsNetworkConnection*) + sizeof(HttpsNetworkServerConnection));
+#endif
+    static Connection slots[2];
+    static Server     server;
+    AsyncEventLoop    loop;
+    SC_TRY(createHttpsTestEventLoop(loop));
+    struct Context
+    {
+        Server&          server;
+        AsyncEventLoop&  loop;
+        AsyncLoopTimeout timeout;
+        Result           result = Result(true);
+        int              ready  = 0;
+
+        void stop(Result status)
+        {
+            if (result)
+                result = status;
+            (void)timeout.unschedule(loop);
+            if (server.isStarted())
+            {
+                Result stopped = server.stop();
+                if (result)
+                    result = stopped;
+            }
+        }
+
+        void onReady()
+        {
+            ++ready;
+            stop(Result::Explicit(server.isReady() and not server.close()));
+        }
+
+        Context(Server& instance, AsyncEventLoop& eventLoop) : server(instance), loop(eventLoop) {}
+    } context(server, loop);
+    server.onRequest = [](HttpConnection&) {};
+    server.onError.bind<Context, &Context::stop>(context);
+    server.onReady.bind<Context, &Context::onReady>(context);
+    context.timeout.callback = [&context](AsyncLoopTimeout::Result&) { context.stop(Result(false)); };
+
+    const TlsVersion versions[] = {TlsVersion::TLS13, TlsVersion::TLS12, TlsVersion::TLS13};
+    for (auto version : versions)
+    {
+        HttpsServerOptions options = Server::forVersion(version);
+        SC_TRY(Result::Explicit(options.tls.minimumVersion == version and options.tls.maximumVersion == version));
+        SC_TRY(Result::Explicit(not server.start(loop, slots, "127.0.0.1", port, options)));
+        SC_TRY(Result::Explicit(not server.isStarted()));
+        SC_TRY(server.close());
+#if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE
+        char identity[4096];
+        SC_TRY(setDefaultNativeTestIdentity(options, identity));
+#else
+        options.tls.certificate.pemCertificateChain = {HttpsTestCertificate, sizeof(HttpsTestCertificate) - 1};
+        options.tls.certificate.pemPrivateKey       = {HttpsTestPrivateKey, sizeof(HttpsTestPrivateKey) - 1};
+#endif
+        SC_TRY(context.timeout.start(loop, TimeMs{5000}));
+        SC_TRY(server.start(loop, slots, "127.0.0.1", port, options));
+        SC_TRY(Result::Explicit(not server.start(loop, slots, "127.0.0.1", port, options)));
+        SC_TRY(loop.run());
+        SC_TRY(context.result);
+        SC_TRY(Result::Explicit(not server.isStarted() and not server.isReady()));
+        SC_TRY(server.close());
+        SC_TRY(server.close());
+    }
+    SC_TRY(loop.close());
+    return Result::Explicit(context.ready == 3);
+}
+#endif
 } // namespace
 
 #if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)
@@ -1826,6 +1907,12 @@ struct SC::HttpsTest : public SC::TestCase
 {
     HttpsTest(SC::TestReport& report) : TestCase(report, "HttpsTest")
     {
+#if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
+        if (test_section("portable HTTPS server lifecycle", Execute::OnlyExplicit))
+        {
+            SC_TEST_EXPECT(checkPortableHttpsServer(report.mapPort(9073)));
+        }
+#endif
 #if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)
 #include "../../../Extra/Experimental/TlsNetworkFramework/Tests/HttpsNetworkFrameworkTestSections.inl"
 #endif

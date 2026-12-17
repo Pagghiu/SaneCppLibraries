@@ -30,9 +30,8 @@ On a client, Https takes the server name from the URL and verifies its certifica
 certificate and access to its matching private key. A certificate identifies the server; the client must trust its
 issuer and the certificate must match the requested hostname.
 
-You supply the event loop and connection storage. Https supplies adapters: one `HttpsClientTransport` for a client,
-or one `HttpsServerTransport` plus a TLS storage slot for each server connection. Attaching an adapter does not
-start network activity; `client.get()` or `server.start()` does that.
+You supply the event loop and HTTP connection storage. Use `HttpsServer<N>` for a fixed-capacity server,
+or attach the lower-level transport adapters to an existing Http client or server.
 
 Windows and macOS use OS TLS APIs. Linux loads an installed GnuTLS or OpenSSL 3 provider at runtime. Consumers do
 not need provider headers or TLS link flags. Platform-specific certificate formats are described below.
@@ -104,27 +103,20 @@ A server needs an identity before it can accept TLS connections. In this fragmen
 refer to data you have already loaded and will retain through shutdown. The platform branches select the matching
 identity format. The complete example shows how to load them.
 
-Supply one HTTP connection and one matching HTTPS connection slot per concurrent client. These four slots can be
-reused by later clients; they do not limit the server to four requests in total:
+Include `SaneCppHttps.h`. The server reserves TLS storage for four simultaneous clients.
+Each HTTP slot can be reused by later clients. Select the exact TLS version once:
 
 @code{.cpp}
 using ServerConnection = SC::HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
 
 static ServerConnection serverConnections[4];
-static SC::HttpsServerConnection tlsConnections[4];
-
-SC::HttpAsyncServer server;
-SC_TRY(server.init(SC::Span<ServerConnection>(serverConnections)));
-
-SC::HttpsServerOptions options;
-options.tls.maximumVersion = SC::TlsVersion::TLS12;
+static SC::HttpsServer<4> server;
+auto options = SC::HttpsServer<4>::forVersion(SC::TlsVersion::TLS13);
 #if SC_PLATFORM_WINDOWS
-options.backend.backend = SC::TlsBackendKind::Schannel;
 options.tls.schannelBorrowedIdentity.leafCertificateDer = leafDer;
 options.tls.schannelBorrowedIdentity.intermediateCertificatesDer = intermediateDerSpans;
 options.tls.schannelBorrowedIdentity.keyName = keyNameUtf16;
 #elif SC_PLATFORM_APPLE
-options.backend.backend = SC::TlsBackendKind::SecureTransport;
 options.tls.pkcs12Identity.data     = pkcs12Bytes;
 options.tls.pkcs12Identity.password = identityPassword;
 #else
@@ -132,18 +124,22 @@ options.tls.certificate.pemCertificateChain = certificatePem;
 options.tls.certificate.pemPrivateKey       = privateKeyPem;
 #endif
 
-SC::HttpsServerTransport https;
-https.setOptions(options);
-SC_TRY(https.init(server, SC::Span<SC::HttpsServerConnection>(tlsConnections)));
-
+server.onError = [](SC::Result error)
+{
+    // Report the error. A failure before readiness requires stopping the listener.
+    if (not server.isReady() and server.isStarted())
+        (void)server.stop();
+};
 server.onRequest = [](SC::HttpConnection& connection)
 {
     (void)connection.response.sendText(200, "Hello over HTTPS");
 };
 
-SC_TRY(server.start(loop, "127.0.0.1", 8443));
+SC_TRY(server.start(loop, serverConnections, "127.0.0.1", 8443, options));
 @endcode
 
+Set both handlers and use a nonzero port. Install `onReady` before starting if you need to announce the
+address. It can run during `start()` or later on the loop. Use `TLS12` instead for exact TLS 1.2.
 After `server.start()`, drive `loop.run()` to accept clients and invoke `onRequest`. Arrange a timer or another
 application event to call `server.stop()` when you want to finish, as the runnable example does. Check the `sendText()`
 result in your handler and report failures through your application's error path.
@@ -153,7 +149,7 @@ result in your handler and report failures through your application's error path
 Inside `onRequest`, use the HTTPS adapter to inspect the negotiated TLS session:
 
 @code{.cpp}
-const SC::TlsBackendInfo* info = https.getTlsInfo(connection);
+const SC::TlsBackendInfo* info = server.getTlsInfo(connection);
 if (info != nullptr)
 {
     console.print("{} / {}\n", info->negotiatedProtocol, info->cipherName);
@@ -190,7 +186,8 @@ SC_TRY(transport.init(client, channel));
 Use the usual HTTP request API. After the exchange, close the client, drain
 pending callbacks, close the adapter, then shut down the channel.
 
-**Server:** initialize the TLS listener with two slots, each using its matching
+**Lower-level server:** when using an existing `HttpAsyncServer` instead of
+`HttpsServer<N>`, initialize the TLS listener with two slots, each using its matching
 HTTP connection's buffer pool. Keep the mappings alive alongside the server:
 
 @code{.cpp}
@@ -226,8 +223,7 @@ cipher suites and buffer limits.
 
 ## Stop the server
 
-Shutdown has two stages: request a stop, then finish cleanup after the event loop returns. Keep the adapter attached
-until HTTP connections have closed:
+For `HttpsServer<N>`, request a stop, then finish cleanup after the event loop drains:
 
 @code{.cpp}
 // In the application stop event (for example, the lifetime timer):
@@ -235,11 +231,10 @@ SC_TRY(server.stop());
 
 // After loop.run() returns, outside callbacks:
 SC_TRY(server.close());
-SC_TRY(loop.run());
-SC_TRY(https.close());
 @endcode
 
-Keep both connection arrays and the borrowed identity alive through this sequence and callback return. Check every
+After a synchronous start failure, drain and close without calling stop. Keep the server, HTTP slots
+and borrowed identity alive through this sequence and callback return. Check every
 close result. A timed server stop cancels remaining connections; it is not an unlimited graceful-drain service policy.
 
 # Choose the right HTTP layer
@@ -366,10 +361,19 @@ formatter for those categories. All formatters write to caller-provided storage 
 Client and server adapter `close()` operations finish all local teardown and return the first provider cleanup failure.
 Failures raised inside Http's transport-close callback are retained until the explicit Https adapter `close()` call.
 
-Https does not allocate SC connection objects. The client adapter embeds one TLS connection; server callers provide a
-matching `HttpsServerConnection` array. Each slot is dominated by fixed `TlsConnection` provider storage, approximately
-81 KiB on Windows and 33 KiB on macOS and Linux, plus stream and queue state. Native TLS providers may allocate
-internally.
+The portable server embeds the TLS slots. The example uses static storage to avoid large stack frames.
+These are measured ARM64 Debug sizes in bytes, excluding identities and provider allocations:
+
+| Platform | HTTP slot (example) | Additional HTTPS slot | Entire `HttpsServer<4>` without HTTP slots |
+| --- | ---: | ---: | ---: |
+| Windows (Schannel) | 24,000 | 88,408 | 354,856 |
+| macOS | 23,920 | 39,256 | 157,912 |
+| Linux (GnuTLS or OpenSSL 3) | 23,920 | 39,256 | 158,032 |
+
+On macOS the portable server reserves the larger of the two transports, not both.
+For a Network.framework-only service, the lower-level API uses 7,432 bytes per
+TLS slot including scratch storage and mapping, plus shared listener state.
+The OS and provider can allocate additional memory per connection.
 
 Keep these objects alive in this order:
 

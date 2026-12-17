@@ -45,4 +45,5 @@ SC_HTTPS_ERROR(67, ServerTransportSupportsHttp11ALPN, "Only supports http/1.1 AL
 SC_HTTPS_ERROR(68, ServerTransportRequiresConnectionStorage, "Requires connection storage")
 SC_HTTPS_ERROR(69, ServerTransportCloseRequiresStoppedHTTPServer, "Requires stopped HTTP server")
 SC_HTTPS_ERROR(70, ServerTransportInitRequiresStoppedHTTPServer, "Requires stopped HTTP server")
+SC_HTTPS_ERROR(71, ServerInvalidConfiguration, "Expected a nonzero port, request and error handlers, and consistent TLS settings")
 // clang-format on

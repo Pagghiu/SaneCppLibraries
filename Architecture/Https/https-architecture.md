@@ -8,10 +8,13 @@ Its purpose is to add authenticated `https://` client requests and TLS-protected
 
 The Draft contract is HTTP/1.1 over TLS/TCP. It does not become HTTP/2 merely because a TLS backend can negotiate ALPN,
 and it does not inherit native high-level HTTP behavior from `HttpClient`.
-The first Draft scope is tested Windows Schannel with borrowed CurrentUser keys, native macOS 15+ Secure Transport,
+The first Draft scope is tested Windows Schannel with borrowed CurrentUser keys, macOS Secure Transport and Network.framework,
 and Linux runtime GnuTLS/OpenSSL 3. See [the shared Draft policy](../../Documentation/Pages/TlsHttpsDraftPolicy.md).
 
 ## Architectural Shape
+
+[HTTPS-0005](https-0005-compose-a-fixed-capacity-listener.md) defines the common
+server lifecycle over the socket and Network.framework transports.
 
 `HttpsClientTransport` attaches to one initialized `HttpAsyncClient`. After TCP connects, it derives the TLS service
 identity from the parsed URL, initializes a backend and `TlsAsyncTransport` over the connection's socket streams,

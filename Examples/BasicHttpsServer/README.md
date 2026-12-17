@@ -7,6 +7,11 @@ At that deadline it stops accepting work and cancels remaining connections befor
 draining local teardown. It is not a production graceful-drain or certificate
 management service.
 
+The example uses `HttpsServer<4>::forVersion()` to select the exact TLS policy.
+Identity loading and command-line inputs depend on the platform. The
+same request handler, readiness callback and stop/drain/close sequence run
+on all three systems. The server and four HTTP slots live in static storage.
+
 | Platform | TLS implementation | Identity supplied by you |
 | --- | --- | --- |
 | Windows | Schannel, TLS 1.2 default or explicit TLS 1.3-only | Existing CurrentUser Microsoft Software KSP RSA signing key, DER leaf and optional DER intermediate |

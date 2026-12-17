@@ -50,6 +50,11 @@ try {
             return
         }
         if ($CheckMessages -or -not $AllTests) {
+            & .\SC.bat @buildArgs -- --test HttpsTest --test-section 'portable HTTPS server lifecycle' @portArgs
+            if ($LASTEXITCODE -ne 0) {
+                $result.Error = 'Portable HTTPS server lifecycle failed'
+                return
+            }
             & .\SC.bat @buildArgs -- --test TlsTest --test-section 'Schannel TLS13 orders fragmented KeyUpdate before application writes' @portArgs
             if ($LASTEXITCODE -ne 0) {
                 $result.Error = 'Schannel TLS 1.3 record checks failed'

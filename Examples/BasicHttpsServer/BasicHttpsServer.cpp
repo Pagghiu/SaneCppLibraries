@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "../../Libraries/File/File.h"
 #include "../../Libraries/Http/HttpAsyncServer.h"
-#include "../../Libraries/Https/Https.h"
-#include "../../Libraries/Https/HttpsNetwork.h"
+#include "../../Libraries/Https/HttpsServer.h"
 #include "../../Libraries/Process/Process.h"
 #include "../../Libraries/Socket/Socket.h"
 #include "../../Libraries/Strings/CommandLine.h"
@@ -40,67 +39,9 @@ struct BasicHttpsServerExample
     using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
     Connection connections[4];
 
-    HttpsServerConnection tlsConnections[4];
-
-    AsyncEventLoop       loop;
-    HttpAsyncServer      server;
-    HttpsServerTransport https;
-    AsyncLoopTimeout     lifetime;
-
-#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
-    TlsNetworkRuntime            runtime;
-    TlsNetworkIdentity           identity;
-    TlsNetworkConnectionStorage  scratch[4];
-    TlsNetworkConnection         slots[4];
-    TlsNetworkConnection*        slotList[4] = {};
-    TlsNetworkEvent              listenerEvents[16];
-    TlsNetworkListener           listener;
-    HttpsNetworkServerConnection mappings[4];
-    HttpsNetworkServerTransport  network;
-
-    size_t initializedSlots    = 0;
-    bool   listenerInitialized = false;
-
-    Result startNetwork(const TlsPkcs12Identity& source)
-    {
-        SC_TRY(runtime.init());
-        SC_TRY(identity.init(runtime, source));
-        for (size_t idx = 0; idx < 4; ++idx)
-        {
-            SC_TRY(scratch[idx].init(slots[idx], runtime, loop, connections[idx].buffersPool));
-            ++initializedSlots;
-            slotList[idx] = &slots[idx];
-            mappings[idx].setStorage(connections[idx], slots[idx]);
-        }
-        SC_TRY(listener.init(runtime, loop, slotList, listenerEvents));
-        listenerInitialized = true;
-        HttpsNetworkServerOptions options;
-        options.address            = address;
-        options.tls.minimumVersion = TlsVersion::TLS13;
-        options.tls.maximumVersion = TlsVersion::TLS13;
-        network.setOptions(options);
-        SC_TRY(network.init(server, listener, mappings));
-        network.onReady = [this](uint16_t)
-        {
-            networkReady = true;
-            announce();
-        };
-        network.onError = [this](Result result)
-        {
-            if (networkReady)
-            {
-                onPeerError(result);
-                return;
-            }
-            stopResult = result;
-            (void)lifetime.unschedule(loop);
-            (void)network.stop();
-        };
-        return network.start(loop, port, identity);
-    }
-
-    bool networkReady = false;
-#endif
+    AsyncEventLoop   loop;
+    HttpsServer<4>   server;
+    AsyncLoopTimeout lifetime;
 
     Result stopResult = Result(true);
     size_t requests   = 0;
@@ -140,38 +81,18 @@ struct BasicHttpsServerExample
     Result configurePolicy(HttpsServerOptions& options)
     {
         if (tlsVersion == "1.2")
-        {
-            options.tls.minimumVersion = TlsVersion::TLS12;
-            options.tls.maximumVersion = TlsVersion::TLS12;
-        }
+            options = HttpsServer<4>::forVersion(TlsVersion::TLS12);
         else if (tlsVersion == "1.3")
-        {
-            options.tls.minimumVersion     = TlsVersion::TLS13;
-            options.tls.maximumVersion     = TlsVersion::TLS13;
-            options.backend.minimumVersion = TlsVersion::TLS13;
-        }
+            options = HttpsServer<4>::forVersion(TlsVersion::TLS13);
         else
             return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
-#if SC_PLATFORM_WINDOWS
-        options.backend.backend = TlsBackendKind::Schannel;
-#elif SC_PLATFORM_APPLE
-#if defined(__BLOCKS__)
-        if (tlsVersion == "1.3")
-            return Result(true);
-#endif
-        options.backend.backend = TlsBackendKind::SecureTransport;
-#else
+
         if (provider == "gnutls")
             options.backend.backend = TlsBackendKind::GnuTLS;
         else if (provider == "openssl")
             options.backend.backend = TlsBackendKind::OpenSSL3;
         else if (provider != "auto")
             return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
-#endif
-        SC_TRY((tlsVersion != "1.3" or options.backend.backend == TlsBackendKind::Auto or
-                TlsBackend::canSatisfy(options.backend.backend, options.backend))
-                   ? Result(true)
-                   : Result::Error(TlsResultCategory, TlsError::BackendMinimumTLSVersionNotSupported));
         return Result(true);
     }
 
@@ -211,11 +132,7 @@ struct BasicHttpsServerExample
 
     void onRequest(HttpConnection& connection)
     {
-        const auto* info = https.getTlsInfo(connection);
-#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
-        if (network.isActive())
-            info = network.getTlsInfo(connection);
-#endif
+        const auto* info = server.getTlsInfo(connection);
         if (info == nullptr)
         {
             onPeerError(
@@ -239,20 +156,26 @@ struct BasicHttpsServerExample
         console.printError("Peer error: category {} code {}\n", error.category().value, error.errorValue());
     }
 
-    void onLifetime(AsyncLoopTimeout::Result&)
+    void onError(Result result)
     {
-#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
-        if (network.isActive())
+        if (announced)
         {
-            stopResult = network.stop();
+            onPeerError(result);
             return;
         }
-#endif
-        stopResult = server.stop();
+        stopResult = result;
+        (void)lifetime.unschedule(loop);
+        if (server.isStarted())
+            (void)server.stop();
     }
+
+    bool announced = false;
+
+    void onLifetime(AsyncLoopTimeout::Result&) { stopResult = server.stop(); }
 
     void announce()
     {
+        announced = true;
         console.print("Listening: https://{}:{} ({} seconds, 4 connection slots)\n", address, port, seconds);
         console.flush();
     }
@@ -264,23 +187,11 @@ struct BasicHttpsServerExample
         loopOptions.apiType = AsyncEventLoop::Options::ApiType::ForceUseEpoll;
 #endif
         SC_TRY(loop.create(loopOptions));
-        SC_TRY(server.init(Span<Connection>(connections)));
         server.onRequest.bind<BasicHttpsServerExample, &BasicHttpsServerExample::onRequest>(*this);
-        server.onError.bind<BasicHttpsServerExample, &BasicHttpsServerExample::onPeerError>(*this);
+        server.onReady.bind<BasicHttpsServerExample, &BasicHttpsServerExample::announce>(*this);
+        server.onError.bind<BasicHttpsServerExample, &BasicHttpsServerExample::onError>(*this);
         lifetime.callback.bind<BasicHttpsServerExample, &BasicHttpsServerExample::onLifetime>(*this);
-#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
-        if (tlsVersion == "1.3")
-        {
-            SC_TRY(startNetwork(options.tls.pkcs12Identity));
-        }
-        else
-#endif
-        {
-            https.setOptions(options);
-            SC_TRY(https.init(server, tlsConnections));
-            SC_TRY(server.start(loop, address, port));
-            announce();
-        }
+        SC_TRY(server.start(loop, connections, address, port, options));
         started = true;
         SC_TRY(lifetime.start(loop, TimeMs{seconds * 1000}));
         SC_TRY(loop.run());
@@ -307,33 +218,12 @@ struct BasicHttpsServerExample
         if (loop.isInitialized())
         {
             remember(lifetime.unschedule(loop));
-#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
-            if (network.isActive())
-                remember(network.stop());
-#endif
             if (server.isStarted())
                 remember(server.stop());
-            if (started)
-                remember(server.close());
             remember(loop.run());
-        }
-        remember(https.close());
-#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
-        if (listenerInitialized)
-        {
-            remember(listener.close());
-            remember(network.close());
-            remember(listener.shutdown());
-        }
-        for (size_t idx = 0; idx < initializedSlots; ++idx)
-            remember(slots[idx].shutdown());
-        if (identity.isInitialized())
-            remember(identity.close());
-        if (runtime.isInitialized())
-            remember(runtime.close());
-#endif
-        if (loop.isInitialized())
+            remember(server.close());
             remember(loop.close());
+        }
         if (started)
         {
             console.print("Stopped: {} requests, {} peer errors\n", requests, peerErrors);

@@ -62,6 +62,10 @@ run_tls_section reentrant-close "terminal close reentrancy and pending teardown"
 run_tls_section queued-input "terminal close retires queued decrypt" 2
 run_tls_section pending-output "terminal close preserves pending writes" 4
 ./SC.sh build run SCTest "$CONFIGURATION" -- --test HttpsTest \
+    --test-section "portable HTTPS server lifecycle" --port-offset "$PORT_OFFSET" \
+    >"$EVIDENCE/portable-server.log" 2>&1
+grep -q 'TOTAL Succeeded = 1$' "$EVIDENCE/portable-server.log"
+./SC.sh build run SCTest "$CONFIGURATION" -- --test HttpsTest \
     --test-section "Linux TLS13 providers verify certificate policy" --port-offset "$PORT_OFFSET" \
     >"$EVIDENCE/certificate-policy.log" 2>&1
 grep -q 'TOTAL Succeeded = 2$' "$EVIDENCE/certificate-policy.log"
