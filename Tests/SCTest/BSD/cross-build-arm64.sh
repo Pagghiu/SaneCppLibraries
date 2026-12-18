@@ -42,4 +42,4 @@ for config in Debug Release; do
     executable="_Build/_Outputs/$BSD_TARGET-arm64-Native-clang-$config/SCTest"
     install -D -m 755 "$executable" "guest/$executable"
 done
-tar --format=pax -czf "$RUNNER_TEMP/bsd-tests.tar.gz" -C guest .
+tar --format=pax -cf "$RUNNER_TEMP/bsd-tests.tar" -C guest .

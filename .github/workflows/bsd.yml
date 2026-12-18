@@ -4,12 +4,29 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      warm_cache:
+        description: Prepare BSD guests and sysroot caches without building or testing
+        type: boolean
+        default: false
+      cold_cache:
+        description: Run the full BSD validation without using or saving caches
+        type: boolean
+        default: false
+  schedule:
+    # Scheduled workflows run on the default branch, whose caches are visible to feature branches.
+    - cron: '37 3 */3 * *'
 
 permissions:
   contents: read
+  actions: read
+
+env:
+  BSD_CACHE_ONLY: ${{ github.event_name == 'schedule' || (inputs.warm_cache == true && inputs.cold_cache != true) }}
+  BSD_COLD_CACHE: ${{ inputs.cold_cache == true }}
 
 concurrency:
-  group: bsd-${{ github.ref }}
+  group: bsd-${{ github.ref }}-${{ (github.event_name == 'schedule' || (inputs.warm_cache == true && inputs.cold_cache != true)) && 'warm' || 'test' }}
   cancel-in-progress: true
 
 jobs:
@@ -23,71 +40,161 @@ jobs:
         include:
           - os: FreeBSD
             release: '15.1'
+            target: freebsd
           - os: NetBSD
             release: '11.0'
+            target: netbsd
           - os: OpenBSD
             release: '8.0'
+            target: openbsd
+    env:
+      BSD_TARGET: ${{ matrix.target }}
+      BSD_RELEASE: ${{ matrix.release }}
+      BSD_ARCH: amd64
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
 
       - name: Generate single-file libraries
+        if: env.BSD_CACHE_ONLY != 'true'
         run: python3 Support/SingleFileLibs/python/amalgamate_single_file_libs.py
 
-      - name: Test FreeBSD
-        if: matrix.os == 'FreeBSD'
-        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
-        with:
-          release: ${{ matrix.release }}
-          arch: x86_64
-          sync: rsync
-          copyback: false
-          prepare: pkg install -y ca_root_nss curl git
-          run: |
+      - name: Select prepared guest cache
+        id: prepared-cache
+        shell: bash
+        env: &prepared-cache-env
+          GH_TOKEN: ${{ github.token }}
+          BSD_DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+          BSD_BASE_REF: ${{ github.base_ref && format('refs/heads/{0}', github.base_ref) || '' }}
+          BSD_PREPARE_FREEBSD: &freebsd-prepare |
             set -eu
-            uname -a
-            time sh Tests/SCTest/BSD/run.sh prebuilt-headers
-
-      - name: Test NetBSD
-        if: matrix.os == 'NetBSD'
-        uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
-        with:
-          release: ${{ matrix.release }}
-          arch: x86_64
-          sync: rsync
-          copyback: false
-          prepare: pkg_add curl git-base mozilla-rootcerts-openssl
-          run: |
+            # pkg-rwhich is not used by SCTest. Its file catalogue is expensive to compress under QEMU.
+            PKG_RWHICH_DATABASE=no pkg install -y ca_root_nss curl git
+            pkg clean -ay
+          BSD_PREPARE_NETBSD: &netbsd-prepare |
             set -eu
-            export PATH="/usr/pkg/bin:$PATH"
-            export LD_LIBRARY_PATH=/usr/pkg/lib
-            uname -a
-            time sh Tests/SCTest/BSD/run.sh prebuilt-headers
-
-      - name: Test OpenBSD
-        if: matrix.os == 'OpenBSD'
-        uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
-        with:
-          release: ${{ matrix.release }}
-          arch: x86_64
-          sync: rsync
-          copyback: false
-          cache-after-prepare: true
-          prepare: |
+            # The VM action discovers live quarterly repositories. Try each separately:
+            # a dead entry in a multi-mirror PKG_PATH stalls every dependency lookup.
+            mirrors=$(sed -n 's/^PKG_PATH=//p' /etc/pkg_install.conf | tr ';' '\n')
+            ordered=$(printf '%s\n' "$mirrors" | awk '!/cdn\.NetBSD\.org|ftp\.NetBSD\.org/ {print}';
+              printf '%s\n' "$mirrors" | awk '/cdn\.NetBSD\.org|ftp\.NetBSD\.org/ {print}')
+            for mirror in $ordered; do
+              echo "Installing NetBSD packages from $mirror"
+              if PKG_PATH="$mirror" timeout -k 10 120 sh -ec '
+                for package in curl git-base mozilla-rootcerts-openssl; do
+                  pkg_info -e "$package-[0-9]*" >/dev/null || pkg_add "$package"
+                done
+              '; then
+                exit 0
+              fi
+            done
+            echo 'No NetBSD package mirror completed installation' >&2
+            exit 1
+          BSD_PREPARE_OPENBSD: &openbsd-prepare |
             set -eu
             pkg_add curl git nghttp2 'openssl%3.5'
-          run: |
-            set -eu
-            export SC_CRYPTOGRAPHY_TEST_REQUIRE_OPENSSL=1 SC_FIBERS_TEST_REQUIRE_STACK_GROWTH=1
-            uname -a
-            time sh Tests/SCTest/BSD/run.sh prebuilt-headers
+        run: &select-prepared-cache |
+          # A prepared-cache miss requires shutting down and booting the guest again.
+          # Prime images in cache-only runs or on the default branch. Feature
+          # branches with no visible prepared image can test after the first boot.
+          case "$BSD_TARGET" in
+            freebsd) prepare=$BSD_PREPARE_FREEBSD ;;
+            netbsd) prepare=$BSD_PREPARE_NETBSD ;;
+            openbsd) prepare=$BSD_PREPARE_OPENBSD ;;
+          esac
+          # The pinned VM actions hash the trimmed prepare script and sync mode.
+          recipe=$(printf '%s\nno' "$(printf '%s' "$prepare")" | sha256sum | cut -c1-16)
+          if [ "$BSD_COLD_CACHE" = true ]; then
+            enabled=false
+          elif [ "$BSD_CACHE_ONLY" = true ] || [ "$GITHUB_REF" = "$BSD_DEFAULT_REF" ]; then
+            enabled=true
+          elif ! entries=$(gh cache list --repo "$GITHUB_REPOSITORY" --key "$BSD_TARGET-$BSD_RELEASE-" \
+            --limit 100 --json key,ref); then
+            echo '::warning::Cannot inspect prepared caches; let the VM action handle caching'
+            enabled=true
+          elif jq -e --arg current "$GITHUB_REF" --arg default "$BSD_DEFAULT_REF" \
+            --arg base "$BSD_BASE_REF" --arg arch "$BSD_ARCH" --arg recipe "$recipe" '
+            any(.[]; (.ref == $current or .ref == $default or .ref == $base)
+              and (.key | endswith("-" + $arch + "-prep-" + $recipe + "-v3")))' <<< "$entries" >/dev/null; then
+            enabled=true
+          else
+            enabled=false
+          fi
+          echo "cache-after-prepare=$enabled" >> "$GITHUB_OUTPUT"
+
+      - name: Boot FreeBSD x86_64
+        if: matrix.os == 'FreeBSD'
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/Tests/SCTest/BSD/bound-vm-download.cjs
+        with:
+          release: ${{ matrix.release }}
+          arch: x86_64
+          sync: 'no'
+          copyback: false
+          cache-after-prepare: ${{ steps.prepared-cache.outputs.cache-after-prepare }}
+          disable-cache: ${{ env.BSD_COLD_CACHE == 'true' }}
+          prepare: *freebsd-prepare
+
+      - name: Boot NetBSD x86_64
+        if: matrix.os == 'NetBSD'
+        uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/Tests/SCTest/BSD/bound-vm-download.cjs
+        with:
+          release: ${{ matrix.release }}
+          arch: x86_64
+          sync: 'no'
+          copyback: false
+          cache-after-prepare: ${{ steps.prepared-cache.outputs.cache-after-prepare }}
+          disable-cache: ${{ env.BSD_COLD_CACHE == 'true' }}
+          prepare: *netbsd-prepare
+
+      - name: Boot OpenBSD x86_64
+        if: matrix.os == 'OpenBSD'
+        uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/Tests/SCTest/BSD/bound-vm-download.cjs
+        with:
+          release: ${{ matrix.release }}
+          arch: x86_64
+          sync: 'no'
+          copyback: false
+          cache-after-prepare: ${{ steps.prepared-cache.outputs.cache-after-prepare }}
+          disable-cache: ${{ env.BSD_COLD_CACHE == 'true' }}
+          prepare: *openbsd-prepare
+
+      - name: Transfer and run SCTest in the x86_64 guest
+        if: env.BSD_CACHE_ONLY != 'true'
+        shell: bash
+        run: |
+          git archive HEAD | ssh "$BSD_TARGET" 'mkdir -p "$HOME/sc-tests" && tar -xf - -C "$HOME/sc-tests"'
+          tar --format=pax -cf - _Build/_SingleFileLibraries _Build/_SingleFileLibrariesTest | \
+            ssh "$BSD_TARGET" 'tar -xf - -C "$HOME/sc-tests"'
+          ssh "$BSD_TARGET" sh -s -- "$BSD_TARGET" <<'GUEST'
+          set -eu
+          case "$1" in
+            netbsd)
+              export PATH="/usr/pkg/bin:$PATH"
+              export LD_LIBRARY_PATH=/usr/pkg/lib
+              ;;
+            openbsd)
+              export SC_CRYPTOGRAPHY_TEST_REQUIRE_OPENSSL=1 SC_FIBERS_TEST_REQUIRE_STACK_GROWTH=1
+              ;;
+          esac
+          uname -a
+          cd "$HOME/sc-tests"
+          time sh Tests/SCTest/BSD/run.sh prebuilt-headers
+          if [ "$1" = openbsd ]; then
             time sh Tests/SCTest/BSD/run-http-fixtures.sh \
               _Build/_Outputs/openbsd-x86_64-Native-clang-Debug/SCTest \
               _Build/_Outputs/openbsd-x86_64-Native-clang-Release/SCTest
             time sh Tests/Libraries/HttpClient/run-libcurl-runtime-fixture.sh prebuilt \
               _Build/_Outputs/openbsd-x86_64-Native-clang-Debug/SCTest \
               _Build/_Outputs/openbsd-x86_64-Native-clang-Release/SCTest
+          fi
+          GUEST
 
   cross-test:
     name: ${{ matrix.os }} ${{ matrix.release }} ARM64 ${{ matrix.libraries_only && 'generated libraries' || 'cross-build' }}
@@ -120,6 +227,8 @@ jobs:
             libraries_only: true
     env:
       BSD_TARGET: ${{ matrix.target }}
+      BSD_RELEASE: ${{ matrix.release }}
+      BSD_ARCH: aarch64
       LLVM_VERSION: ${{ matrix.llvm }}
     steps:
       - uses: actions/checkout@v5
@@ -127,12 +236,14 @@ jobs:
           persist-credentials: false
 
       - name: Install cross-build tools
+        if: env.BSD_CACHE_ONLY != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "llvm-$LLVM_VERSION"
           echo "/usr/lib/llvm-$LLVM_VERSION/bin" >> "$GITHUB_PATH"
 
       - name: Restore BSD release archives
+        if: env.BSD_COLD_CACHE != 'true' && (env.BSD_CACHE_ONLY != 'true' || !matrix.libraries_only)
         id: release-archives
         uses: actions/cache/restore@v5
         with:
@@ -140,25 +251,26 @@ jobs:
           key: sc-bsd-arm64-sysroot-${{ matrix.target }}-${{ matrix.release }}-${{ hashFiles('Tests/SCTest/BSD/fetch-arm64-sysroot.sh') }}
 
       - name: Provision BSD release sysroot
+        if: env.BSD_CACHE_ONLY != 'true' || !matrix.libraries_only
         run: |
           time sh Tests/SCTest/BSD/fetch-arm64-sysroot.sh "$BSD_TARGET" \
             "$RUNNER_TEMP/bsd-sysroot" "$RUNNER_TEMP/bsd-$BSD_TARGET-arm64"
 
       - name: Save verified BSD release archives
-        if: steps.release-archives.outputs.cache-hit != 'true'
+        if: env.BSD_COLD_CACHE != 'true' && (env.BSD_CACHE_ONLY != 'true' || !matrix.libraries_only) && steps.release-archives.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/bsd-${{ matrix.target }}-arm64
           key: ${{ steps.release-archives.outputs.cache-primary-key }}
 
       - name: Cross-build OpenBSD targets
-        if: matrix.target == 'openbsd'
+        if: env.BSD_CACHE_ONLY != 'true' && matrix.target == 'openbsd'
         env:
           BUILD_MODE: ${{ matrix.libraries_only && 'libraries' || 'tests' }}
         run: time bash Tests/SCTest/BSD/cross-build-arm64.sh "$BUILD_MODE"
 
       - name: Start cross-build in the background
-        if: matrix.target != 'openbsd'
+        if: env.BSD_CACHE_ONLY != 'true' && matrix.target != 'openbsd'
         run: |
           # Redirect all streams so the build can outlive this step. Leave runner process tracking enabled.
           nohup bash -c '
@@ -168,44 +280,57 @@ jobs:
             mv "$RUNNER_TEMP/bsd-build.status.tmp" "$RUNNER_TEMP/bsd-build.status"
           ' </dev/null >"$RUNNER_TEMP/bsd-build.log" 2>&1 &
 
+      - name: Select prepared guest cache
+        if: ${{ !matrix.libraries_only }}
+        id: prepared-cache
+        shell: bash
+        env: *prepared-cache-env
+        run: *select-prepared-cache
+
       - name: Boot FreeBSD ARM64
         if: matrix.target == 'freebsd'
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/Tests/SCTest/BSD/bound-vm-download.cjs
         with:
           release: ${{ matrix.release }}
           arch: aarch64
           sync: 'no'
           copyback: false
-          cache-after-prepare: true
-          prepare: |
-            set -eu
-            pkg install -y ca_root_nss curl git
-            pkg clean -ay
+          cache-after-prepare: ${{ steps.prepared-cache.outputs.cache-after-prepare }}
+          disable-cache: ${{ env.BSD_COLD_CACHE == 'true' }}
+          prepare: *freebsd-prepare
 
       - name: Boot NetBSD ARM64
         if: matrix.target == 'netbsd'
         uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/Tests/SCTest/BSD/bound-vm-download.cjs
         with:
           release: ${{ matrix.release }}
           arch: aarch64
           sync: 'no'
           copyback: false
-          cache-after-prepare: true
-          prepare: pkg_add curl git-base mozilla-rootcerts-openssl
+          cache-after-prepare: ${{ steps.prepared-cache.outputs.cache-after-prepare }}
+          disable-cache: ${{ env.BSD_COLD_CACHE == 'true' }}
+          prepare: *netbsd-prepare
 
       - name: Boot OpenBSD ARM64
         if: matrix.target == 'openbsd' && !matrix.libraries_only
         uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        env:
+          NODE_OPTIONS: --require=${{ github.workspace }}/Tests/SCTest/BSD/bound-vm-download.cjs
         with:
           release: ${{ matrix.release }}
           arch: aarch64
           sync: 'no'
           copyback: false
-          cache-after-prepare: true
-          prepare: pkg_add curl git nghttp2 'openssl%3.5'
+          cache-after-prepare: ${{ steps.prepared-cache.outputs.cache-after-prepare }}
+          disable-cache: ${{ env.BSD_COLD_CACHE == 'true' }}
+          prepare: *openbsd-prepare
 
       - name: Collect cross-build result
-        if: matrix.target != 'openbsd'
+        if: env.BSD_CACHE_ONLY != 'true' && matrix.target != 'openbsd'
         run: |
           if ! timeout 8m bash -c 'until [[ -f "$RUNNER_TEMP/bsd-build.status" ]]; do sleep 1; done'; then
             cat "$RUNNER_TEMP/bsd-build.log"
@@ -216,12 +341,23 @@ jobs:
           exit "$(cat "$RUNNER_TEMP/bsd-build.status")"
 
       - name: Transfer and run SCTest in the ARM64 guest
-        if: ${{ !matrix.libraries_only }}
+        if: env.BSD_CACHE_ONLY != 'true' && !matrix.libraries_only
+        shell: bash
         run: |
-          time ssh "$BSD_TARGET" 'mkdir -p "$HOME/sc-tests" && tar -xzf - -C "$HOME/sc-tests"' \
-            < "$RUNNER_TEMP/bsd-tests.tar.gz"
-          ssh "$BSD_TARGET" sh -s -- "$BSD_TARGET" <<'GUEST'
+          archive="$RUNNER_TEMP/bsd-tests.tar"
+          tar -tf "$archive" >/dev/null
+          read -r checksum size < <(cksum < "$archive")
+          time ssh "$BSD_TARGET" 'cat > "$HOME/sc-tests.tar"' < "$archive"
+          ssh "$BSD_TARGET" sh -s -- "$BSD_TARGET" "$checksum" "$size" <<'GUEST'
           set -eu
+          archive="$HOME/sc-tests.tar"
+          if [ "$(cksum < "$archive")" != "$2 $3" ]; then
+            echo 'Transferred BSD test archive checksum or size did not match' >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/sc-tests"
+          tar -xf "$archive" -C "$HOME/sc-tests"
+          rm -f "$archive"
           case "$1" in
             netbsd)
               export PATH="/usr/pkg/bin:$PATH"
@@ -245,3 +381,31 @@ jobs:
               _Build/_Outputs/openbsd-arm64-Native-clang-Release/SCTest
           fi
           GUEST
+
+  prune-base-images:
+    name: Prune redundant BSD base images
+    needs: [test, cross-test]
+    if: always() && !cancelled() && inputs.cold_cache != true && github.ref_type == 'branch' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Keep prepared images and free redundant base caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only delete caches belonging to this ref and only when their matching
+          # prepared image was successfully created or accessed during this run.
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          ids=$(gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --limit 100 \
+            --json id,key,lastAccessedAt | jq -r --arg started "$started" '
+            [.[] | select(.lastAccessedAt >= $started)
+              | .key | select(test("^(freebsd|netbsd|openbsd)-[0-9.]+-[0-9.]+-(amd64|x86_64|aarch64)-prep-[0-9a-f]{16}-v3$"))
+              | sub("-prep-[0-9a-f]{16}-v3$"; "-v3")] as $redundant
+            | .[] | select(.key as $key | $redundant | index($key)) | .id')
+          for id in $ids; do
+            gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
+          done

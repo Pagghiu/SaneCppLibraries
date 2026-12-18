@@ -55,7 +55,16 @@ sh Tests/SCTest/BSD/run.sh prebuilt _Build/_Outputs/freebsd-arm64-Native-clang-R
 The prebuilt mode runs the suite without recompiling it. Plugin tests still compile their small
 fixtures with the guest's base compiler.
 
-OpenBSD CI installs Git, curl, nghttp2, and `openssl%3.5` through `pkg_add` and caches the prepared guest image.
+BSD CI caches prepared guests before transferring the source checkout. A scheduled run on the default
+branch refreshes the reusable guest and ARM64 sysroot caches every three days without building SCTest.
+The workflow can also be dispatched with `warm_cache` for manual provisioning or `cold_cache` to
+run every test lane with empty caches. When a matching prepared
+image has been accessed, CI removes its redundant pristine image from the same branch's cache.
+Feature branches can restore the default branch's cache entries. If no prepared guest is visible to a
+feature branch, the test runs after the first boot and package installation, avoiding a second boot
+solely to save an image. Use `warm_cache` to prepare images for a branch explicitly.
+
+OpenBSD CI installs Git, curl, nghttp2, and `openssl%3.5` through `pkg_add`.
 The amd64 job builds the generated targets in both configurations. The ARM64 job cross-builds on Ubuntu
 with LLVM 22. Both jobs run the real certificate-validation and HTTP/2 fixture and all synthetic libcurl
 runtime scenarios against their existing Debug and Release executables.
