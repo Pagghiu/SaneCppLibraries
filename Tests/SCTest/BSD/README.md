@@ -56,7 +56,9 @@ The prebuilt mode runs the suite without recompiling it. Plugin tests still comp
 fixtures with the guest's base compiler.
 
 BSD CI boots a fresh guest for each test lane and installs its required packages.
-The workflow caches only the verified ARM64 release sysroot archives.
+The workflow caches the verified ARM64 release sysroot archives. FreeBSD ARM64 also reuses
+a small archive containing its package catalogue and downloaded packages, refreshed weekly.
+Package integrity checks remain enabled and an unusable archive falls back to online installation.
 
 OpenBSD CI installs Git, curl, nghttp2, and `openssl%3.5` through `pkg_add`.
 The amd64 job builds the generated targets in both configurations. The ARM64 job cross-builds on Ubuntu

@@ -51,7 +51,7 @@ jobs:
           sync: 'no'
           copyback: false
           disable-cache: true
-          prepare: &freebsd-prepare |
+          prepare: |
             set -eu
             # pkg-rwhich is not used by SCTest. Its file catalogue is expensive to compress under QEMU.
             PKG_RWHICH_DATABASE=no pkg install -y ca_root_nss curl git-lite
@@ -212,6 +212,19 @@ jobs:
             mv "$RUNNER_TEMP/bsd-build.status.tmp" "$RUNNER_TEMP/bsd-build.status"
           ' </dev/null >"$RUNNER_TEMP/bsd-build.log" 2>&1 &
 
+      - name: Select FreeBSD package cache week
+        if: matrix.target == 'freebsd'
+        id: package-week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore FreeBSD package archive
+        if: matrix.target == 'freebsd'
+        id: freebsd-packages
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/bsd-freebsd-packages
+          key: sc-bsd-freebsd-arm64-packages-v1-${{ matrix.release }}-${{ steps.package-week.outputs.week }}-${{ hashFiles('Tests/SCTest/BSD/prepare-freebsd-arm64.sh', '.github/workflows/bsd.yml') }}
+
       - name: Boot FreeBSD ARM64
         if: matrix.target == 'freebsd'
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
@@ -223,7 +236,6 @@ jobs:
           sync: 'no'
           copyback: false
           disable-cache: true
-          prepare: *freebsd-prepare
 
       - name: Boot NetBSD ARM64
         if: matrix.target == 'netbsd'
@@ -252,6 +264,20 @@ jobs:
           copyback: false
           disable-cache: true
           prepare: *openbsd-prepare
+
+      - name: Prepare FreeBSD ARM64 packages
+        if: matrix.target == 'freebsd'
+        id: freebsd-package-preparation
+        env:
+          PACKAGE_CACHE_HIT: ${{ steps.freebsd-packages.outputs.cache-hit }}
+        run: time bash Tests/SCTest/BSD/prepare-freebsd-arm64.sh "$RUNNER_TEMP/bsd-freebsd-packages" "$PACKAGE_CACHE_HIT"
+
+      - name: Save FreeBSD package archive
+        if: matrix.target == 'freebsd' && steps.freebsd-package-preparation.outputs.archive-ready == 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/bsd-freebsd-packages
+          key: ${{ steps.freebsd-packages.outputs.cache-primary-key }}
 
       - name: Collect cross-build result
         if: matrix.target != 'openbsd'
