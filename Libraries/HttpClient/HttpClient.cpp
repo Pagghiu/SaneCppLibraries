@@ -1355,6 +1355,12 @@ SC::Result SC::HttpClientOperation::close()
         return Result(true);
     }
 
+    // Release backend callbacks waiting for queue space or a response buffer before joining them.
+    eventMutex.lock();
+    closing = true;
+    eventCV.broadcast();
+    eventMutex.unlock();
+
     if (requestInFlight)
     {
         (void)platformCancel();
@@ -1372,6 +1378,7 @@ SC::Result SC::HttpClientOperation::close()
     eventHead  = 0;
     eventTail  = 0;
     eventCount = 0;
+    closing    = false;
     for (HttpClientResponseBuffer& buffer : responseBuffers)
     {
         buffer.inUse = false;
@@ -1407,6 +1414,10 @@ SC::Result SC::HttpClientOperation::start(const HttpClientRequest& request, Http
     SC_TRY(request.validate());
     SC_TRY(validateRequestOptionsSupported(request.options, HttpClient::getCapabilities()));
 
+#if SC_PLATFORM_APPLE
+    // Dispose of the previous session and wait for its callbacks before reusing operation storage.
+    SC_TRY(platformClose());
+#endif
     resetResponseState(response);
     resetRequestBodyState();
 
@@ -1433,9 +1444,14 @@ SC::Result SC::HttpClientOperation::start(const HttpClientRequest& request, Http
 SC::Result SC::HttpClientOperation::enqueueEvent(const HttpClientOperationEvent& event)
 {
     eventMutex.lock();
-    while (eventCount >= eventQueue.sizeInElements())
+    while (not closing and eventCount >= eventQueue.sizeInElements())
     {
         eventCV.wait(eventMutex);
+    }
+    if (closing)
+    {
+        eventMutex.unlock();
+        return Result::Error(HttpClientResultCategory, HttpClientError::RequestCancelled);
     }
     eventQueue[eventTail] = event;
     eventTail             = (eventTail + 1) % eventQueue.sizeInElements();
@@ -1493,7 +1509,7 @@ SC::Result SC::HttpClientOperation::allocateResponseBuffer(size_t minimumSizeInB
         return Result::Error(HttpClientResultCategory, HttpClientError::ResponseBufferCapacityInsufficient);
     }
 
-    while (requestInFlight)
+    while (requestInFlight and not closing)
     {
         for (size_t idx = 0; idx < responseBuffers.sizeInElements(); ++idx)
         {
@@ -1602,9 +1618,9 @@ SC::Result SC::HttpClientOperation::processPendingEvents()
             break;
         }
         case HttpClientOperationEvent::Type::ResponseComplete:
-            requestInFlight = false;
             eventMutex.lock();
-            eventCV.signal();
+            requestInFlight = false;
+            eventCV.broadcast();
             eventMutex.unlock();
             if (currentListener != nullptr)
             {
@@ -1613,9 +1629,9 @@ SC::Result SC::HttpClientOperation::processPendingEvents()
             resetRequestBodyState();
             break;
         case HttpClientOperationEvent::Type::Error:
-            requestInFlight = false;
             eventMutex.lock();
-            eventCV.signal();
+            requestInFlight = false;
+            eventCV.broadcast();
             eventMutex.unlock();
             if (currentListener != nullptr)
             {

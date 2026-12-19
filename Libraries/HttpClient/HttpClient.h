@@ -593,6 +593,7 @@ struct SC_HTTP_CLIENT_EXPORT HttpClientOperation
     bool     requestBodyFinished  = false;
     Result   requestBodyError     = Result(true);
     uint64_t requestBodyBytesRead = 0;
+    bool     closing              = false; // Protected by eventMutex.
     bool     initialized          = false;
     bool     requestInFlight      = false;
 

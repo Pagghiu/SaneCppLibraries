@@ -5,6 +5,7 @@
 #include "../../Common/PlacementNew.h"
 
 #include <objc/message.h>
+#include <objc/objc-sync.h>
 #include <objc/runtime.h>
 
 template <typename ReturnType, typename... Args>
@@ -16,6 +17,15 @@ inline ReturnType sc_objc_msgSend(id obj, SEL sel, Args... args)
 
 namespace
 {
+// Keep the callback target valid until the callback has stopped using it.
+struct HttpClientAppleCallbackLock
+{
+    explicit HttpClientAppleCallbackLock(id object) : object(object) { objc_sync_enter(object); }
+    ~HttpClientAppleCallbackLock() { objc_sync_exit(object); }
+
+    id object;
+};
+
 static constexpr unsigned long NSUTF8StringEncoding = 4;
 
 static constexpr long NSStreamStatusNotOpen = 0;
@@ -204,14 +214,16 @@ struct SC::HttpClientAppleCallbacks
 
     static void setDelegateOperation(id delegate, SC::HttpClientOperation* operation)
     {
-        Ivar ivar = class_getInstanceVariable(getDelegateClass(), "sc_operation");
+        HttpClientAppleCallbackLock lock(delegate);
+        Ivar                        ivar = class_getInstanceVariable(getDelegateClass(), "sc_operation");
         *reinterpret_cast<SC::HttpClientOperation**>(reinterpret_cast<char*>(delegate) + ivar_getOffset(ivar)) =
             operation;
     }
 
     static void setBodyStreamOperation(id stream, SC::HttpClientOperation* operation)
     {
-        Ivar ivar = class_getInstanceVariable(getBodyStreamClass(), "sc_operation");
+        HttpClientAppleCallbackLock lock(stream);
+        Ivar                        ivar = class_getInstanceVariable(getBodyStreamClass(), "sc_operation");
         *reinterpret_cast<SC::HttpClientOperation**>(reinterpret_cast<char*>(stream) + ivar_getOffset(ivar)) =
             operation;
     }
@@ -246,7 +258,8 @@ struct SC::HttpClientAppleCallbacks
 
     static long bodyStreamRead(id self, SEL, char* buffer, unsigned long maxLength)
     {
-        SC::HttpClientOperation* operation = getBodyStreamOperation(self);
+        HttpClientAppleCallbackLock lock(self);
+        SC::HttpClientOperation*    operation = getBodyStreamOperation(self);
         if (operation == nullptr)
         {
             getBodyStreamStatusRef(self) = NSStreamStatusError;
@@ -299,18 +312,8 @@ struct SC::HttpClientAppleCallbacks
 
     static void didReceiveResponse(id self, SEL, id, id, id urlResponse, id completionHandler)
     {
-        SC::HttpClientOperation* operation = getOperation(self);
-        if (operation == nullptr or operation->currentResponse == nullptr)
-        {
-            return;
-        }
-
-        SC::HttpClientResponse& response = *operation->currentResponse;
-        response.statusCode         = static_cast<int>(sc_objc_msgSend<long>(urlResponse, sel_getUid("statusCode")));
-        auto& internal              = *reinterpret_cast<SC::HttpClientOperation::Internal*>(operation->storage);
-        response.negotiatedProtocol = internal.negotiatedProtocol;
-        response.redirectCount      = internal.redirectCount;
-
+        HttpClientAppleCallbackLock lock(self);
+        SC::HttpClientOperation*    operation = getOperation(self);
         struct BlockLiteral
         {
             void* isa;
@@ -319,6 +322,17 @@ struct SC::HttpClientAppleCallbacks
             void (*invoke)(void*, long);
         };
         auto block = reinterpret_cast<BlockLiteral*>(completionHandler);
+        if (operation == nullptr or operation->currentResponse == nullptr)
+        {
+            block->invoke(block, 0);
+            return;
+        }
+
+        SC::HttpClientResponse& response = *operation->currentResponse;
+        response.statusCode         = static_cast<int>(sc_objc_msgSend<long>(urlResponse, sel_getUid("statusCode")));
+        auto& internal              = *reinterpret_cast<SC::HttpClientOperation::Internal*>(operation->storage);
+        response.negotiatedProtocol = internal.negotiatedProtocol;
+        response.redirectCount      = internal.redirectCount;
 
         id          url            = sc_objc_msgSend<id>(urlResponse, sel_getUid("URL"));
         id          absoluteString = sc_objc_msgSend<id>(url, sel_getUid("absoluteString"));
@@ -331,8 +345,8 @@ struct SC::HttpClientAppleCallbacks
                 SC::StringSpan::fromNullTerminated(urlCStr, operation->currentRequest.url.getEncoding()));
             if (not internal.callbackError)
             {
-                operation->enqueueError(internal.callbackError);
-                internal.cancelRequested = true;
+                // Publish the error once, from didCompleteWithError.
+                __atomic_store_n(&internal.cancelRequested, true, __ATOMIC_RELAXED);
                 block->invoke(block, 0);
                 return;
             }
@@ -362,8 +376,8 @@ struct SC::HttpClientAppleCallbacks
             {
                 internal.callbackError =
                     SC::Result::Error(SC::HttpClientResultCategory, SC::HttpClientError::ResponseHeadersTooSmall);
-                operation->enqueueError(internal.callbackError);
-                internal.cancelRequested = true;
+                // Publish the error once, from didCompleteWithError.
+                __atomic_store_n(&internal.cancelRequested, true, __ATOMIC_RELAXED);
                 block->invoke(block, 0);
                 return;
             }
@@ -383,7 +397,8 @@ struct SC::HttpClientAppleCallbacks
 
     static void didReceiveData(id self, SEL, id, id, id data)
     {
-        SC::HttpClientOperation* operation = getOperation(self);
+        HttpClientAppleCallbackLock lock(self);
+        SC::HttpClientOperation*    operation = getOperation(self);
         if (operation == nullptr)
         {
             return;
@@ -400,10 +415,9 @@ struct SC::HttpClientAppleCallbacks
             operation->enqueueResponseDataCopy({reinterpret_cast<const char*>(bytes), length});
         if (not enqueueRes)
         {
-            auto& internal           = *reinterpret_cast<SC::HttpClientOperation::Internal*>(operation->storage);
-            internal.callbackError   = enqueueRes;
-            internal.cancelRequested = true;
-            operation->enqueueError(enqueueRes);
+            auto& internal         = *reinterpret_cast<SC::HttpClientOperation::Internal*>(operation->storage);
+            internal.callbackError = enqueueRes;
+            __atomic_store_n(&internal.cancelRequested, true, __ATOMIC_RELAXED);
             if (internal.task != nullptr)
             {
                 sc_objc_msgSend<void>(internal.task, sel_getUid("cancel"));
@@ -414,7 +428,8 @@ struct SC::HttpClientAppleCallbacks
 
     static void willPerformHTTPRedirection(id self, SEL, id, id, id, id newRequest, id completionHandler)
     {
-        SC::HttpClientOperation* operation = getOperation(self);
+        HttpClientAppleCallbackLock lock(self);
+        SC::HttpClientOperation*    operation = getOperation(self);
 
         struct BlockLiteral
         {
@@ -445,19 +460,20 @@ struct SC::HttpClientAppleCallbacks
 
     static void didCompleteWithError(id self, SEL, id, id, id error)
     {
-        SC::HttpClientOperation* operation = getOperation(self);
+        HttpClientAppleCallbackLock lock(self);
+        SC::HttpClientOperation*    operation = getOperation(self);
         if (operation == nullptr)
         {
             return;
         }
-        if (error != nullptr)
+        auto& internal = *reinterpret_cast<SC::HttpClientOperation::Internal*>(operation->storage);
+        if (not internal.callbackError)
         {
-            auto& internal = *reinterpret_cast<SC::HttpClientOperation::Internal*>(operation->storage);
-            if (not internal.callbackError)
-            {
-                operation->enqueueError(internal.callbackError);
-            }
-            else if (internal.cancelRequested)
+            operation->enqueueError(internal.callbackError);
+        }
+        else if (error != nullptr)
+        {
+            if (__atomic_load_n(&internal.cancelRequested, __ATOMIC_RELAXED))
             {
                 operation->enqueueError(Result::Error(HttpClientResultCategory, HttpClientError::RequestCancelled));
             }
@@ -474,7 +490,8 @@ struct SC::HttpClientAppleCallbacks
 
     static void didFinishCollectingMetrics(id self, SEL, id, id, id metrics)
     {
-        SC::HttpClientOperation* operation = getOperation(self);
+        HttpClientAppleCallbackLock lock(self);
+        SC::HttpClientOperation*    operation = getOperation(self);
         if (operation == nullptr)
         {
             return;
@@ -546,11 +563,10 @@ SC::Result SC::HttpClientOperation::platformInit() { return Result(true); }
 
 SC::Result SC::HttpClientOperation::platformClose()
 {
-    auto& internal           = *reinterpret_cast<Internal*>(storage);
-    internal.cancelRequested = true;
+    auto& internal = *reinterpret_cast<Internal*>(storage);
+    __atomic_store_n(&internal.cancelRequested, true, __ATOMIC_RELAXED);
 
-    // NSURLSession teardown is asynchronous. Clear raw callback targets first so callbacks from a previous
-    // operation cannot race into a later stack-reused HttpClientOperation during the next test section.
+    // Detaching waits for callbacks already using the operation. Later callbacks see a null target.
     if (internal.delegate != nullptr)
     {
         HttpClientAppleCallbacks::setDelegateOperation(internal.delegate, nullptr);
@@ -598,8 +614,8 @@ SC::Result SC::HttpClientOperation::platformClose()
 
 SC::Result SC::HttpClientOperation::platformCancel()
 {
-    auto& internal           = *reinterpret_cast<Internal*>(storage);
-    internal.cancelRequested = true;
+    auto& internal = *reinterpret_cast<Internal*>(storage);
+    __atomic_store_n(&internal.cancelRequested, true, __ATOMIC_RELAXED);
     if (internal.task != nullptr)
     {
         sc_objc_msgSend<void>(internal.task, sel_getUid("cancel"));

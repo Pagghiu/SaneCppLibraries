@@ -87,6 +87,12 @@ struct SC::HttpClientTest : public SC::TestCase
         {
             blockingResponseHeaderBufferOverflow();
         }
+#if SC_PLATFORM_APPLE
+        if (test_section("close waits for native callback"))
+        {
+            closeWaitsForNativeCallback();
+        }
+#endif
         if (test_section("blocking truncated response"))
         {
             blockingTruncatedResponse();
@@ -1177,8 +1183,131 @@ struct SC::HttpClientTest : public SC::TestCase
                     HttpClient::executeBlocking(request, response, {body, sizeof(body)}, bodyLength, memory.memory)
                         .isError(HttpClientResultCategory, HttpClientError::ResponseHeadersTooSmall));
                 SC_TEST_EXPECT(response.headersLength <= response.headers.sizeInBytes());
+
+#if SC_PLATFORM_APPLE
+                // A failed native response must produce one terminal event, even when reusing the operation.
+                struct ErrorListener final : HttpClientOperationListener
+                {
+                    size_t terminalCount = 0;
+                    Result result        = Result(true);
+
+                    void onResponseComplete() override { ++terminalCount; }
+                    void onError(Result error) override
+                    {
+                        ++terminalCount;
+                        result = error;
+                    }
+                } listener;
+
+                HttpClient client;
+                SC_TEST_EXPECT(client.init());
+                HttpClientOperation operation;
+                SC_TEST_EXPECT(operation.init(client, memory.memory));
+                for (size_t requestIndex = 0; requestIndex < 5; ++requestIndex)
+                {
+                    listener.terminalCount = 0;
+                    listener.result        = Result(true);
+                    SC_TEST_EXPECT(operation.start(request, response, &listener));
+                    while (operation.isRequestInFlight())
+                    {
+                        SC_TEST_EXPECT(operation.poll(50));
+                    }
+                    SC_TEST_EXPECT(operation.poll());
+                    SC_TEST_EXPECT(listener.terminalCount == 1);
+                    SC_TEST_EXPECT(
+                        listener.result.isError(HttpClientResultCategory, HttpClientError::ResponseHeadersTooSmall));
+                }
+                SC_TEST_EXPECT(operation.close());
+                SC_TEST_EXPECT(client.close());
+#endif
             });
     }
+
+#if SC_PLATFORM_APPLE
+    void closeWaitsForNativeCallback()
+    {
+        runBlockingScenario(
+            [this](HttpConnection& client)
+            {
+                SC_TEST_EXPECT(client.response.startResponse(204));
+                SC_TEST_EXPECT(client.response.sendHeaders());
+                SC_TEST_EXPECT(client.response.end());
+            },
+            [this](StringView endpoint)
+            {
+                struct BlockingNotifier final : HttpClientOperationNotifier
+                {
+                    size_t       notifications = 0;
+                    Atomic<bool> entered       = false;
+                    EventObject  resume;
+
+                    void notifyHttpClientOperation(HttpClientOperation&) override
+                    {
+                        // Hold the completion callback after it has published its event.
+                        if (++notifications == 2)
+                        {
+                            entered.store(true);
+                            resume.wait();
+                        }
+                    }
+                } notifier;
+
+                CoreOperationMemory<1024, 2, 4, 4096, 4096> memory;
+
+                HttpClient client;
+                SC_TEST_EXPECT(client.init());
+                HttpClientOperation operation;
+                SC_TEST_EXPECT(operation.init(client, memory.memory));
+                operation.setNotifier(&notifier);
+
+                HttpClientRequest  request;
+                HttpClientResponse response;
+                request.url = endpoint;
+                SC_TEST_EXPECT(operation.start(request, response));
+
+                for (size_t attempt = 0; attempt < 5000 and not notifier.entered.load(); ++attempt)
+                {
+                    Thread::Sleep(1);
+                }
+                const bool callbackEntered = notifier.entered.load();
+                SC_TEST_EXPECT(callbackEntered);
+                if (callbackEntered)
+                {
+                    SC_TEST_EXPECT(operation.poll());
+                    SC_TEST_EXPECT(not operation.isRequestInFlight());
+
+                    struct CloseContext
+                    {
+                        HttpClientOperation& operation;
+                        EventObject          closeStarted{};
+                        Atomic<bool>         closeFinished = false;
+                        Result               closeResult   = Result(false);
+                    } context{operation};
+                    Thread       closer;
+                    const Result started = closer.start(
+                        [&context](Thread&)
+                        {
+                            context.closeStarted.signal();
+                            context.closeResult = context.operation.close();
+                            context.closeFinished.store(true);
+                        });
+                    SC_TEST_EXPECT(started);
+                    if (started)
+                    {
+                        context.closeStarted.wait();
+                        Thread::Sleep(100);
+                        SC_TEST_EXPECT(not context.closeFinished.load());
+                        notifier.resume.signal();
+                        SC_TEST_EXPECT(closer.join());
+                        SC_TEST_EXPECT(context.closeResult);
+                    }
+                }
+                notifier.resume.signal();
+                SC_TEST_EXPECT(operation.close());
+                SC_TEST_EXPECT(client.close());
+            });
+    }
+#endif
 
     void blockingTruncatedResponse()
     {
