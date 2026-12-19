@@ -1,8 +1,11 @@
 # Native BSD validation
 
 Use a guest-local checkout on NetBSD 11 with GCC, FreeBSD 15.1 with Clang, or OpenBSD 8.0 amd64
-with base Clang. The BSD GitHub Actions workflow runs native validation on x86_64 guests and
-runs prebuilt SCTest on ARM64 guests for all three systems.
+with base Clang. The BSD GitHub Actions workflow runs native validation on x86_64 guests on pushes
+and pull requests. At 02:47 UTC each night, it qualifies the current `main` commit on ARM64 for all
+three systems if that commit has not already passed ARM64 CI. Failed and cancelled runs are retried
+on the following night. Use **Run workflow** in the BSD workflow to run ARM64 on any branch manually.
+Manual dispatch always runs ARM64 by default; enable `skip-if-tested` to apply the nightly policy.
 The complete run needs Python 3 for amalgamation, Git and package inputs for the build tests,
 and libcurl visible to the dynamic loader. NetBSD and FreeBSD also require OpenSSL 3. If Git is installed outside
 the base system, put it on PATH and configure its runtime library search path before starting.

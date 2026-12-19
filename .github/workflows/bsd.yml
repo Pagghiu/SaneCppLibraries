@@ -3,17 +3,25 @@ name: BSD
 on:
   push:
   pull_request:
+  schedule:
+    - cron: '47 2 * * *'
   workflow_dispatch:
+    inputs:
+      skip-if-tested:
+        description: Skip ARM64 if this commit has already passed ARM64 CI (nightly policy)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: bsd-${{ github.ref }}
-  cancel-in-progress: true
+  group: bsd-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'arm64' || 'x86_64' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
   test:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     name: ${{ matrix.os }} ${{ matrix.release }} x86_64
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -133,7 +141,47 @@ jobs:
           fi
           GUEST
 
+  arm64-needed:
+    name: Check whether ARM64 qualification is needed
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.qualification.outputs.run }}
+    steps:
+      - name: Check ARM64 qualification history
+        id: qualification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_ARM64: ${{ github.event_name == 'workflow_dispatch' && !inputs.skip-if-tested }}
+        run: |
+          set -euo pipefail
+          if [[ "$FORCE_ARM64" == true ]]; then
+            echo 'Manual dispatch requests a full ARM64 run.'
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Only scheduled and manual runs can qualify ARM64. Failed or cancelled runs
+          # cannot suppress a retry, and successful x86_64 pushes do not count.
+          for event in schedule workflow_dispatch; do
+            successful=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/bsd.yml/runs" \
+              -f branch="$GITHUB_REF_NAME" -f head_sha="$GITHUB_SHA" -f event="$event" \
+              -f status=success -F per_page=1 --jq '.total_count')
+            if (( successful > 0 )); then
+              echo "ARM64 already qualified for $GITHUB_SHA on $GITHUB_REF_NAME."
+              echo 'run=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "ARM64 qualification required for $GITHUB_SHA on $GITHUB_REF_NAME."
+          echo 'run=true' >> "$GITHUB_OUTPUT"
+
   cross-test:
+    needs: arm64-needed
+    if: needs.arm64-needed.outputs.run == 'true'
     name: ${{ matrix.os }} ${{ matrix.release }} ARM64 ${{ matrix.libraries_only && 'generated libraries' || 'cross-build' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
