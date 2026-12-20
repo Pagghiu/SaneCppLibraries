@@ -247,6 +247,78 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
     return SC::Result(true);
 }
 
+static SC::Result runFixedHttpsServer(SC::uint16_t port)
+{
+    using namespace SC;
+    ProcessEnvironment environment;
+    StringSpan         script;
+    SC_TRY(environment.get("SC_NETWORK_PEER", script));
+    String portString = StringEncoding::Ascii;
+    SC_TRY(StringBuilder::format(portString, "{}", port));
+    char   bytes[4096];
+    size_t size = 0;
+    SC_TRY(decodeBase64({ApiLocalhostPkcs12Base64, sizeof(ApiLocalhostPkcs12Base64) - 1}, bytes, size));
+    TlsServerIdentity identity;
+    identity.pkcs12   = {bytes, size};
+    identity.password = "test";
+
+    AsyncEventLoop loop;
+    SC_TRY(createHttpsTestEventLoop(loop));
+    HttpAsyncConnection<4, 6, 8192, 8192> slots[2];
+    HttpsServer<2, TlsVersion::TLS13>     server;
+    auto                                  options = server.forVersion(TlsVersion::TLS13);
+    SC_TRY(options.tls.setIdentity(identity));
+    Result   status(true);
+    unsigned requests = 0;
+    server.onError    = [&status](Result error) { status = error; };
+    server.onRequest  = [&](HttpConnection& connection)
+    {
+        ++requests;
+        if (status)
+            status = connection.response.sendBody(200, "FIXED");
+    };
+    AsyncLoopTimeout timeout;
+    timeout.callback = [&status](AsyncLoopTimeout::Result&) { status = Result(false); };
+    SC_TRY(timeout.start(loop, TimeMs{10000}));
+    SC_TRY(server.start(loop, slots, "127.0.0.1", port, options));
+    while (status and not server.isReady())
+        SC_TRY(loop.runOnce());
+
+    if (status)
+    {
+        AsyncLoopWakeUp done;
+        bool            finished = false;
+        done.callback            = [&finished](AsyncLoopWakeUp::Result&) { finished = true; };
+        SC_TRY(done.start(loop));
+        Thread thread;
+        Result peer(false);
+        auto   run = [&](Thread&)
+        {
+            Process    process;
+            StringSpan certificate = ApiLocalhostPkcs12Certificate;
+            peer = process.exec({"/usr/bin/env", "node", script, portString.view(), "fixed"}, Process::StdOut(),
+                                certificate);
+            if (peer)
+                peer = Result::Explicit(process.getExitStatus() == 0);
+            (void)done.wakeUp(loop);
+        };
+        SC_TRY(thread.start([&run](Thread& worker) { run(worker); }));
+        while (not finished)
+            SC_TRY(loop.runOnce());
+        SC_TRY(thread.join());
+        if (status)
+            status = peer;
+    }
+    (void)timeout.unschedule(loop);
+    if (server.isStarted())
+        SC_TRY(server.stop());
+    SC_TRY(loop.run());
+    SC_TRY(server.close());
+    SC_TRY(loop.close());
+    SC_TRY(status);
+    return Result::Explicit(requests == 4);
+}
+
 template <size_t Count>
 static SC::Result runNetworkHttpsPeerInterop(SC::uint16_t port)
 {

@@ -364,9 +364,19 @@ These are measured ARM64 Debug sizes in bytes, excluding identities and provider
 | macOS | 23,920 | 39,256 | 157,912 |
 | Linux (GnuTLS or OpenSSL 3) | 23,920 | 39,256 | 158,032 |
 
-On macOS the portable server reserves the larger of the two transports, not both.
-For a Network.framework-only service, the lower-level API uses 7,432 bytes per
-TLS slot including scratch storage and mapping, plus shared listener state.
+If you only serve TLS 1.3, fix the protocol in the server type:
+
+@code{.cpp}
+static SC::HttpsServer<4, SC::TlsVersion::TLS13> server;
+auto options = server.forVersion(SC::TlsVersion::TLS13);
+SC_TRY(options.tls.setIdentity(identity));
+@endcode
+
+On macOS this uses Network.framework exclusively: 7,432 bytes per TLS slot
+plus shared state, or 36,136 bytes for four slots instead of 157,912.
+On Windows and Linux this enforces TLS 1.3 with the usual socket storage.
+Use the original `HttpsServer<4>` if you select TLS 1.2 or 1.3 at runtime,
+or need an explicit OpenSSL backend on macOS.
 The OS and provider can allocate additional memory per connection.
 
 Keep these objects alive in this order:

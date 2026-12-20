@@ -1810,16 +1810,18 @@ static SC::Result expectLinuxHttpsTrustMatrix(SC::uint16_t basePort, SC::TlsBack
 #endif
 
 #if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
-static SC::Result checkPortableHttpsServer(SC::uint16_t port)
+template <SC::TlsVersion FixedVersion>
+static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port)
 {
     using namespace SC;
     using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
-    using Server     = HttpsServer<2>;
+    using Server     = HttpsServer<2, FixedVersion>;
     printf("Fixed bytes: HTTP slot=%zu TLS connection=%zu HTTPS socket slot=%zu server(1)=%zu server(2)=%zu "
            "server(4)=%zu\n",
-           sizeof(Connection), sizeof(TlsConnection), sizeof(HttpsServerConnection), sizeof(HttpsServer<1>),
-           sizeof(Server), sizeof(HttpsServer<4>));
+           sizeof(Connection), sizeof(TlsConnection), sizeof(HttpsServerConnection),
+           sizeof(HttpsServer<1, FixedVersion>), sizeof(Server), sizeof(HttpsServer<4, FixedVersion>));
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+    static_assert(sizeof(HttpsServer<4, TlsVersion::TLS13>) < sizeof(HttpsServer<4>) / 2, "Unused socket slots");
     printf("Network slot=%zu\n", sizeof(TlsNetworkConnection) + sizeof(TlsNetworkConnectionStorage) +
                                      sizeof(TlsNetworkConnection*) + sizeof(HttpsNetworkServerConnection));
 #endif
@@ -1857,8 +1859,8 @@ static SC::Result checkPortableHttpsServer(SC::uint16_t port)
         Context(Server& instance, AsyncEventLoop& eventLoop) : server(instance), loop(eventLoop) {}
     } context(server, loop);
     server.onRequest = [](HttpConnection&) {};
-    server.onError.bind<Context, &Context::stop>(context);
-    server.onReady.bind<Context, &Context::onReady>(context);
+    server.onError.template bind<Context, &Context::stop>(context);
+    server.onReady.template bind<Context, &Context::onReady>(context);
     context.timeout.callback = [&context](AsyncLoopTimeout::Result&) { context.stop(Result(false)); };
 
     const TlsVersion versions[] = {TlsVersion::TLS13, TlsVersion::TLS12, TlsVersion::TLS13};
@@ -1869,6 +1871,8 @@ static SC::Result checkPortableHttpsServer(SC::uint16_t port)
         SC_TRY(Result::Explicit(not server.start(loop, slots, "127.0.0.1", port, options)));
         SC_TRY(Result::Explicit(not server.isStarted()));
         SC_TRY(server.close());
+        if (FixedVersion != TlsVersion::Unknown and version != FixedVersion)
+            continue;
 #if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE
         char identity[4096];
         SC_TRY(setDefaultNativeTestIdentity(options, identity));
@@ -1886,7 +1890,13 @@ static SC::Result checkPortableHttpsServer(SC::uint16_t port)
         SC_TRY(server.close());
     }
     SC_TRY(loop.close());
-    return Result::Explicit(context.ready == 3);
+    return Result::Explicit(context.ready == (FixedVersion == TlsVersion::Unknown ? 3 : 2));
+}
+
+static SC::Result checkPortableHttpsServer(SC::uint16_t port)
+{
+    SC_TRY(checkPortableHttpsServerVersion<SC::TlsVersion::Unknown>(port));
+    return checkPortableHttpsServerVersion<SC::TlsVersion::TLS13>(port);
 }
 #endif
 } // namespace

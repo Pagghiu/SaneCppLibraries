@@ -257,6 +257,10 @@ if (test_section("Network framework TLS13 server rejects TLS12 and recovers", Ex
     SC_TEST_EXPECT(runNetworkHttpsPeerInterop<2>(report.mapPort(9071)));
 }
 
+if (test_section("fixed TLS13 server reuses concurrent connections", Execute::OnlyExplicit))
+{
+    SC_TEST_EXPECT(runFixedHttpsServer(report.mapPort(9073)));
+}
 if (test_section("Network framework HTTPS connection stress", Execute::OnlyExplicit))
 {
     SC_TEST_EXPECT(runNetworkHttpsPeerInterop<16>(report.mapPort(9071)));

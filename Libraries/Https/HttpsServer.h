@@ -2,16 +2,21 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "../Common/PlacementNew.h"
+#include "../Common/TypeTraits.h"
 #include "HttpsNetwork.h"
 
 namespace SC
 {
 /// Fixed-capacity HTTP/1.1 listener. Keep this object, the HTTP slots and identity
 /// inputs at stable addresses until close succeeds. Use one event-loop thread.
-template <size_t Capacity>
+/// Fix the version at compile time to omit unused transport storage on macOS.
+template <size_t Capacity, TlsVersion FixedVersion = TlsVersion::Unknown>
 struct HttpsServer
 {
     static_assert(Capacity > 0, "An HTTPS server requires at least one connection");
+    static_assert(FixedVersion == TlsVersion::Unknown or FixedVersion == TlsVersion::TLS12 or
+                      FixedVersion == TlsVersion::TLS13,
+                  "Unsupported fixed TLS version");
 
     HttpsServer() = default;
 
@@ -46,7 +51,13 @@ struct HttpsServer
             return Result::Error(HttpsResultCategory, HttpsError::ServerTransportAlreadyAttached);
         if (port == 0 or not onRequest.isValid() or not onError.isValid())
             return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
+        if (FixedVersion != TlsVersion::Unknown and
+            (options.tls.minimumVersion != FixedVersion or options.tls.maximumVersion != FixedVersion or
+             options.backend.minimumVersion != FixedVersion))
+            return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+        if (networkOnly and options.backend.backend != TlsBackendKind::NetworkFramework)
+            return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
         useNetwork = options.backend.backend == TlsBackendKind::NetworkFramework;
         if (useNetwork)
         {
@@ -146,11 +157,20 @@ struct HttpsServer
             onReady();
     }
 
+#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+    static constexpr bool networkOnly = FixedVersion == TlsVersion::TLS13;
+#else
+    static constexpr bool networkOnly = false;
+#endif
+    // The unused socket path gets an empty span rather than a second pool of TLS pumps.
+    using SocketSlots = typename TypeTraits::Conditional<networkOnly, Span<HttpsServerConnection>,
+                                                         HttpsServerConnection[Capacity]>::type;
+
     struct SocketSession
     {
-        HttpAsyncServer       http;
-        HttpsServerConnection connections[Capacity];
-        HttpsServerTransport  adapter;
+        HttpAsyncServer      http;
+        SocketSlots          connections;
+        HttpsServerTransport adapter;
     };
 
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)

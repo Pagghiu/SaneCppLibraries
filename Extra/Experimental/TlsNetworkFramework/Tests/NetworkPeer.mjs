@@ -47,7 +47,22 @@ function rejectTls12() {
         (error.code === 'EPROTO' && /SSL alert number 70\b/.test(error.message)));
 }
 
-if (process.argv[3] === 'stress') {
+if (process.argv[3] === 'fixed') {
+    const agents = [0, 1].map(() => new Agent({keepAlive: true, maxSockets: 1}));
+    const round = () => Promise.all(agents.map(agent => request('TLSv1.3', agent)));
+    try {
+        const first = await round();
+        assert.notEqual(first[0].socket, first[1].socket);
+        const second = await round();
+        for (const i of [0, 1]) {
+            assert.equal(first[i].body, 'FIXED');
+            assert.equal(second[i].body, 'FIXED');
+            assert.equal(first[i].socket, second[i].socket);
+        }
+    } finally {
+        for (const agent of agents) agent.destroy();
+    }
+} else if (process.argv[3] === 'stress') {
     const read = (agent, path) => request('TLSv1.3', agent, path);
     for (let i = 0; i < 2000; ++i) {
         const path = '/fresh/' + i;

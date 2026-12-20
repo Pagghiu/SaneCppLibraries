@@ -39,6 +39,7 @@ for config in $configs; do
     section TlsTest "Network.framework private transport exchanges plaintext"
     section HttpsTest "Network framework adapters serve HTTPS keep-alive"
     section HttpsTest "portable HTTPS server lifecycle"
+    section HttpsTest "fixed TLS13 server reuses concurrent connections"
     node Extra/Experimental/TlsNetworkFramework/Tests/NetworkServer.mjs "$config" "$PORT_OFFSET"
     section HttpsTest "Network framework TLS13 server rejects TLS12 and recovers"
     if [ "${2:-full}" != --smoke ]; then
