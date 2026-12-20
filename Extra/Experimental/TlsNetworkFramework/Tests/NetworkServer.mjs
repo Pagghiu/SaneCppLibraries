@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {X509Certificate} from 'node:crypto';
 import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {createServer} from 'node:https';
@@ -10,6 +11,10 @@ import {createServer} from 'node:https';
 const [config, offset] = process.argv.slice(2);
 const port = 9072 + Number(offset);
 const fixture = readFileSync('Tests/Libraries/Tls/TlsTestPkcs12.h', 'utf8');
+const certificate = new X509Certificate(fixture.split('ApiLocalhostPkcs12Certificate[] = R"(')[1].split(')"')[0]);
+if (Date.parse(certificate.validTo) - Date.now() < 60 * 86400000) {
+    console.warn('::warning::Renew the api.localhost certificate and PKCS#12 fixture before ' + certificate.validTo);
+}
 const encoded = fixture.split('ApiLocalhostPkcs12Base64[] = R"(')[1].split(')"')[0];
 let requests = 0;
 const server = createServer({
