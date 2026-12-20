@@ -135,32 +135,16 @@ static SC::Result runNetworkHttpsSystemTrustInterop(SC::StringSpan url)
 
 static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
 {
-    SC::TlsNetworkRuntime runtime;
-    SC_TRY(runtime.init());
 
     SC::AsyncEventLoop loop;
     SC_TRY(createHttpsTestEventLoop(loop));
 
     SC::HttpAsyncClientConnection<4, 6, 8 * 1024, 8 * 1024> httpStorage;
-    SC::HttpAsyncClient                                     client;
-    SC_TRY(client.init(httpStorage));
-
-    SC::TlsNetworkEvent              networkEvents[16];
-    SC::AsyncReadableStream::Request readableRequests[4];
-    SC::AsyncWritableStream::Request writableRequests[4];
-    SC::TlsNetworkConnection         networkConnection;
-    SC_TRY(networkConnection.init(runtime, loop, httpStorage.buffersPool, networkEvents, readableRequests,
-                                  writableRequests));
-
-    SC::HttpsNetworkClientOptions options;
-    options.tls.minimumVersion = SC::TlsVersion::TLS13;
-    options.tls.maximumVersion = SC::TlsVersion::TLS13;
+    SC::HttpsClient                                         client;
+    auto options               = SC::HttpsClient::forVersion(SC::TlsVersion::TLS13);
     options.tls.caCertificates = {ApiLocalhostPkcs12Certificate, sizeof(ApiLocalhostPkcs12Certificate) - 1};
     options.endpointHost       = "127.0.0.1";
-
-    SC::HttpsNetworkClientTransport transport;
-    transport.setOptions(options);
-    SC_TRY(transport.init(client, networkConnection));
+    SC_TRY(client.init(loop, httpStorage, options));
 
     HttpsBodyCollector collector;
     char               body[16];
@@ -168,11 +152,10 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
 
     struct Context
     {
-        SC::HttpAsyncClient*             client    = nullptr;
-        SC::HttpsNetworkClientTransport* transport = nullptr;
-        HttpsBodyCollector*              collector = nullptr;
-        SC::AsyncEventLoop*              loop      = nullptr;
-        SC::AsyncLoopTimeout*            timeout   = nullptr;
+        SC::HttpsClient*      client    = nullptr;
+        HttpsBodyCollector*   collector = nullptr;
+        SC::AsyncEventLoop*   loop      = nullptr;
+        SC::AsyncLoopTimeout* timeout   = nullptr;
 
         SC::Result clientError = SC::Result(true);
 
@@ -185,7 +168,7 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
         void finish()
         {
             (void)timeout->unschedule(*loop);
-            (void)client->close();
+            (void)client->stop();
         }
 
         void onResponse(SC::HttpAsyncClientResponse& response)
@@ -199,8 +182,8 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
         void onBodyEnd(SC::HttpAsyncClientResponse& response)
         {
             completed = response.getParser().statusCode == 200;
-            usedTls13 = transport->getTlsInfo().negotiatedVersion == SC::TlsVersion::TLS13;
-            usedAlpn  = transport->getTlsInfo().applicationProtocol == "http/1.1";
+            usedTls13 = client->getTlsInfo().negotiatedVersion == SC::TlsVersion::TLS13;
+            usedAlpn  = client->getTlsInfo().applicationProtocol == "http/1.1";
             finish();
         }
 
@@ -215,14 +198,13 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
             if (result.isValid())
             {
                 timedOut = true;
-                (void)client->close();
+                (void)client->stop();
             }
         }
     } context;
 
     SC::AsyncLoopTimeout timeout;
     context.client    = &client;
-    context.transport = &transport;
     context.collector = &collector;
     context.loop      = &loop;
     context.timeout   = &timeout;
@@ -242,7 +224,7 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
     }
     if (runResult)
     {
-        runResult = client.get(loop, url.view());
+        runResult = client.get(url.view());
     }
     if (runResult)
     {
@@ -250,20 +232,13 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
     }
 
     collector.detach();
-    (void)client.close();
-    const SC::Result transportClose  = transport.close();
-    const SC::Result connectionClose = networkConnection.shutdown();
-    const SC::Result loopClose       = loop.close();
-    const SC::Result runtimeClose    = runtime.close();
+    SC_TRY(client.close());
+    SC_TRY(loop.close());
 
     SC_TRY(SC::Result::Explicit(runResult));
     SC_TRY(SC::Result::Explicit(collector.valid and collector.ended and collector.used == 11 and
                                 memcmp(body, "INDEPENDENT", 11) == 0));
     SC_TRY(SC::Result::Explicit(context.clientError));
-    SC_TRY(SC::Result::Explicit(transportClose));
-    SC_TRY(SC::Result::Explicit(connectionClose));
-    SC_TRY(SC::Result::Explicit(loopClose));
-    SC_TRY(SC::Result::Explicit(runtimeClose));
     SC_TRY(SC::Result::Explicit(context.responses == 1));
     SC_TRY(SC::Result::Explicit(context.completed));
     SC_TRY(SC::Result::Explicit(not context.timedOut));

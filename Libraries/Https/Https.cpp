@@ -276,7 +276,7 @@ Result HttpsClientTransport::onPreflight(const HttpURLParser& url)
 {
     if (equalsIgnoreCaseASCII(url.protocol, "http"))
     {
-        return Result(true);
+        return checkHttps(not httpsOnly, HttpsError::ClientTransportUnsupportedURLScheme);
     }
 
     SC_TRY(checkHttps(equalsIgnoreCaseASCII(url.protocol, "https"), HttpsError::ClientTransportUnsupportedURLScheme));

@@ -13,6 +13,20 @@ namespace SC
 //! @addtogroup group_https
 //! @{
 
+/// Exact-version provider used by HttpsClient and HttpsServer, independent of pump Auto selection.
+inline TlsBackendKind httpsBackendForVersion(TlsVersion version)
+{
+    if (version != TlsVersion::TLS12 and version != TlsVersion::TLS13)
+        return TlsBackendKind::None;
+#if SC_PLATFORM_WINDOWS
+    return TlsBackendKind::Schannel;
+#elif SC_PLATFORM_APPLE
+    return version == TlsVersion::TLS13 ? TlsBackendKind::NetworkFramework : TlsBackendKind::SecureTransport;
+#else
+    return TlsBackendKind::Auto;
+#endif
+}
+
 /// @brief TLS policy and backend selection for an HTTPS client transport.
 ///
 /// The client server name is derived from each `https://` URL. All pointed-to TLS option buffers must outlive
@@ -95,6 +109,9 @@ struct SC_HTTPS_EXPORT HttpsClientTransport
     char     serverNameStorage[256] = {0};
     uint16_t activePort             = 0;
     bool     active                 = false;
+    bool     httpsOnly              = false;
+
+    friend struct HttpsClient;
 
     uint64_t optionsGeneration       = 0;
     uint64_t activeOptionsGeneration = 0;

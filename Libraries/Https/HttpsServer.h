@@ -26,12 +26,7 @@ struct HttpsServer
         options.backend.minimumVersion = version;
         options.tls.minimumVersion     = version;
         options.tls.maximumVersion     = version;
-#if SC_PLATFORM_WINDOWS
-        options.backend.backend = TlsBackendKind::Schannel;
-#elif SC_PLATFORM_APPLE
-        options.backend.backend =
-            version == TlsVersion::TLS13 ? TlsBackendKind::NetworkFramework : TlsBackendKind::SecureTransport;
-#endif
+        options.backend.backend        = httpsBackendForVersion(version);
         return options;
     }
 

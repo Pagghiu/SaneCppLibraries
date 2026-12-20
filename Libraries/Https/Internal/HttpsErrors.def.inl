@@ -46,4 +46,5 @@ SC_HTTPS_ERROR(68, ServerTransportRequiresConnectionStorage, "Requires connectio
 SC_HTTPS_ERROR(69, ServerTransportCloseRequiresStoppedHTTPServer, "Requires stopped HTTP server")
 SC_HTTPS_ERROR(70, ServerTransportInitRequiresStoppedHTTPServer, "Requires stopped HTTP server")
 SC_HTTPS_ERROR(71, ServerInvalidConfiguration, "Expected a nonzero port, request and error handlers, and consistent TLS settings")
+SC_HTTPS_ERROR(72, ClientInvalidConfiguration, "Invalid HTTPS client state, endpoint or version policy")
 // clang-format on

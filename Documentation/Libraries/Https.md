@@ -59,31 +59,30 @@ The following snippets explain the pieces to use in your own application; they a
 
 # Make an HTTPS request
 
-Assume socket networking and an `AsyncEventLoop` named `loop` are initialized. This fragment belongs inside a
-function returning `Result`, so `SC_TRY` can propagate setup errors. First initialize the HTTP client with its storage,
-then attach Https before starting a request:
+Initialize socket networking and an `AsyncEventLoop` named `loop`. With `SaneCppHttps.h`, the same client
+selects the native transport for TLS 1.3, including Network.framework on macOS:
 
 @code{.cpp}
-SC::HttpAsyncClientConnection<4, 6, 8 * 1024, 8 * 1024> connectionStorage;
-SC::HttpAsyncClient client;
-SC_TRY(client.init(connectionStorage));
-
-SC::HttpsClientTransport https;
-SC_TRY(https.init(client));
+static SC::HttpAsyncClientConnection<4, 6, 8 * 1024, 8 * 1024> storage;
+static SC::HttpsClient client;
+auto options = SC::HttpsClient::forVersion(SC::TlsVersion::TLS13);
+SC_TRY(client.init(loop, storage, options));
 
 client.onResponse = [](SC::HttpAsyncClientResponse& response)
 {
-    // Consume response.getReadableStream() as with an ordinary Http client.
+    // Attach a consumer to response.getReadableStream().
 };
-
-SC_TRY(client.get(loop, "https://example.com/"));
+SC_TRY(client.get("https://example.com/"));
 SC_TRY(loop.run());
-
+SC_TRY(client.stop());
+SC_TRY(loop.run());
 SC_TRY(client.close());
-// Drain pending socket cancellation before releasing the transport's exclusive Http claim.
-SC_TRY(loop.run());
-SC_TRY(https.close());
 @endcode
+
+Use `get(url, true)` to request keep-alive or `sendRequest(request)` with
+`HttpsClient::RequestOptions` for headers and streaming uploads. Both reject plain HTTP.
+Keep the storage and any CA buffers alive through close. To mix HTTP and HTTPS on
+an existing `HttpAsyncClient`, attach `HttpsClientTransport` instead.
 
 `get()` starts the asynchronous request; `loop.run()` drives connection setup, TLS and HTTP callbacks.
 The response callback is where you attach a body consumer, using the same stream API as a plain HTTP client.

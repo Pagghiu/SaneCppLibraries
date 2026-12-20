@@ -3,6 +3,7 @@
 #include "Libraries/Https/Https.h"
 #include "Libraries/Common/Deferred.h"
 #include "Libraries/File/File.h"
+#include "Libraries/Https/HttpsClient.h"
 #include "Libraries/Https/HttpsErrorFormatter.h"
 #include "Libraries/Https/HttpsServer.h"
 #include "Libraries/Memory/String.h"
@@ -1343,17 +1344,11 @@ static SC::Result runIndependentServerHttpsClient(SC::uint16_t port, SC::TlsBack
     SC::AsyncEventLoop loop;
     SC_TRY(createHttpsTestEventLoop(loop));
     SC::HttpAsyncClientConnection<4, 6, 8 * 1024, 8 * 1024> storage;
-    SC::HttpAsyncClient                                     client;
-    SC_TRY(client.init(storage));
-    SC::HttpsClientOptions options;
-    options.backend.backend        = backend;
-    options.backend.minimumVersion = SC::TlsVersion::TLS13;
-    options.tls.minimumVersion     = SC::TlsVersion::TLS13;
-    options.tls.maximumVersion     = SC::TlsVersion::TLS13;
-    options.tls.caCertificates     = ca;
-    SC::HttpsClientTransport transport;
-    transport.setOptions(options);
-    SC_TRY(transport.init(client));
+    SC::HttpsClient                                         client;
+    auto options               = SC::HttpsClient::forVersion(SC::TlsVersion::TLS13);
+    options.backend            = backend;
+    options.tls.caCertificates = ca;
+    SC_TRY(client.init(loop, storage, options));
 
     char               body[32];
     HttpsBodyCollector collector;
@@ -1361,12 +1356,11 @@ static SC::Result runIndependentServerHttpsClient(SC::uint16_t port, SC::TlsBack
     SC::AsyncLoopTimeout timeout;
     struct Context
     {
-        SC::HttpAsyncClient*      client    = nullptr;
-        SC::HttpsClientTransport* transport = nullptr;
-        SC::AsyncEventLoop*       loop      = nullptr;
-        SC::AsyncLoopTimeout*     timeout   = nullptr;
-        HttpsBodyCollector*       collector = nullptr;
-        SC::TlsBackendKind        backend   = SC::TlsBackendKind::None;
+        SC::HttpsClient*      client    = nullptr;
+        SC::AsyncEventLoop*   loop      = nullptr;
+        SC::AsyncLoopTimeout* timeout   = nullptr;
+        HttpsBodyCollector*   collector = nullptr;
+        SC::TlsBackendKind    backend   = SC::TlsBackendKind::None;
 
         SC::Result error  = SC::Result(true);
         SC::Result closed = SC::Result(true);
@@ -1379,7 +1373,7 @@ static SC::Result runIndependentServerHttpsClient(SC::uint16_t port, SC::TlsBack
         void finish()
         {
             (void)timeout->stop(*loop);
-            closed = client->close();
+            closed = client->stop();
         }
 
         void onResponse(SC::HttpAsyncClientResponse& response)
@@ -1393,7 +1387,7 @@ static SC::Result runIndependentServerHttpsClient(SC::uint16_t port, SC::TlsBack
 
         void onBodyEnd(SC::HttpAsyncClientResponse& response)
         {
-            const auto& info = transport->getTlsInfo();
+            const auto& info = client->getTlsInfo();
             completed        = response.getParser().statusCode == 200 and info.backend == backend and
                         info.negotiatedVersion == SC::TlsVersion::TLS13 and not info.cipherName.isEmpty() and
                         collector->valid and bytesEqual(collector->view(), {"INDEPENDENT", 11});
@@ -1412,7 +1406,6 @@ static SC::Result runIndependentServerHttpsClient(SC::uint16_t port, SC::TlsBack
         }
     } context;
     context.client    = &client;
-    context.transport = &transport;
     context.loop      = &loop;
     context.timeout   = &timeout;
     context.collector = &collector;
@@ -1423,7 +1416,7 @@ static SC::Result runIndependentServerHttpsClient(SC::uint16_t port, SC::TlsBack
     SC::String url = SC::StringEncoding::Ascii;
     SC_TRY(SC::StringBuilder::format(url, "https://localhost:{}/response.txt", port));
     SC_TRY(timeout.start(loop, SC::TimeMs{5000}));
-    SC_TRY(client.get(loop, url.view()));
+    SC_TRY(client.get(url.view()));
     SC_TRY(loop.run());
     if (not context.completed or context.timedOut)
     {
@@ -1434,7 +1427,6 @@ static SC::Result runIndependentServerHttpsClient(SC::uint16_t port, SC::TlsBack
                  static_cast<int>(collector.used), body);
     }
     SC_TRY(client.close());
-    SC_TRY(transport.close());
     SC_TRY(loop.close());
     SC_TRY(context.error);
     SC_TRY(context.closed);
@@ -1968,6 +1960,31 @@ struct SC::HttpsTest : public SC::TestCase
 #if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE
         testExternalNativeEof();
 #endif
+        if (test_section("portable HTTPS client lifecycle"))
+        {
+            AsyncEventLoop loop;
+            SC_TEST_EXPECT(createHttpsTestEventLoop(loop));
+            HttpAsyncClientConnection<4, 6, 8192, 8192> storage;
+            HttpsClient                                 client;
+            SC_TEST_EXPECT(not client.get("https://localhost/"));
+            const TlsVersion versions[] = {TlsVersion::TLS12, TlsVersion::TLS13};
+            for (auto version : versions)
+            {
+                const auto options = HttpsClient::forVersion(version);
+                SC_TEST_EXPECT(options.tls.verifyMode == TlsVerifyMode::VerifyPeer);
+                SC_TEST_EXPECT(client.init(loop, storage, options));
+                SC_TEST_EXPECT(not client.init(loop, storage, options));
+                SC_TEST_EXPECT(not client.get("http://localhost/"));
+                HttpsClient::RequestOptions request;
+                request.url = "http://localhost/";
+                SC_TEST_EXPECT(not client.sendRequest(request));
+                SC_TEST_EXPECT(client.stop());
+                SC_TEST_EXPECT(not client.get("https://localhost/"));
+                SC_TEST_EXPECT(loop.run());
+                SC_TEST_EXPECT(client.close());
+            }
+            SC_TEST_EXPECT(loop.close());
+        }
         if (test_section("client transport attachment is exclusive"))
         {
             HttpAsyncClient      client;
