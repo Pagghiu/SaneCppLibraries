@@ -106,34 +106,28 @@ Choose the server identity for the selected backend:
 | GnuTLS / OpenSSL 3 | PEM certificate chain and unencrypted private key |
 
 PEM private keys must be unencrypted, for both servers and client identities. Password-protected PEM keys return
-a setup error without prompting. PKCS#12 passwords are supplied explicitly through `pkcs12Identity.password`.
+a setup error without prompting. Load one `TlsServerIdentity` from configuration. For example, with PEM files:
+
+@code{.cpp}
+SC::TlsServerIdentity identity;
+identity.certificate = certificatePem;
+identity.privateKey  = privateKeyPem;
+@endcode
+
+For PKCS#12 set `pkcs12` and optionally `password` instead. For a provisioned key set
+`certificate` (DER leaf), `keyName` (null-terminated UTF-16), and optionally `intermediates`
+(DER spans). The same TLS 1.2 setup then works for all three configurations:
 
 @code{.cpp}
 SC::TlsBackendOptions backendOptions;
 backendOptions.requireClient = false;
 backendOptions.requireServer = true;
-#if SC_PLATFORM_WINDOWS
-backendOptions.backend = SC::TlsBackendKind::Schannel;
-#elif SC_PLATFORM_APPLE
-backendOptions.backend = SC::TlsBackendKind::SecureTransport;
-#endif
-
 SC::TlsBackend backend;
 SC_TRY(backend.init(backendOptions));
 
 SC::TlsServerOptions options;
 options.maximumVersion = SC::TlsVersion::TLS12;
-#if SC_PLATFORM_WINDOWS
-options.schannelBorrowedIdentity.leafCertificateDer = leafDer;
-options.schannelBorrowedIdentity.intermediateCertificatesDer = intermediateDerSpans;
-options.schannelBorrowedIdentity.keyName = keyNameUtf16;
-#elif SC_PLATFORM_APPLE
-options.pkcs12Identity.data     = pkcs12Bytes;
-options.pkcs12Identity.password = identityPassword;
-#else
-options.certificate.pemCertificateChain = certificatePem;
-options.certificate.pemPrivateKey       = privateKeyPem;
-#endif
+SC_TRY(options.setIdentity(identity));
 
 SC::TlsAsyncTransportStorage<4, 4> storage;
 SC::TlsAsyncTransport transport;

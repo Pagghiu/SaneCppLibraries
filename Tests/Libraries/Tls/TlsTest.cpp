@@ -2935,6 +2935,40 @@ struct SC::TlsTest : public SC::TestCase
 
     TlsTest(SC::TestReport& report) : TestCase(report, "TlsTest")
     {
+        if (test_section("portable server identity configuration"))
+        {
+            SC::TlsServerOptions  options;
+            SC::TlsServerIdentity source;
+            SC_TEST_EXPECT(not options.setIdentity(source));
+            source.certificate = {"cert", 4};
+            SC_TEST_EXPECT(not options.setIdentity(source));
+            source.privateKey = {"key", 3};
+            SC_TEST_EXPECT(options.setIdentity(source));
+            SC_TEST_EXPECT(options.certificate.pemPrivateKey.data() == source.privateKey.data());
+            source.keyName = "named";
+            SC_TEST_EXPECT(not options.setIdentity(source));
+            SC_TEST_EXPECT(options.certificate.pemPrivateKey.data() == source.privateKey.data());
+            source.privateKey = {};
+            SC::Span<const char> chain[1];
+            source.intermediates = chain;
+            SC_TEST_EXPECT(not options.setIdentity(source));
+            chain[0] = {"issuer", 6};
+            SC_TEST_EXPECT(options.setIdentity(source));
+            SC_TEST_EXPECT(options.schannelBorrowedIdentity.intermediateCertificatesDer.data() == chain);
+            SC_TEST_EXPECT(options.certificate.pemPrivateKey.empty());
+            source.pkcs12 = {"archive", 7};
+            SC_TEST_EXPECT(not options.setIdentity(source));
+            source          = {};
+            source.pkcs12   = {"archive", 7};
+            source.password = "pass";
+            SC_TEST_EXPECT(options.setIdentity(source));
+            SC_TEST_EXPECT(options.pkcs12Identity.data.data() == source.pkcs12.data());
+            SC_TEST_EXPECT(options.schannelBorrowedIdentity.keyName.isEmpty());
+            source.pkcs12      = {};
+            source.certificate = {"cert", 4};
+            source.privateKey  = {"key", 3};
+            SC_TEST_EXPECT(not options.setIdentity(source));
+        }
 #if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)
 #include "../../../Extra/Experimental/TlsNetworkFramework/Tests/TlsNetworkFrameworkTestSections.inl"
 #endif

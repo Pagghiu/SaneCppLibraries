@@ -98,9 +98,16 @@ creates a new connection and fresh TLS state.
 
 # Build your own HTTPS server
 
-A server needs an identity before it can accept TLS connections. In this fragment, the certificate/key variables
-refer to data you have already loaded and will retain through shutdown. The platform branches select the matching
-identity format. The complete example shows how to load them.
+Load one `SC::TlsServerIdentity identity` from configuration. The application code below is
+the same on every platform. Keep the referenced buffers alive through shutdown.
+
+| Configuration | Set these identity fields |
+|---------------|---------------------------|
+| PEM files (Linux) | `certificate`, `privateKey` |
+| PKCS#12 (macOS) | `pkcs12`, optional `password` |
+| Provisioned key (Windows) | DER `certificate`, UTF-16 `keyName`, optional DER `intermediates` |
+
+See [BasicHttpsServer](../../Examples/BasicHttpsServer/BasicHttpsServer.cpp) for file loading.
 
 Include `SaneCppHttps.h`. The server reserves TLS storage for four simultaneous clients.
 Each HTTP slot can be reused by later clients. Select the exact TLS version once:
@@ -111,17 +118,7 @@ using ServerConnection = SC::HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
 static ServerConnection serverConnections[4];
 static SC::HttpsServer<4> server;
 auto options = SC::HttpsServer<4>::forVersion(SC::TlsVersion::TLS13);
-#if SC_PLATFORM_WINDOWS
-options.tls.schannelBorrowedIdentity.leafCertificateDer = leafDer;
-options.tls.schannelBorrowedIdentity.intermediateCertificatesDer = intermediateDerSpans;
-options.tls.schannelBorrowedIdentity.keyName = keyNameUtf16;
-#elif SC_PLATFORM_APPLE
-options.tls.pkcs12Identity.data     = pkcs12Bytes;
-options.tls.pkcs12Identity.password = identityPassword;
-#else
-options.tls.certificate.pemCertificateChain = certificatePem;
-options.tls.certificate.pemPrivateKey       = privateKeyPem;
-#endif
+SC_TRY(options.tls.setIdentity(identity));
 
 server.onError = [](SC::Result error)
 {

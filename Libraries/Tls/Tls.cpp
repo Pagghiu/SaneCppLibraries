@@ -794,6 +794,49 @@ TlsBackend::~TlsBackend()
     }
 }
 
+Result TlsServerOptions::setIdentity(const TlsServerIdentity& identity)
+{
+    const bool archive = not identity.pkcs12.empty();
+    const bool named   = not identity.keyName.isEmpty();
+    const bool pem     = not identity.privateKey.empty();
+    if (archive)
+    {
+        SC_TRY(checkTls(not named and not pem and identity.certificate.empty() and identity.intermediates.empty(),
+                        TlsError::ServerIdentityInvalid));
+    }
+    else
+    {
+        SC_TRY(checkTls(not identity.certificate.empty() and named != pem and identity.password.isEmpty() and
+                            (named or identity.intermediates.empty()),
+                        TlsError::ServerIdentityInvalid));
+        for (auto intermediate : identity.intermediates)
+        {
+            SC_TRY(checkTls(not intermediate.empty(), TlsError::ServerIdentityInvalid));
+        }
+    }
+
+    certificate              = {};
+    pkcs12Identity           = {};
+    schannelBorrowedIdentity = {};
+    if (archive)
+    {
+        pkcs12Identity.data     = identity.pkcs12;
+        pkcs12Identity.password = identity.password;
+    }
+    else if (named)
+    {
+        schannelBorrowedIdentity.leafCertificateDer          = identity.certificate;
+        schannelBorrowedIdentity.intermediateCertificatesDer = identity.intermediates;
+        schannelBorrowedIdentity.keyName                     = identity.keyName;
+    }
+    else
+    {
+        certificate.pemCertificateChain = identity.certificate;
+        certificate.pemPrivateKey       = identity.privateKey;
+    }
+    return Result(true);
+}
+
 StringSpan TlsBackend::nameOf(TlsBackendKind backend)
 {
     switch (backend)

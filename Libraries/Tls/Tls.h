@@ -171,6 +171,22 @@ struct SC_TLS_EXPORT TlsClientOptions
     StringSpan caCertificatesPath;
 };
 
+/// One borrowed identity from application configuration. Supply either a PEM
+/// chain and private key, a PKCS#12 archive and optional password, or a DER
+/// leaf and persisted key name with optional DER intermediates.
+struct SC_TLS_EXPORT TlsServerIdentity
+{
+    Span<const char> certificate;
+    Span<const char> privateKey;
+
+    Span<const char> pkcs12;
+    StringSpan       password;
+
+    StringSpan keyName;
+
+    Span<const Span<const char>> intermediates;
+};
+
 /// @brief Server handshake options.
 ///
 /// Every string and span, including the `serverNameCertificates` array and its nested buffers, points to caller-owned
@@ -194,6 +210,10 @@ struct SC_TLS_EXPORT TlsServerOptions
     StringSpan       caCertificatesPath;
 
     Span<TlsServerNameCertificate> serverNameCertificates;
+
+    /// Replace the default identity atomically. The backend checks format and
+    /// key compatibility at startup. No input is copied, converted or persisted.
+    [[nodiscard]] Result setIdentity(const TlsServerIdentity& identity);
 };
 
 /// @brief Runtime TLS backend owner.

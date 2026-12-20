@@ -49,17 +49,8 @@ struct BasicHttpsServerExample
 
     bool started = false;
 
-#if SC_PLATFORM_WINDOWS
-    char certificateMemory[16 * 1024];
-    char intermediateMemory[16 * 1024];
-
+    char             identityMemory[64 * 1024];
     Span<const char> intermediates[1];
-#elif SC_PLATFORM_APPLE
-    char identityMemory[64 * 1024];
-#else
-    char certificateMemory[32 * 1024];
-    char keyMemory[16 * 1024];
-#endif
 
     Result readIdentityFile(StringSpan path, Span<char> storage, Span<const char>& contents)
     {
@@ -98,36 +89,34 @@ struct BasicHttpsServerExample
 
     Result configureIdentity(HttpsServerOptions& options, ProcessEnvironment& environment)
     {
-#if SC_PLATFORM_WINDOWS
-        (void)environment;
-        SC_TRY(not certificatePath.isEmpty() and not keyName.isEmpty()
-                   ? Result(true)
-                   : Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments));
-        SC_TRY(readIdentityFile(certificatePath, certificateMemory,
-                                options.tls.schannelBorrowedIdentity.leafCertificateDer));
-        options.tls.schannelBorrowedIdentity.keyName = keyName;
-        if (not intermediatePath.isEmpty())
+        TlsServerIdentity identity;
+        if (not identityPath.isEmpty())
         {
-            SC_TRY(readIdentityFile(intermediatePath, intermediateMemory, intermediates[0]));
-            options.tls.schannelBorrowedIdentity.intermediateCertificatesDer = intermediates;
+            if (not certificatePath.isEmpty() or not keyPath.isEmpty() or not keyName.isEmpty() or
+                not intermediatePath.isEmpty())
+                return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
+            SC_TRY(readIdentityFile(identityPath, identityMemory, identity.pkcs12));
+            (void)environment.get("SC_HTTPS_IDENTITY_PASSWORD", identity.password);
         }
-#elif SC_PLATFORM_APPLE
-        SC_TRY(not identityPath.isEmpty()
-                   ? Result(true)
-                   : Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments));
-        SC_TRY(readIdentityFile(identityPath, identityMemory, options.tls.pkcs12Identity.data));
-        StringSpan password;
-        if (environment.get("SC_HTTPS_IDENTITY_PASSWORD", password))
-            options.tls.pkcs12Identity.password = password;
-#else
-        (void)environment;
-        SC_TRY(not certificatePath.isEmpty() and not keyPath.isEmpty()
-                   ? Result(true)
-                   : Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments));
-        SC_TRY(readIdentityFile(certificatePath, certificateMemory, options.tls.certificate.pemCertificateChain));
-        SC_TRY(readIdentityFile(keyPath, keyMemory, options.tls.certificate.pemPrivateKey));
-#endif
-        return Result(true);
+        else
+        {
+            if (certificatePath.isEmpty() or keyPath.isEmpty() == keyName.isEmpty() or
+                (keyName.isEmpty() and not intermediatePath.isEmpty()))
+                return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
+            SC_TRY(readIdentityFile(certificatePath, {identityMemory, 32 * 1024}, identity.certificate));
+            Span<char> extra{identityMemory + 32 * 1024, 16 * 1024};
+            if (not keyPath.isEmpty())
+            {
+                SC_TRY(readIdentityFile(keyPath, extra, identity.privateKey));
+            }
+            identity.keyName = keyName;
+            if (not intermediatePath.isEmpty())
+            {
+                SC_TRY(readIdentityFile(intermediatePath, extra, intermediates[0]));
+                identity.intermediates = intermediates;
+            }
+        }
+        return options.tls.setIdentity(identity);
     }
 
     void onRequest(HttpConnection& connection)
@@ -234,7 +223,7 @@ struct BasicHttpsServerExample
 
     Result start(Span<const StringSpan> arguments)
     {
-        CommandLineOption options[7];
+        CommandLineOption options[10];
         size_t            count        = 0;
         const auto        stringOption = [&](StringView name, StringView help, StringView valueName, StringView& value)
         {
@@ -257,17 +246,12 @@ struct BasicHttpsServerExample
         durationOption.help      = "Stop and drain after 1..3600 seconds (default 30)";
         durationOption.valueName = "SECONDS";
         durationOption.value     = CommandLineValue::int32(seconds);
-#if SC_PLATFORM_WINDOWS
-        stringOption("certificate", "Leaf certificate in DER format", "FILE", certificatePath);
+        stringOption("certificate", "PEM chain or DER leaf for a named key", "FILE", certificatePath);
         stringOption("intermediate", "Optional intermediate certificate in DER format", "FILE", intermediatePath);
         stringOption("key-name", "Existing CurrentUser Microsoft Software KSP RSA key name", "NAME", keyName);
-#elif SC_PLATFORM_APPLE
         stringOption("identity", "PKCS#12 file; password in SC_HTTPS_IDENTITY_PASSWORD", "FILE", identityPath);
-#else
-        stringOption("certificate", "PEM certificate chain", "FILE", certificatePath);
         stringOption("private-key", "Unencrypted PEM private key", "FILE", keyPath);
         stringOption("backend", "auto, gnutls or openssl (default auto)", "PROVIDER", provider);
-#endif
         CommandLineSpec spec;
         spec.programName  = "BasicHttpsServer";
         spec.summary      = "A fixed-storage HTTP/1.1 HTTPS server using OS/runtime TLS providers.";
