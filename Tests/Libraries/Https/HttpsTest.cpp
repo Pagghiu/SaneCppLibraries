@@ -1811,7 +1811,7 @@ static SC::Result expectLinuxHttpsTrustMatrix(SC::uint16_t basePort, SC::TlsBack
 
 #if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
 template <SC::TlsVersion FixedVersion>
-static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port)
+static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVersion required = FixedVersion)
 {
     using namespace SC;
     using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
@@ -1871,8 +1871,6 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port)
         SC_TRY(Result::Explicit(not server.start(loop, slots, "127.0.0.1", port, options)));
         SC_TRY(Result::Explicit(not server.isStarted()));
         SC_TRY(server.close());
-        if (FixedVersion != TlsVersion::Unknown and version != FixedVersion)
-            continue;
 #if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE
         char identity[4096];
         SC_TRY(setDefaultNativeTestIdentity(options, identity));
@@ -1880,6 +1878,13 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port)
         options.tls.certificate.pemCertificateChain = {HttpsTestCertificate, sizeof(HttpsTestCertificate) - 1};
         options.tls.certificate.pemPrivateKey       = {HttpsTestPrivateKey, sizeof(HttpsTestPrivateKey) - 1};
 #endif
+        if (required != TlsVersion::Unknown and version != required)
+        {
+            SC_TRY(Result::Explicit(server.start(loop, slots, "127.0.0.1", port, options)
+                                        .isError(HttpsResultCategory, HttpsError::ServerInvalidConfiguration)));
+            SC_TRY(server.close());
+            continue;
+        }
         SC_TRY(context.timeout.start(loop, TimeMs{5000}));
         SC_TRY(server.start(loop, slots, "127.0.0.1", port, options));
         SC_TRY(Result::Explicit(not server.start(loop, slots, "127.0.0.1", port, options)));
@@ -1890,7 +1895,7 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port)
         SC_TRY(server.close());
     }
     SC_TRY(loop.close());
-    return Result::Explicit(context.ready == (FixedVersion == TlsVersion::Unknown ? 3 : 2));
+    return Result::Explicit(context.ready == (required == TlsVersion::Unknown ? 3 : 2));
 }
 
 static SC::Result checkPortableHttpsServer(SC::uint16_t port)

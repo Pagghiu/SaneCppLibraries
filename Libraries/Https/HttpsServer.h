@@ -51,9 +51,7 @@ struct HttpsServer
             return Result::Error(HttpsResultCategory, HttpsError::ServerTransportAlreadyAttached);
         if (port == 0 or not onRequest.isValid() or not onError.isValid())
             return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
-        if (FixedVersion != TlsVersion::Unknown and
-            (options.tls.minimumVersion != FixedVersion or options.tls.maximumVersion != FixedVersion or
-             options.backend.minimumVersion != FixedVersion))
+        if (not matchesVersion(options, FixedVersion))
             return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)
         if (networkOnly and options.backend.backend != TlsBackendKind::NetworkFramework)
@@ -150,6 +148,13 @@ struct HttpsServer
     }
 
   private:
+    static bool matchesVersion(const HttpsServerOptions& options, TlsVersion required)
+    {
+        return required == TlsVersion::Unknown or
+               (options.tls.minimumVersion == required and options.tls.maximumVersion == required and
+                options.backend.minimumVersion == required);
+    }
+
     void announce()
     {
         ready = true;
