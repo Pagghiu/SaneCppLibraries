@@ -10,7 +10,7 @@ or substitutes plaintext when setup fails.
 | Platform | Draft provider/role | Current validation baseline |
 | --- | --- | --- |
 | Windows | Schannel TLS 1.2 and explicit 1.3 client/server; CurrentUser software-KSP RSA server key, supplied DER chain | Windows 11 ARM64 user context and Windows Server 2022 and 2025 x64 CI |
-| macOS | Secure Transport TLS 1.2; separate Network.framework TLS 1.3 client/server; memory-only PKCS#12 server identity | Apple Silicon, macOS 27.2.1 for both transports |
+| macOS | Secure Transport TLS 1.2; separate Network.framework TLS 1.3 client/server; memory-only RSA PEM or PKCS#12 server identity | Apple Silicon, macOS 27.2.1 for both transports |
 | Linux | Runtime GnuTLS or OpenSSL 3 client/server; PEM identity; TLS 1.2/1.3 as implemented | Ubuntu 24 ARM64, GnuTLS 3.8.3 and OpenSSL 3.0.13 |
 
 These are tested configurations, not evidence for every OS release, distribution,

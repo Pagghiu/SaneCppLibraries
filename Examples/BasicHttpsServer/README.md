@@ -15,7 +15,7 @@ on all three systems. The server and four HTTP slots live in static storage.
 | Platform | TLS implementation | Identity supplied by you |
 | --- | --- | --- |
 | Windows | Schannel, TLS 1.2 default or explicit TLS 1.3-only | Existing CurrentUser Microsoft Software KSP RSA signing key, DER leaf and optional DER intermediate |
-| macOS (tested on 27.2.1, Apple Silicon) | Secure Transport 1.2 by default; Network.framework for 1.3 | PKCS#12 file, imported into memory only |
+| macOS (tested on 27.2.1, Apple Silicon) | Secure Transport 1.2 by default; Network.framework for 1.3 | RSA PEM pair or PKCS#12 file, imported into memory only |
 | Linux | GnuTLS or OpenSSL 3, TLS 1.2 default or explicit TLS 1.3-only | PEM certificate chain and unencrypted PEM private key |
 
 The example defaults to TLS 1.2 for a common native-platform baseline. Select
@@ -93,7 +93,15 @@ Do not deploy this short-lived, self-signed test identity as a public service.
 
 ## macOS
 
-Use a PKCS#12 identity from your certificate tooling. The password comes from an
+Use the same two files as Linux: a leaf-first certificate chain and an
+unencrypted RSA PKCS#8 key (`BEGIN PRIVATE KEY`, not `BEGIN RSA PRIVATE KEY`).
+
+```sh
+./SC.sh build run BasicHttpsServer Debug -- --tls-version=1.3 \
+  --certificate=certificate.pem --private-key=private-key.pem
+```
+
+Alternatively use a PKCS#12 identity from your certificate tooling. The password comes from an
 environment variable rather than a command-line argument:
 
 ```sh
@@ -225,7 +233,7 @@ own temporary files. The Windows persisted key remains the operator's property.
 ## Limits And Maintenance
 
 Identity file storage is bounded: Windows 16 KiB per DER certificate, macOS 64 KiB
-PKCS#12, Linux 32 KiB PEM chain and 16 KiB PEM key. Oversized files fail instead
+PKCS#12, Linux/macOS 32 KiB PEM chain and 16 KiB PEM key (8 KiB decoded on macOS). Oversized files fail instead
 of being truncated. The library's own per-certificate limits still apply.
 There are no uploads, routing, certificate issuance/reload, HTTP/2 or proxy features.
 

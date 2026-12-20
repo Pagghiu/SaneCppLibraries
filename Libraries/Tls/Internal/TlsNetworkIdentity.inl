@@ -150,6 +150,30 @@ Result TlsNetworkIdentity::init(TlsNetworkRuntime& runtime, const TlsPkcs12Ident
 #endif
 }
 
+Result TlsNetworkIdentity::initPem(TlsNetworkRuntime& runtime, const TlsCertificateChain& input)
+{
+    if (isInitialized())
+        return Result::Error(TlsResultCategory, TlsNetworkError::NetworkIdentityAlreadyInitialized);
+    if (not runtime.isInitialized())
+        return Result::Error(TlsResultCategory, TlsNetworkError::NetworkIdentityRuntimeNotInitialized);
+
+    const void* identity = nullptr;
+    SC_TRY(importApplePem(runtime.securityLibrary, runtime.coreFoundationLibrary, input, identity, certificateChain));
+    const auto release = tlsNetworkFunction<void (*)(const void*)>(runtime.cfRelease);
+    const auto create  = tlsNetworkFunction<void* (*)(const void*, const void*)>(runtime.identityCreate);
+    networkIdentity    = create(identity, certificateChain);
+    release(identity);
+    if (not networkIdentity)
+    {
+        release(certificateChain);
+        certificateChain = nullptr;
+        return Result::Error(TlsResultCategory, TlsError::ApplePemIdentityInvalid);
+    }
+    ownerRuntime = &runtime;
+    ++runtime.activeIdentities;
+    return Result(true);
+}
+
 Result TlsNetworkIdentity::close()
 {
     SC_TRY((ownerRuntime != nullptr and ownerRuntime->isInitialized())

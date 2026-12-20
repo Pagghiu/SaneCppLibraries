@@ -1811,7 +1811,8 @@ static SC::Result expectLinuxHttpsTrustMatrix(SC::uint16_t basePort, SC::TlsBack
 
 #if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
 template <SC::TlsVersion FixedVersion>
-static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVersion required = FixedVersion)
+static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVersion required = FixedVersion,
+                                                  bool usePem = false)
 {
     using namespace SC;
     using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
@@ -1878,6 +1879,30 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVers
         options.tls.certificate.pemCertificateChain = {HttpsTestCertificate, sizeof(HttpsTestCertificate) - 1};
         options.tls.certificate.pemPrivateKey       = {HttpsTestPrivateKey, sizeof(HttpsTestPrivateKey) - 1};
 #endif
+#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+        if (usePem and (required == TlsVersion::Unknown or required == version))
+        {
+            TlsServerIdentity source;
+            source.certificate = {HttpsTestAppleCertificate, sizeof(HttpsTestAppleCertificate) - 1};
+            const auto reject  = [&](StringSpan key, TlsError expected) -> Result
+            {
+                source.privateKey = key.toCharSpan();
+                SC_TRY(options.tls.setIdentity(source));
+                const Result failed = server.start(loop, slots, "127.0.0.1", port, options);
+                SC_TRY(Result::Explicit(failed.isError(TlsResultCategory, expected) and not server.isStarted()));
+                return server.close();
+            };
+            SC_TRY(reject("-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----",
+                          TlsError::ApplePemKeyInvalid));
+            SC_TRY(
+                reject("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----", TlsError::ApplePemKeyInvalid));
+            SC_TRY(reject(HttpsTestWrongHostPrivateKey, TlsError::ApplePemIdentityInvalid));
+            source.privateKey = {HttpsTestPrivateKey, sizeof(HttpsTestPrivateKey) - 1};
+            SC_TRY(options.tls.setIdentity(source));
+        }
+#else
+        (void)usePem;
+#endif
         if (required != TlsVersion::Unknown and version != required)
         {
             SC_TRY(Result::Explicit(server.start(loop, slots, "127.0.0.1", port, options)
@@ -1900,6 +1925,9 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVers
 
 static SC::Result checkPortableHttpsServer(SC::uint16_t port)
 {
+#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+    SC_TRY(checkPortableHttpsServerVersion<SC::TlsVersion::Unknown>(port, SC::TlsVersion::Unknown, true));
+#endif
     SC_TRY(checkPortableHttpsServerVersion<SC::TlsVersion::Unknown>(port));
     return checkPortableHttpsServerVersion<SC::TlsVersion::TLS13>(port);
 }

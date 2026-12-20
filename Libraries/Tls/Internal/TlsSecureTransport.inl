@@ -124,10 +124,10 @@ static TlsError secureTransportHandshakeError(int32_t status, TlsError fallback)
 
 // Restrict the envelope before SecItemImport: keys can otherwise trigger passphrase UI.
 // Security.framework remains responsible for Base64/DER and certificate validation.
-static bool isCertificatePemSequence(Span<const char> certificates)
+template <size_t Begin, size_t End>
+static size_t countApplePemItems(Span<const char>  certificates, const char (&begin)[Begin], const char (&end)[End],
+                                 Span<const char>* body = nullptr)
 {
-    constexpr char begin[] = "-----BEGIN CERTIFICATE-----";
-    constexpr char end[]   = "-----END CERTIFICATE-----";
 
     size_t offset = 0;
     size_t count  = 0;
@@ -149,6 +149,7 @@ static bool isCertificatePemSequence(Span<const char> certificates)
             memcmp(certificates.data() + offset, begin, sizeof(begin) - 1) != 0)
             return false;
         offset += sizeof(begin) - 1;
+        const size_t start = offset;
         while (offset < certificates.sizeInBytes() and certificates[offset] != '-')
         {
             const char value = certificates[offset++];
@@ -160,11 +161,18 @@ static bool isCertificatePemSequence(Span<const char> certificates)
         if (certificates.sizeInBytes() - offset < sizeof(end) - 1 or
             memcmp(certificates.data() + offset, end, sizeof(end) - 1) != 0)
             return false;
+        if (body)
+            *body = {certificates.data() + start, offset - start};
         offset += sizeof(end) - 1;
         ++count;
         skipWhitespace();
     }
-    return count != 0;
+    return count;
+}
+
+static bool isCertificatePemSequence(Span<const char> certificates)
+{
+    return countApplePemItems(certificates, "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----") != 0;
 }
 
 template <typename Runtime>
@@ -237,6 +245,159 @@ static const TlsConnectionVTable SecureTransportConnectionVTable = {
     &TlsConnectionPrivate::closeSecureTransportNotify,
 };
 } // namespace
+
+// SecKeyCreateWithData expects PKCS#1. Accept only the unencrypted RSA
+// PrivateKeyInfo wrapper, version zero, with no trailing attributes.
+static bool appleRsaPayload(Span<const char> body, Span<unsigned char> storage, Span<const unsigned char>& payload)
+{
+    unsigned bits    = 0;
+    unsigned pending = 0;
+    unsigned padding = 0;
+    size_t   size    = 0;
+    for (char c : body)
+    {
+        if (c == ' ' or c == '\t' or c == '\n' or c == '\r')
+            continue;
+        if (c == '=')
+        {
+            if (++padding > 2)
+                return false;
+            continue;
+        }
+        if (padding)
+            return false;
+        const int value = c >= 'A' and c <= 'Z'   ? c - 'A'
+                          : c >= 'a' and c <= 'z' ? c - 'a' + 26
+                          : c >= '0' and c <= '9' ? c - '0' + 52
+                          : c == '+'              ? 62
+                          : c == '/'              ? 63
+                                                  : -1;
+        if (value < 0)
+            return false;
+        bits = (bits << 6) | static_cast<unsigned>(value);
+        pending += 6;
+        if (pending >= 8)
+        {
+            if (size == storage.sizeInBytes())
+                return false;
+            pending -= 8;
+            storage[size++] = static_cast<unsigned char>(bits >> pending);
+        }
+    }
+    if (pending != padding * 2 or (bits & ((1u << pending) - 1)) != 0)
+        return false;
+
+    size_t     offset = 0;
+    const auto unwrap = [&](unsigned char tag)
+    {
+        // RSA-2048 and larger keys use two length octets in both wrappers.
+        if (size - offset < 4 or storage[offset] != tag or storage[offset + 1] != 0x82)
+            return false;
+        const size_t length = static_cast<size_t>(storage[offset + 2]) * 256 + storage[offset + 3];
+        offset += 4;
+        return length >= 256 and length == size - offset;
+    };
+    static constexpr unsigned char rsa[] = {2, 1, 0, 0x30, 13, 6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 13, 1, 1, 1, 5, 0};
+    if (not unwrap(0x30) or size - offset < sizeof(rsa) or memcmp(storage.data() + offset, rsa, sizeof(rsa)) != 0)
+        return false;
+    offset += sizeof(rsa);
+    if (not unwrap(4))
+        return false;
+    payload = {storage.data() + offset, size - offset};
+    return unwrap(0x30);
+}
+
+Result importApplePem(void* security, void* foundation, const TlsCertificateChain& input, const void*& identity,
+                      const void*& chain)
+{
+    const auto count =
+        countApplePemItems(input.pemCertificateChain, "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----");
+    SC_TRY(checkTls(count != 0, TlsError::ApplePemCertificateInvalid));
+    Span<const char> body;
+    SC_TRY(checkTls(
+        countApplePemItems(input.pemPrivateKey, "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", &body) == 1,
+        TlsError::ApplePemKeyInvalid));
+
+    using CreateIdentity = const void* (*)(const void*, const void*, const void*);
+    using GetType        = unsigned long (*)(const void*);
+    using TypeID         = unsigned long (*)();
+    const auto create    = tlsFunction<CreateIdentity>(loadSymbol(security, "SecIdentityCreate"));
+    const auto import    = tlsFunction<SecurityItemImportFunction>(loadSymbol(security, "SecItemImport"));
+    using CreateKey      = const void* (*)(const void*, const void*, const void**);
+    const auto keyCreate = tlsFunction<CreateKey>(loadSymbol(security, "SecKeyCreateWithData"));
+    const auto dictionary =
+        tlsFunction<CoreFoundationDictionaryCreateFunction>(loadSymbol(foundation, "CFDictionaryCreate"));
+    const auto certType = tlsFunction<TypeID>(loadSymbol(security, "SecCertificateGetTypeID"));
+    const auto type     = tlsFunction<GetType>(loadSymbol(foundation, "CFGetTypeID"));
+    const auto data     = tlsFunction<CoreFoundationDataCreateFunction>(loadSymbol(foundation, "CFDataCreate"));
+    const auto release  = tlsFunction<CoreFoundationReleaseFunction>(loadSymbol(foundation, "CFRelease"));
+    const auto length   = tlsFunction<CoreFoundationArrayGetCountFunction>(loadSymbol(foundation, "CFArrayGetCount"));
+    const auto at = tlsFunction<CoreFoundationArrayGetValueFunction>(loadSymbol(foundation, "CFArrayGetValueAtIndex"));
+    SC_TRY(checkTls(create and import and keyCreate and dictionary and certType and type and data and release and
+                        length and at,
+                    TlsError::ApplePemSymbolsMissing));
+
+    // Restrict both PEM envelopes before asking Security to decode. A null
+    // keychain keeps the returned objects in memory; no passphrase UI is requested.
+    const auto decode = [&](Span<const char> pem, const void*& items) -> bool
+    {
+        const auto bytes =
+            data(nullptr, reinterpret_cast<const unsigned char*>(pem.data()), static_cast<long>(pem.sizeInBytes()));
+        if (not bytes)
+            return false;
+        uint32_t   format = SecurityFormatPEMSequence;
+        uint32_t   kind   = SecurityItemTypeAggregate;
+        const auto status = import(bytes, nullptr, &format, &kind, 0, nullptr, nullptr, &items);
+        release(bytes);
+        return status == 0 and items != nullptr;
+    };
+    const void* certificates = nullptr;
+    const auto  cleanup      = MakeDeferred(
+        [&]
+        {
+            if (certificates)
+                release(certificates);
+        });
+    SC_TRY(
+        checkTls(decode(input.pemCertificateChain, certificates) and length(certificates) == static_cast<long>(count),
+                 TlsError::ApplePemCertificateInvalid));
+    for (long i = 0; i < length(certificates); ++i)
+    {
+        SC_TRY(checkTls(type(at(certificates, i)) == certType(), TlsError::ApplePemCertificateInvalid));
+    }
+    const auto attribute = [&](const char* name) -> const void*
+    {
+        const auto symbol = loadSymbol(security, name);
+        return symbol ? *static_cast<const void* const*>(symbol) : nullptr;
+    };
+    const void* names[]  = {attribute("kSecAttrKeyType"), attribute("kSecAttrKeyClass")};
+    const void* values[] = {attribute("kSecAttrKeyTypeRSA"), attribute("kSecAttrKeyClassPrivate")};
+    SC_TRY(checkTls(names[0] and names[1] and values[0] and values[1], TlsError::ApplePemSymbolsMissing));
+    const auto attributes = dictionary(nullptr, names, values, 2, nullptr, nullptr);
+    SC_TRY(checkTls(attributes != nullptr, TlsError::ApplePemKeyInvalid));
+    const auto    releaseAttributes = MakeDeferred([&] { release(attributes); });
+    unsigned char storage[8192];
+    const auto    wipe = MakeDeferred(
+        [&]
+        {
+            volatile unsigned char* bytes = storage;
+            for (size_t i = 0; i < sizeof(storage); ++i)
+                bytes[i] = 0;
+        });
+    Span<const unsigned char> payload;
+    SC_TRY(checkTls(appleRsaPayload(body, storage, payload), TlsError::ApplePemKeyInvalid));
+    const auto der = data(nullptr, payload.data(), static_cast<long>(payload.sizeInBytes()));
+    SC_TRY(checkTls(der != nullptr, TlsError::ApplePemKeyInvalid));
+    const auto key = keyCreate(der, attributes, nullptr);
+    release(der);
+    SC_TRY(checkTls(key != nullptr, TlsError::ApplePemKeyInvalid));
+    identity = create(nullptr, at(certificates, 0), key);
+    release(key);
+    SC_TRY(checkTls(identity != nullptr, TlsError::ApplePemIdentityInvalid));
+    chain        = certificates;
+    certificates = nullptr;
+    return Result(true);
+}
 
 Result TlsBackend::Internal::loadSecureTransportRuntime()
 {
@@ -635,7 +796,12 @@ Result TlsConnectionPrivate::startSecureTransportServer(const TlsServerOptions& 
                     TlsError::ConnectionSecureTransportMinimumTLSVersionNotSupported));
     SC_TRY(checkTls(options.maximumVersion == TlsVersion::Unknown or options.maximumVersion == TlsVersion::TLS12,
                     TlsError::ConnectionSecureTransportMaximumTLSVersionNotSupported));
-    SC_TRY(checkTls(not options.pkcs12Identity.data.empty(), TlsError::ConnectionSecureTransportPKCS12IdentityEmpty));
+    const bool pem =
+        not options.certificate.pemCertificateChain.empty() or not options.certificate.pemPrivateKey.empty();
+    SC_TRY(checkTls(pem or not options.pkcs12Identity.data.empty(),
+                    TlsError::ConnectionSecureTransportPKCS12IdentityEmpty));
+    SC_TRY(checkTls(not pem or (options.pkcs12Identity.data.empty() and options.pkcs12Identity.password.isEmpty()),
+                    TlsError::ServerIdentityInvalid));
     SC_TRY(checkTls(options.pkcs12Identity.password.getEncoding() != StringEncoding::Utf16,
                     TlsError::ConnectionSecureTransportPKCS12PasswordNotUTF16));
     SC_TRY(checkTls(options.alpnProtocols.empty(), TlsError::ConnectionSecureTransportServerALPNNotImplementedYet));
@@ -649,90 +815,111 @@ Result TlsConnectionPrivate::startSecureTransportServer(const TlsServerOptions& 
     SC_TRY(checkTls(symbols.pSecurityImportToMemoryOnly != nullptr and symbols.pCoreFoundationBooleanTrue != nullptr,
                     TlsError::ConnectionSecureTransportMemoryPKCS12ImportUnavailable));
 
-    const long identityLength = static_cast<long>(options.pkcs12Identity.data.sizeInBytes());
-    SC_TRY(checkTls(static_cast<size_t>(identityLength) == options.pkcs12Identity.data.sizeInBytes(),
-                    TlsError::ConnectionSecureTransportPKCS12IdentityTooLarge));
-    const long passwordLength = static_cast<long>(options.pkcs12Identity.password.sizeInBytes());
-    SC_TRY(checkTls(static_cast<size_t>(passwordLength) == options.pkcs12Identity.password.sizeInBytes(),
-                    TlsError::ConnectionSecureTransportPKCS12PasswordTooLarge));
-
-    const auto dataCreate   = tlsFunction<CoreFoundationDataCreateFunction>(symbols.pCoreFoundationDataCreate);
-    const auto stringCreate = tlsFunction<CoreFoundationStringCreateFunction>(symbols.pCoreFoundationStringCreate);
-    const auto dictionaryCreate =
-        tlsFunction<CoreFoundationDictionaryCreateFunction>(symbols.pCoreFoundationDictionaryCreate);
     const auto arrayCreate =
         tlsFunction<CoreFoundationArrayCreateMutableFunction>(symbols.pCoreFoundationArrayCreateMutable);
     const auto arrayAppend =
         tlsFunction<CoreFoundationArrayAppendValueFunction>(symbols.pCoreFoundationArrayAppendValue);
     const auto arrayCount = tlsFunction<CoreFoundationArrayGetCountFunction>(symbols.pCoreFoundationArrayGetCount);
     const auto arrayValue = tlsFunction<CoreFoundationArrayGetValueFunction>(symbols.pCoreFoundationArrayGetValue);
-    const auto dictionaryValue =
-        tlsFunction<CoreFoundationDictionaryGetValueFunction>(symbols.pCoreFoundationDictionaryGetValue);
-    const auto pkcs12Import = tlsFunction<SecurityPkcs12ImportFunction>(symbols.pSecurityPkcs12Import);
     const auto setCertificate =
         tlsFunction<SecureTransportSetCertificateFunction>(symbols.pSecureTransportSetCertificate);
     const auto release = tlsFunction<CoreFoundationReleaseFunction>(symbols.pCoreFoundationRelease);
 
-    const void* identityData =
-        symbols.failsForTest(7)
-            ? nullptr
-            : dataCreate(nullptr, reinterpret_cast<const unsigned char*>(options.pkcs12Identity.data.data()),
-                         identityLength);
-    SC_TRY(checkTls(identityData != nullptr, TlsError::ConnectionSecureTransportPKCS12DataAllocationFailed));
-
-    static constexpr unsigned char EmptyPassword[] = "";
-    const unsigned char*           passwordBytes =
-        options.pkcs12Identity.password.isEmpty()
-                      ? EmptyPassword
-                      : reinterpret_cast<const unsigned char*>(options.pkcs12Identity.password.bytesWithoutTerminator());
-    const void* passwordString =
-        stringCreate(nullptr, passwordBytes, passwordLength, CoreFoundationStringEncodingUTF8, false);
-    if (passwordString == nullptr)
+    const void* importedItems    = nullptr;
+    const void* identity         = nullptr;
+    const void* certificateChain = nullptr;
+    if (pem)
     {
-        release(identityData);
-        return Result::Error(TlsResultCategory, TlsError::ConnectionSecureTransportPKCS12PasswordAllocationFailed);
+        SC_TRY(importApplePem(symbols.primaryLibrary, symbols.secondaryLibrary, options.certificate, identity,
+                              certificateChain));
     }
-
-    const void* keys[]   = {symbols.pSecurityImportPassphrase, symbols.pSecurityImportToMemoryOnly};
-    const void* values[] = {passwordString, symbols.pCoreFoundationBooleanTrue};
-    const void* importOptions =
-        dictionaryCreate(nullptr, keys, values, 2, symbols.pCoreFoundationDictionaryKeyCallbacks,
-                         symbols.pCoreFoundationDictionaryValueCallbacks);
-    if (importOptions == nullptr)
+    else
     {
+        const long identityLength = static_cast<long>(options.pkcs12Identity.data.sizeInBytes());
+        SC_TRY(checkTls(static_cast<size_t>(identityLength) == options.pkcs12Identity.data.sizeInBytes(),
+                        TlsError::ConnectionSecureTransportPKCS12IdentityTooLarge));
+        const long passwordLength = static_cast<long>(options.pkcs12Identity.password.sizeInBytes());
+        SC_TRY(checkTls(static_cast<size_t>(passwordLength) == options.pkcs12Identity.password.sizeInBytes(),
+                        TlsError::ConnectionSecureTransportPKCS12PasswordTooLarge));
+
+        const auto dataCreate   = tlsFunction<CoreFoundationDataCreateFunction>(symbols.pCoreFoundationDataCreate);
+        const auto stringCreate = tlsFunction<CoreFoundationStringCreateFunction>(symbols.pCoreFoundationStringCreate);
+        const auto dictionaryCreate =
+            tlsFunction<CoreFoundationDictionaryCreateFunction>(symbols.pCoreFoundationDictionaryCreate);
+        const auto dictionaryValue =
+            tlsFunction<CoreFoundationDictionaryGetValueFunction>(symbols.pCoreFoundationDictionaryGetValue);
+        const auto  pkcs12Import = tlsFunction<SecurityPkcs12ImportFunction>(symbols.pSecurityPkcs12Import);
+        const void* identityData =
+            symbols.failsForTest(7)
+                ? nullptr
+                : dataCreate(nullptr, reinterpret_cast<const unsigned char*>(options.pkcs12Identity.data.data()),
+                             identityLength);
+        SC_TRY(checkTls(identityData != nullptr, TlsError::ConnectionSecureTransportPKCS12DataAllocationFailed));
+
+        static constexpr unsigned char EmptyPassword[] = "";
+        const unsigned char*           passwordBytes =
+            options.pkcs12Identity.password.isEmpty()
+                          ? EmptyPassword
+                          : reinterpret_cast<const unsigned char*>(options.pkcs12Identity.password.bytesWithoutTerminator());
+        const void* passwordString =
+            stringCreate(nullptr, passwordBytes, passwordLength, CoreFoundationStringEncodingUTF8, false);
+        if (passwordString == nullptr)
+        {
+            release(identityData);
+            return Result::Error(TlsResultCategory, TlsError::ConnectionSecureTransportPKCS12PasswordAllocationFailed);
+        }
+
+        const void* keys[]   = {symbols.pSecurityImportPassphrase, symbols.pSecurityImportToMemoryOnly};
+        const void* values[] = {passwordString, symbols.pCoreFoundationBooleanTrue};
+        const void* importOptions =
+            dictionaryCreate(nullptr, keys, values, 2, symbols.pCoreFoundationDictionaryKeyCallbacks,
+                             symbols.pCoreFoundationDictionaryValueCallbacks);
+        if (importOptions == nullptr)
+        {
+            release(passwordString);
+            release(identityData);
+            return Result::Error(TlsResultCategory, TlsError::ConnectionSecureTransportPKCS12OptionsAllocationFailed);
+        }
+
+        const int32_t importStatus = pkcs12Import(identityData, importOptions, &importedItems);
+        release(importOptions);
         release(passwordString);
         release(identityData);
-        return Result::Error(TlsResultCategory, TlsError::ConnectionSecureTransportPKCS12OptionsAllocationFailed);
-    }
+        if (importStatus != SecureTransportNoErr or importedItems == nullptr or arrayCount(importedItems) == 0)
+        {
+            if (importedItems != nullptr)
+            {
+                release(importedItems);
+            }
+            return Result::Error(TlsResultCategory, TlsError::ConnectionSecureTransportPKCS12IdentityImportFailed);
+        }
 
-    const void*   importedItems = nullptr;
-    const int32_t importStatus  = pkcs12Import(identityData, importOptions, &importedItems);
-    release(importOptions);
-    release(passwordString);
-    release(identityData);
-    if (importStatus != SecureTransportNoErr or importedItems == nullptr or arrayCount(importedItems) == 0)
-    {
-        if (importedItems != nullptr)
+        const void* importedItem = arrayValue(importedItems, 0);
+        identity                 = dictionaryValue(importedItem, symbols.pSecurityImportIdentity);
+        if (identity == nullptr)
         {
             release(importedItems);
+            return Result::Error(TlsResultCategory, TlsError::ConnectionSecureTransportPKCS12IdentityHasNoPrivateKey);
         }
-        return Result::Error(TlsResultCategory, TlsError::ConnectionSecureTransportPKCS12IdentityImportFailed);
-    }
 
-    const void* importedItem = arrayValue(importedItems, 0);
-    const void* identity     = dictionaryValue(importedItem, symbols.pSecurityImportIdentity);
-    if (identity == nullptr)
-    {
-        release(importedItems);
-        return Result::Error(TlsResultCategory, TlsError::ConnectionSecureTransportPKCS12IdentityHasNoPrivateKey);
+        certificateChain = dictionaryValue(importedItem, symbols.pSecurityImportCertificateChain);
     }
-
-    const void* certificateChain = dictionaryValue(importedItem, symbols.pSecurityImportCertificateChain);
-    const long  certificateCount = certificateChain == nullptr ? 0 : arrayCount(certificateChain);
-    void*       certificates     = arrayCreate(nullptr, certificateCount, symbols.pCoreFoundationArrayCallbacks);
+    const auto releaseItems = MakeDeferred(
+        [&]
+        {
+            if (pem)
+            {
+                release(identity);
+                release(certificateChain);
+            }
+            else
+                release(importedItems);
+        });
+    const long certificateCount = certificateChain == nullptr ? 0 : arrayCount(certificateChain);
+    void*      certificates     = arrayCreate(nullptr, certificateCount, symbols.pCoreFoundationArrayCallbacks);
     if (certificates == nullptr)
     {
-        release(importedItems);
+
         return Result::Error(TlsResultCategory, TlsError::ConnectionSecureTransportCertificateArrayAllocationFailed);
     }
     arrayAppend(certificates, identity);
@@ -740,7 +927,6 @@ Result TlsConnectionPrivate::startSecureTransportServer(const TlsServerOptions& 
     {
         arrayAppend(certificates, arrayValue(certificateChain, idx));
     }
-    release(importedItems);
 
     const Result created = createSecureTransportContext(true);
     if (not created)

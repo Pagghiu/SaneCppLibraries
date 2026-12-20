@@ -47,7 +47,7 @@ repository root:
 ./SC.sh build run BasicHttpsServer Debug -- --help
 @endcode
 
-Use `SC.bat` on Windows. Supply PEM files on Linux, a PKCS#12 file on macOS, or a DER certificate and existing CNG key
+Use `SC.bat` on Windows. Supply PEM files on Linux or macOS, a PKCS#12 file on macOS, or a DER certificate and existing CNG key
 name on Windows. The server returns `Hello over HTTPS` and stops naturally after `--seconds` (30 by default).
 The [example README](../../Examples/BasicHttpsServer/README.md) contains exact platform commands and verified-client
 instructions. No CA needs to be installed globally for the example.
@@ -103,7 +103,7 @@ the same on every platform. Keep the referenced buffers alive through shutdown.
 
 | Configuration | Set these identity fields |
 |---------------|---------------------------|
-| PEM files (Linux) | `certificate`, `privateKey` |
+| PEM files (Linux and macOS) | `certificate` (leaf first), `privateKey` (unencrypted RSA PKCS#8) |
 | PKCS#12 (macOS) | `pkcs12`, optional `password` |
 | Provisioned key (Windows) | DER `certificate`, UTF-16 `keyName`, optional DER `intermediates` |
 
@@ -252,7 +252,7 @@ Attaching Https to an `HttpAsyncClient` does not disable plain HTTP. `http://` c
 | Platform | HTTPS client | HTTPS server | Default TLS backend |
 |----------|--------------|--------------|---------------------|
 | Windows | Yes; system trust | Yes; caller-provisioned CurrentUser key | OS Schannel, TLS 1.2 by default, explicit 1.3 |
-| macOS | Yes; system or custom trust | Yes; memory-only PKCS#12 identity | Secure Transport 1.2 or explicit Network.framework 1.3 |
+| macOS | Yes; system or custom trust | Yes; memory-only RSA PEM or PKCS#12 | Secure Transport 1.2 or explicit Network.framework 1.3 |
 | Linux | Yes | Yes | GnuTLS or OpenSSL 3, TLS 1.2/1.3 |
 
 HTTPS uses full-session TLS close only after an exchange that will not reuse the connection. This drains accepted
@@ -270,7 +270,7 @@ In plain terms:
 
 - You can make verified HTTP/1.1 HTTPS requests on all three desktop platforms.
 - You can create a basic HTTP/1.1 HTTPS server on Windows, macOS, and Linux.
-- Windows servers borrow one caller-provisioned CNG key; macOS servers load one PKCS#12 identity. Both default to TLS 1.2.
+- Windows servers borrow one caller-provisioned CNG key; macOS servers load one RSA PEM or PKCS#12 identity. Both default to TLS 1.2.
 - Linux servers use PEM identities and can also enable ALPN, mutual TLS, and TLS 1.3.
 - Linux needs an accepted GnuTLS or OpenSSL 3 shared library at runtime; setup returns an error when neither is present.
 
@@ -281,7 +281,7 @@ starts. Calling `setOptions()` while attached stages policy for the next `init()
 the validated snapshot.
 
 The Windows branch requires an already provisioned RSA signing key of at least 2048 bits, accessible without UI in
-the current user's loaded profile. `keyNameUtf16` is a null-terminated UTF-16 span; `intermediateDerSpans` is a
+the current user's loaded profile. `identity.keyName` is a null-terminated UTF-16 span; `identity.intermediates` is a
 read-only span of DER certificate spans. Do not combine this identity with PEM or PKCS#12 fields on Schannel.
 The other branches supply only the identity format used by that native/runtime provider.
 

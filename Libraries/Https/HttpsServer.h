@@ -207,7 +207,17 @@ struct HttpsServer
                 options.backend.minimumVersion != options.tls.minimumVersion)
                 return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
             SC_TRY(runtime.init());
-            SC_TRY(identity.init(runtime, options.tls.pkcs12Identity));
+            const auto& chain = options.tls.certificate;
+            if (not chain.pemCertificateChain.empty() or not chain.pemPrivateKey.empty())
+            {
+                if (not options.tls.pkcs12Identity.data.empty() or not options.tls.pkcs12Identity.password.isEmpty())
+                    return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
+                SC_TRY(identity.initPem(runtime, chain));
+            }
+            else
+            {
+                SC_TRY(identity.init(runtime, options.tls.pkcs12Identity));
+            }
             for (; initialized < Capacity; ++initialized)
             {
                 const size_t i = initialized;
@@ -222,6 +232,7 @@ struct HttpsServer
             policy.handshakeTimeout   = options.handshakeTimeout;
             policy.tls                = options.tls;
             policy.tls.pkcs12Identity = {};
+            policy.tls.certificate    = {};
             adapter.setOptions(policy);
             return adapter.init(http, listener, mappings);
         }

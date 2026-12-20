@@ -528,4 +528,8 @@ SC_TLS_ERROR(594, NetworkStorageInUse, "Network transport storage is already cla
 SC_TLS_ERROR(595, NetworkInvalidStorage, "Network transport requires distinct slots, eight events and usable stream queues")
 SC_TLS_ERROR(596, NetworkInvalidBindAddress, "Network listener requires a numeric IPv4 or IPv6 address")
 SC_TLS_ERROR(597, ServerIdentityInvalid, "Expected exactly one complete server identity")
+SC_TLS_ERROR(598, ApplePemSymbolsMissing, "Security framework PEM identity APIs unavailable")
+SC_TLS_ERROR(599, ApplePemCertificateInvalid, "Expected a leaf-first PEM certificate chain")
+SC_TLS_ERROR(600, ApplePemKeyInvalid, "Expected one unencrypted PKCS#8 PEM private key")
+SC_TLS_ERROR(601, ApplePemIdentityInvalid, "Cannot pair the leaf certificate with the private key")
 // clang-format on

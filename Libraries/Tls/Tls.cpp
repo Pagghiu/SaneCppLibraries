@@ -9,6 +9,9 @@
 #include "../Common/PlacementNew.h"
 #include "Internal/TlsCheck.h"
 #include "Internal/TlsTestHooks.h"
+#if SC_PLATFORM_APPLE
+#include "Internal/TlsApplePem.h"
+#endif
 
 #include <errno.h>
 #include <string.h>

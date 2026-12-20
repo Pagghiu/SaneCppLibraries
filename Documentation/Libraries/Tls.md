@@ -102,7 +102,7 @@ Choose the server identity for the selected backend:
 | Backend | Identity |
 |---------|----------|
 | Schannel | DER leaf/intermediates and the name of an existing CurrentUser software-KSP RSA signing key |
-| Secure Transport | PKCS#12 bytes and password |
+| Secure Transport / Network.framework | RSA PEM pair or PKCS#12 bytes and password |
 | GnuTLS / OpenSSL 3 | PEM certificate chain and unencrypted private key |
 
 PEM private keys must be unencrypted, for both servers and client identities. Password-protected PEM keys return
@@ -113,6 +113,11 @@ SC::TlsServerIdentity identity;
 identity.certificate = certificatePem;
 identity.privateKey  = privateKeyPem;
 @endcode
+
+For the same files on macOS and Linux, use a leaf-first PEM certificate chain
+and an unencrypted RSA PKCS#8 key (`BEGIN PRIVATE KEY`). The Apple path
+accepts the version-zero RSA wrapper without optional attributes, up to 8 KiB
+decoded. It does not import the key into a Keychain.
 
 For PKCS#12 set `pkcs12` and optionally `password` instead. For a provisioned key set
 `certificate` (DER leaf), `keyName` (null-terminated UTF-16), and optionally `intermediates`
@@ -209,7 +214,7 @@ DNS, or understand HTTP.
 | Platform | Client | Server | `Auto` backend | TLS versions |
 |----------|--------|--------|----------------|--------------|
 | Windows | Yes | Yes; caller-provisioned CurrentUser key | OS Schannel | TLS 1.2 by default, explicit 1.3 |
-| macOS | Yes | Yes; memory-only PKCS#12 import | OS Secure Transport | TLS 1.2; separate Network.framework transport for 1.3 |
+| macOS | Yes | Yes; memory-only RSA PEM or PKCS#12 | OS Secure Transport | TLS 1.2; separate Network.framework transport for 1.3 |
 | Linux | Yes | Yes | GnuTLS, then OpenSSL 3 | TLS 1.2 and 1.3 |
 
 Use explicit full-session close when no further peer data is needed.
@@ -272,7 +277,7 @@ SC::TlsNetworkIdentity identity;
 SC::TlsNetworkEvent events[16];
 SC::TlsNetworkConnection* slots[] = {&first, &second};
 SC::TlsNetworkListener listener;
-SC_TRY(identity.init(runtime, pkcs12));
+SC_TRY(identity.initPem(runtime, {certificatePem, privateKeyPem}));
 SC_TRY(listener.init(runtime, loop, slots, events));
 SC::TlsServerOptions policy;
 policy.minimumVersion = SC::TlsVersion::TLS13;
@@ -341,7 +346,7 @@ The macOS Draft covers Apple Silicon on macOS 27.2.1 only.
 Linux validation includes Ubuntu 24 ARM64 with GnuTLS 3.8.3 and OpenSSL 3.0.13.
 See [the Draft policy](@ref tls_https_draft_policy) for tested scope and explicitly deferred work.
 
-Schannel accepts one borrowed CNG identity; Secure Transport accepts one PKCS#12 identity. Neither native adapter
+Schannel accepts one borrowed CNG identity; Secure Transport accepts one RSA PEM or PKCS#12 identity. Neither native adapter
 implements server ALPN. Explicit Secure Transport server initialization fails when the memory-only import API is
 missing; it never falls back to a persistent keychain import. The implementation also has an explicit OpenSSL 3
 compatibility path on macOS, but requiring those dylibs is outside the native-only Draft support claim.

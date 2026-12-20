@@ -24,6 +24,7 @@ struct SC_TLS_EXPORT TlsNetworkIdentity
     TlsNetworkIdentity& operator=(TlsNetworkIdentity&&)      = delete;
 
     [[nodiscard]] Result init(TlsNetworkRuntime& runtime, const TlsPkcs12Identity& identity);
+    [[nodiscard]] Result initPem(TlsNetworkRuntime& runtime, const TlsCertificateChain& identity);
     [[nodiscard]] Result close();
 
     [[nodiscard]] bool isInitialized() const { return networkIdentity != nullptr; }
