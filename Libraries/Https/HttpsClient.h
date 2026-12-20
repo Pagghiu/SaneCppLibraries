@@ -43,7 +43,7 @@ struct HttpsClient : private HttpAsyncClient
     HttpsClient& operator=(const HttpsClient&) = delete;
     ~HttpsClient() { (void)close(); }
 
-    [[nodiscard]] Result init(AsyncEventLoop& loop, HttpConnectionBase& connection, const Options& options)
+    [[nodiscard]] Result init(AsyncEventLoop& loop, HttpConnectionBase& httpStorage, const Options& options)
     {
         if (eventLoop or options.backend == TlsBackendKind::None)
             return invalid();
@@ -57,7 +57,7 @@ struct HttpsClient : private HttpAsyncClient
         if (network)
             return invalid();
 #endif
-        SC_TRY(HttpAsyncClient::init(connection));
+        SC_TRY(HttpAsyncClient::init(httpStorage));
         eventLoop = &loop;
         Result result(true);
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)
@@ -65,7 +65,7 @@ struct HttpsClient : private HttpAsyncClient
         if (network)
         {
             placementNew(storage.network);
-            result = storage.network.init(*this, loop, connection, options);
+            result = storage.network.init(*this, loop, httpStorage, options);
         }
         else
 #endif
