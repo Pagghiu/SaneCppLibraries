@@ -124,55 +124,9 @@ static TlsError secureTransportHandshakeError(int32_t status, TlsError fallback)
 
 // Restrict the envelope before SecItemImport: keys can otherwise trigger passphrase UI.
 // Security.framework remains responsible for Base64/DER and certificate validation.
-template <size_t Begin, size_t End>
-static size_t countApplePemItems(Span<const char>  certificates, const char (&begin)[Begin], const char (&end)[End],
-                                 Span<const char>* body = nullptr)
-{
-
-    size_t offset = 0;
-    size_t count  = 0;
-
-    auto skipWhitespace = [&]
-    {
-        while (offset < certificates.sizeInBytes())
-        {
-            const char value = certificates[offset];
-            if (value != ' ' and value != '\t' and value != '\r' and value != '\n')
-                break;
-            ++offset;
-        }
-    };
-    skipWhitespace();
-    while (offset < certificates.sizeInBytes())
-    {
-        if (certificates.sizeInBytes() - offset < sizeof(begin) - 1 or
-            memcmp(certificates.data() + offset, begin, sizeof(begin) - 1) != 0)
-            return false;
-        offset += sizeof(begin) - 1;
-        const size_t start = offset;
-        while (offset < certificates.sizeInBytes() and certificates[offset] != '-')
-        {
-            const char value = certificates[offset++];
-            if (not((value >= 'A' and value <= 'Z') or (value >= 'a' and value <= 'z') or
-                    (value >= '0' and value <= '9') or value == '+' or value == '/' or value == '=' or value == ' ' or
-                    value == '\t' or value == '\r' or value == '\n'))
-                return false;
-        }
-        if (certificates.sizeInBytes() - offset < sizeof(end) - 1 or
-            memcmp(certificates.data() + offset, end, sizeof(end) - 1) != 0)
-            return false;
-        if (body)
-            *body = {certificates.data() + start, offset - start};
-        offset += sizeof(end) - 1;
-        ++count;
-        skipWhitespace();
-    }
-    return count;
-}
-
 static bool isCertificatePemSequence(Span<const char> certificates)
 {
-    return countApplePemItems(certificates, "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----") != 0;
+    return countTlsPemItems(certificates, "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----") != 0;
 }
 
 template <typename Runtime>
@@ -246,77 +200,16 @@ static const TlsConnectionVTable SecureTransportConnectionVTable = {
 };
 } // namespace
 
-// SecKeyCreateWithData expects PKCS#1. Accept only the unencrypted RSA
-// PrivateKeyInfo wrapper, version zero, with no trailing attributes.
-static bool appleRsaPayload(Span<const char> body, Span<unsigned char> storage, Span<const unsigned char>& payload)
-{
-    unsigned bits    = 0;
-    unsigned pending = 0;
-    unsigned padding = 0;
-    size_t   size    = 0;
-    for (char c : body)
-    {
-        if (c == ' ' or c == '\t' or c == '\n' or c == '\r')
-            continue;
-        if (c == '=')
-        {
-            if (++padding > 2)
-                return false;
-            continue;
-        }
-        if (padding)
-            return false;
-        const int value = c >= 'A' and c <= 'Z'   ? c - 'A'
-                          : c >= 'a' and c <= 'z' ? c - 'a' + 26
-                          : c >= '0' and c <= '9' ? c - '0' + 52
-                          : c == '+'              ? 62
-                          : c == '/'              ? 63
-                                                  : -1;
-        if (value < 0)
-            return false;
-        bits = (bits << 6) | static_cast<unsigned>(value);
-        pending += 6;
-        if (pending >= 8)
-        {
-            if (size == storage.sizeInBytes())
-                return false;
-            pending -= 8;
-            storage[size++] = static_cast<unsigned char>(bits >> pending);
-        }
-    }
-    if (pending != padding * 2 or (bits & ((1u << pending) - 1)) != 0)
-        return false;
-
-    size_t     offset = 0;
-    const auto unwrap = [&](unsigned char tag)
-    {
-        // RSA-2048 and larger keys use two length octets in both wrappers.
-        if (size - offset < 4 or storage[offset] != tag or storage[offset + 1] != 0x82)
-            return false;
-        const size_t length = static_cast<size_t>(storage[offset + 2]) * 256 + storage[offset + 3];
-        offset += 4;
-        return length >= 256 and length == size - offset;
-    };
-    static constexpr unsigned char rsa[] = {2, 1, 0, 0x30, 13, 6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 13, 1, 1, 1, 5, 0};
-    if (not unwrap(0x30) or size - offset < sizeof(rsa) or memcmp(storage.data() + offset, rsa, sizeof(rsa)) != 0)
-        return false;
-    offset += sizeof(rsa);
-    if (not unwrap(4))
-        return false;
-    payload = {storage.data() + offset, size - offset};
-    return unwrap(0x30);
-}
-
 Result importApplePem(void* security, void* foundation, const TlsCertificateChain& input, const void*& identity,
                       const void*& chain)
 {
     const auto count =
-        countApplePemItems(input.pemCertificateChain, "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----");
+        countTlsPemItems(input.pemCertificateChain, "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----");
     SC_TRY(checkTls(count != 0, TlsError::ApplePemCertificateInvalid));
     Span<const char> body;
-    SC_TRY(checkTls(
-        countApplePemItems(input.pemPrivateKey, "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", &body) == 1,
-        TlsError::ApplePemKeyInvalid));
+    SC_TRY(checkTls(countTlsPemItems(input.pemPrivateKey, "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----",
+                                     {&body, 1}) == 1,
+                    TlsError::ApplePemKeyInvalid));
 
     using CreateIdentity = const void* (*)(const void*, const void*, const void*);
     using GetType        = unsigned long (*)(const void*);
@@ -385,7 +278,8 @@ Result importApplePem(void* security, void* foundation, const TlsCertificateChai
                 bytes[i] = 0;
         });
     Span<const unsigned char> payload;
-    SC_TRY(checkTls(appleRsaPayload(body, storage, payload), TlsError::ApplePemKeyInvalid));
+    size_t                    keySize = 0;
+    SC_TRY(checkTls(decodeTlsRsaKey(body, storage, keySize, payload), TlsError::ApplePemKeyInvalid));
     const auto der = data(nullptr, payload.data(), static_cast<long>(payload.sizeInBytes()));
     SC_TRY(checkTls(der != nullptr, TlsError::ApplePemKeyInvalid));
     const auto key = keyCreate(der, attributes, nullptr);

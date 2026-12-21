@@ -97,7 +97,70 @@ during asynchronous work reach `onError`. Tls does not grow hidden storage or we
 
 # Accept a TLS client
 
-Choose the server identity for the selected backend:
+## Prepare the same PEM files
+
+For a leaf-first certificate chain and an unencrypted RSA PKCS#8 private key,
+use the same configuration on every host:
+
+@code{.cpp}
+SC::TlsServerCredentials credentials;
+SC::TlsProvisionReport outcome;
+SC::TlsProvisionOptions provision;
+provision.name        = "MyApplication.Server.v1";
+provision.persistence = SC::TlsPersistence::ExistingOnly;
+provision.report      = &outcome; // optional
+
+SC_TRY(credentials.provision(certificatePem, privateKeyPem, provision));
+SC::TlsServerOptions options;
+SC_TRY(options.setIdentity(credentials));
+@endcode
+
+| Policy | Linux and macOS | Windows (experimental) |
+|--------|-----------------|------------------------|
+| MemoryOnly (default, omit name) | Borrow PEM | Unsupported |
+| ExistingOnly | Borrow PEM | Require a matching named key |
+| AllowIfRequired | Borrow PEM | Same as ExistingOnly for now; no creation |
+
+On Windows the application must already own the matching non-exportable,
+signing-only RSA key (at least 2048 bits) in the CurrentUser Microsoft Software
+Key Storage Provider. `ExistingOnly` was tested with Schannel on Windows 11
+ARM64, including reuse after a process restart and after server shutdown.
+The application controls enrollment, rotation and retirement. SC never
+creates or deletes the named key during TLS provisioning. For a separate,
+explicit import step see [WindowsPemProvision](../../Examples/WindowsPemProvision/README.md).
+
+Check the result even when the report says VerifiedReuse. The report separates
+the primary error from a failure to release temporary resources. On Linux and
+macOS, provisioning borrows the buffers; the backend checks the pair at startup.
+Keep the buffers and credentials alive and unchanged through shutdown. Discard
+all option copies, including staged HTTPS options, before closing credentials.
+
+## Check a Windows enrollment record
+
+If your application journals enrollment, hold its cross-process lock and
+check the account, provider, policy and attempt ID against trusted configuration.
+Pass the **completed record's** exact ASCII key name and 32-byte SHA-256
+fingerprint of the leaf DER, not values calculated from the incoming files:
+
+@code{.cpp}
+SC::TlsProvisionBinding binding;
+if (recordIsComplete)
+{
+    binding.name       = recordedName;
+    binding.leafSha256 = recordedLeafSha256;
+}
+provision.binding = &binding;
+SC_TRY(credentials.provision(certificatePem, privateKeyPem, provision));
+@endcode
+
+Use this in place of the earlier provision call. On Windows, an empty or
+mismatched binding stops both named policies before lookup. A null pointer
+means direct reuse without this check, **not** a missing record. Linux and
+macOS do not look up named keys. SC does not store or lock the journal.
+
+## Use a backend-specific identity
+
+Alternatively, choose a raw identity for the selected backend:
 
 | Backend | Identity |
 |---------|----------|

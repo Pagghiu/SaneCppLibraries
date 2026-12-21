@@ -23,6 +23,9 @@
 
 #if SC_PLATFORM_WINDOWS
 #include "TlsTestBorrowedIdentity.h"
+#if SC_TLS_ENABLE_TEST_HOOKS
+#include "TlsTestProvisionJournal.h"
+#endif
 #include "TlsTestSchannelKeys.h"
 #include <schannel.h>
 #endif
@@ -2935,6 +2938,397 @@ struct SC::TlsTest : public SC::TestCase
 
     TlsTest(SC::TestReport& report) : TestCase(report, "TlsTest")
     {
+#if SC_PLATFORM_WINDOWS && SC_TLS_ENABLE_TEST_HOOKS
+        if (test_section("inspect PEM trial journal", Execute::OnlyExplicit))
+        {
+            PortableTrialIdentity fixture;
+            SC_TEST_EXPECT(fixture.load(report, LocalhostIdentity.pemPrivateKey));
+            SC_TEST_EXPECT(inspectTrialJournal(fixture.pem));
+        }
+        if (test_section("PEM trial journal restart", Execute::OnlyExplicit))
+        {
+            PortableTrialIdentity fixture;
+            SC_TEST_EXPECT(fixture.load(report, LocalhostIdentity.pemPrivateKey));
+            SC_TEST_EXPECT(checkTrialJournal(report, fixture.pem, ApiLocalhostIdentity, false));
+            SC_TEST_EXPECT(checkTrialJournal(report, fixture.pem, ApiLocalhostIdentity, true));
+        }
+        if (test_section("Schannel unnamed policy before PEM import", Execute::OnlyExplicit))
+        {
+            SC::TlsServerCredentials credentials;
+            SC::TlsServerOptions     options;
+            SC::TlsProvisionReport   outcome;
+            PortableTrialIdentity    fixture;
+            SC_TEST_EXPECT(fixture.load(report, LocalhostIdentity.pemPrivateKey));
+            const auto result = SC::TlsTestHooks::checkSchannelPolicyOrder(credentials, fixture.pem, outcome);
+            SC_TEST_EXPECT(
+                resultEquals(result, SC::Result::Error(SC::TlsResultCategory, SC::TlsError::ServerProvisionLookup)));
+            SC_TEST_EXPECT(resultEquals(result, outcome.primary) and outcome.cleanup);
+            SC_TEST_EXPECT(outcome.disposition == SC::TlsProvisionDisposition::CreatedUnverified);
+            SC_TEST_EXPECT(outcome.phase == SC::TlsProvisionPhase::VerifyCreated);
+            SC_TEST_EXPECT(not options.setIdentity(credentials));
+        }
+        if (test_section("Schannel managed PEM binding before lookup"))
+        {
+            using namespace SC;
+            TlsServerCredentials credentials;
+            TlsServerOptions     options;
+            TlsProvisionReport   outcome;
+            TlsProvisionBinding  binding;
+            unsigned char        fingerprint[32];
+            SC_TEST_EXPECT(TlsTestHooks::schannelLeafFingerprint(LocalhostIdentity, fingerprint));
+            const TlsPersistence policies[] = {TlsPersistence::ExistingOnly, TlsPersistence::AllowIfRequired};
+            for (auto policy : policies)
+            {
+                TlsProvisionOptions provision;
+                provision.persistence = policy;
+                provision.name        = "Fixture.v1";
+                provision.binding     = &binding;
+                provision.report      = &outcome;
+                const auto reject     = [&]
+                {
+                    SC_TEST_EXPECT(credentials
+                                       .provision(LocalhostIdentity.pemCertificateChain,
+                                                  LocalhostIdentity.pemPrivateKey, provision)
+                                       .isError(TlsResultCategory, TlsError::ServerProvisionPending));
+                    SC_TEST_EXPECT(outcome.phase == TlsProvisionPhase::Reconcile and outcome.cleanup);
+                    SC_TEST_EXPECT(outcome.disposition == TlsProvisionDisposition::NoWrite);
+                    SC_TEST_EXPECT(not options.setIdentity(credentials));
+                    TlsTestHooks::NamedKeyScript script;
+                    script.binding     = &binding;
+                    script.persistence = policy;
+                    script.found       = true;
+                    SC_TEST_EXPECT(not TlsTestHooks::checkSchannelPem(credentials, LocalhostIdentity, script, outcome));
+                    SC_TEST_EXPECT(script.opens == 0 and script.creates == 0);
+                };
+                binding = {};
+                reject();
+                binding.name       = "Fixture.v1";
+                binding.leafSha256 = {fingerprint, 31};
+                reject();
+                binding.leafSha256 = fingerprint;
+                fingerprint[31] ^= 1;
+                reject();
+                fingerprint[31] ^= 1;
+                binding.name = "fixture.v1";
+                reject();
+                binding.name = "Fixture.v1";
+                TlsTestHooks::NamedKeyScript missing;
+                missing.persistence = policy;
+                missing.binding     = &binding;
+                missing.absent      = true;
+                SC_TEST_EXPECT(not TlsTestHooks::checkSchannelPem(credentials, LocalhostIdentity, missing, outcome));
+                SC_TEST_EXPECT(missing.opens == 1 and missing.creates == 0 and missing.intents == 0);
+                SC_TEST_EXPECT(outcome.phase == TlsProvisionPhase::Lookup and outcome.cleanup);
+                SC_TEST_EXPECT(not options.setIdentity(credentials));
+            }
+        }
+        if (test_section("Schannel PEM before named lookup"))
+        {
+            SC::TlsServerCredentials credentials;
+            SC::TlsServerOptions     options;
+
+            const auto check = [&](SC::TlsCertificateChain pem, SC::TlsError expected, bool reachesLookup)
+            {
+                SC::TlsTestHooks::NamedKeyScript script;
+                SC::TlsProvisionReport           outcome;
+                const auto result = SC::TlsTestHooks::checkSchannelPem(credentials, pem, script, outcome);
+                return resultEquals(result, SC::Result::Error(SC::TlsResultCategory, expected)) and
+                       resultEquals(result, outcome.primary) and outcome.cleanup and
+                       script.opens == (reachesLookup ? 1u : 0u) and script.closes == 0 and
+                       outcome.disposition == SC::TlsProvisionDisposition::NoWrite and
+                       not options.setIdentity(credentials);
+            };
+            auto input                = LocalhostIdentity;
+            input.pemCertificateChain = {"bad", 3};
+            SC_TEST_EXPECT(check(input, SC::TlsError::ServerProvisionCertificate, false));
+            char             chain[sizeof(TestCertificate) * 2];
+            constexpr size_t length = sizeof(TestCertificate) - 1;
+            memcpy(chain, TestCertificate, length);
+            memcpy(chain + length, TestCertificate, length);
+            input.pemCertificateChain = {chain, length * 2};
+            SC_TEST_EXPECT(check(input, SC::TlsError::ServerProvisionCertificate, false));
+            constexpr char invalid[] = "-----BEGIN CERTIFICATE-----\nAAB=\n-----END CERTIFICATE-----\n";
+            memcpy(chain + length, invalid, sizeof(invalid) - 1);
+            input.pemCertificateChain = {chain, length + sizeof(invalid) - 1};
+            SC_TEST_EXPECT(check(input, SC::TlsError::ServerProvisionCertificate, false));
+            input               = LocalhostIdentity;
+            input.pemPrivateKey = {"bad", 3};
+            SC_TEST_EXPECT(check(input, SC::TlsError::ServerProvisionKey, false));
+            input.pemPrivateKey = ApiLocalhostIdentity.pemPrivateKey;
+            SC_TEST_EXPECT(check(input, SC::TlsError::ConnectionSchannelBorrowedIdentityMismatch, false));
+            SC_TEST_EXPECT(check(LocalhostIdentity, SC::TlsError::ServerProvisionLookup, true));
+        }
+        if (test_section("Schannel PEM simulated creation recovery"))
+        {
+            using Phase       = SC::TlsProvisionPhase;
+            using Disposition = SC::TlsProvisionDisposition;
+            using Journal     = SC::TlsTestHooks::NamedKeyScript::Journal;
+            SC::TlsTestHooks::NamedKeyScript script;
+            SC::TlsProvisionReport           outcome;
+            SC::TlsServerCredentials         credentials;
+            SC::TlsServerOptions             options;
+
+            const auto attempt = [&]()
+            { return SC::TlsTestHooks::checkSchannelPem(credentials, LocalhostIdentity, script, outcome); };
+            const auto reset = [&]()
+            {
+                script             = {};
+                script.persistence = SC::TlsPersistence::AllowIfRequired;
+                script.absent      = true;
+            };
+            // Neither ambiguous lookup nor confirmed absence in ExistingOnly permits a write.
+            script.absent = true;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(script.intents == 0 and script.creates == 0);
+            reset();
+            script.absent = false;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(script.intents == 0 and script.creates == 0);
+            reset();
+            script.failure = Phase::RecordIntent;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(script.intents == 1 and script.creates == 0 and outcome.disposition == Disposition::NoWrite);
+
+            const Phase failures[] = {Phase::Create,   Phase::Restrict,      Phase::Import,
+                                      Phase::Finalize, Phase::VerifyCreated, Phase::RecordCompletion};
+            for (auto failure : failures)
+            {
+                reset();
+                script.failure = failure;
+                SC_TEST_EXPECT(not attempt());
+                SC_TEST_EXPECT(outcome.phase == failure and not outcome.primary and outcome.cleanup);
+                SC_TEST_EXPECT(script.journal == Journal::Pending and script.intents == 1 and script.creates == 1);
+                SC_TEST_EXPECT(not options.setIdentity(credentials));
+                const auto expected = failure == Phase::RecordCompletion ? Disposition::VerifiedCreation
+                                      : failure == Phase::VerifyCreated  ? Disposition::CreatedUnverified
+                                                                         : Disposition::PossiblePersistence;
+                SC_TEST_EXPECT(outcome.disposition == expected);
+                SC_TEST_EXPECT(script.closes == (failure == Phase::Create ? 0u : script.found ? 2u : 1u));
+
+                // A fresh attempt must consult pending intent before even opening a matching key.
+                SC::TlsTestHooks::NamedKeyScript restart;
+                restart.journal = script.journal;
+                restart.found   = true;
+                SC::TlsServerCredentials fresh;
+                SC::TlsProvisionReport   retry;
+                SC_TEST_EXPECT(not SC::TlsTestHooks::checkSchannelPem(fresh, LocalhostIdentity, restart, retry));
+                SC_TEST_EXPECT(retry.phase == Phase::Reconcile and restart.opens == 0 and restart.creates == 0);
+                SC_TEST_EXPECT(not options.setIdentity(fresh));
+                SC_TEST_EXPECT(outcome.phase == failure);
+                restart.persistence = SC::TlsPersistence::AllowIfRequired;
+                SC_TEST_EXPECT(not SC::TlsTestHooks::checkSchannelPem(fresh, LocalhostIdentity, restart, retry));
+                SC_TEST_EXPECT(retry.phase == Phase::Reconcile and restart.opens == 0 and restart.intents == 0);
+            }
+            for (unsigned read = 1; read <= 3; ++read)
+            {
+                reset();
+                script.invalidPolicyRead = read;
+                SC_TEST_EXPECT(not attempt());
+                SC_TEST_EXPECT(script.blobs == (read == 1 ? 0u : 1u));
+                SC_TEST_EXPECT(script.finalizations == (read == 3 ? 1u : 0u));
+                SC_TEST_EXPECT(script.closes == 1 and script.journal == Journal::Pending and
+                               not options.setIdentity(credentials));
+            }
+            reset();
+            script.released = false;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(outcome.primary and not outcome.cleanup and script.journal == Journal::Pending);
+            SC_TEST_EXPECT(script.opens == 1 and script.closes == 1 and script.completions == 0);
+            SC_TEST_EXPECT(not options.setIdentity(credentials));
+            reset();
+            SC_TEST_EXPECT(attempt());
+            SC_TEST_EXPECT(outcome.phase == Phase::Ready and outcome.disposition == Disposition::VerifiedCreation);
+            SC_TEST_EXPECT(script.journal == Journal::Completed and script.opens == 2 and script.closes == 2);
+            SC_TEST_EXPECT(options.setIdentity(credentials));
+            options = {};
+            SC_TEST_EXPECT(credentials.close());
+            SC_TEST_EXPECT(attempt());
+            SC_TEST_EXPECT(outcome.disposition == Disposition::VerifiedReuse);
+            SC_TEST_EXPECT(script.creates == 1 and script.completions == 1 and script.closes == 3);
+            SC_TEST_EXPECT(credentials.close());
+
+            reset();
+            script.journal = Journal::Unavailable;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(script.opens == 0 and script.intents == 0 and script.creates == 0);
+            script.journal = Journal::Corrupt;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(script.opens == 0 and script.intents == 0 and script.creates == 0);
+
+            const auto unpublished = [&]()
+            {
+                return not attempt() and script.journal == Journal::Pending and script.creates == 1 and
+                       not options.setIdentity(credentials);
+            };
+            reset();
+            script.originalMatched = false;
+            SC_TEST_EXPECT(unpublished());
+            SC_TEST_EXPECT(script.opens == 1 and script.closes == 1 and
+                           outcome.disposition == Disposition::CreatedUnverified);
+            reset();
+            script.missingOnReopen = true;
+            SC_TEST_EXPECT(unpublished());
+            SC_TEST_EXPECT(script.opens == 2 and script.closes == 1);
+            reset();
+            script.matched = false;
+            SC_TEST_EXPECT(unpublished());
+            SC_TEST_EXPECT(script.opens == 2 and script.closes == 2 and script.completions == 0);
+            reset();
+            script.failSecondClose = true;
+            SC_TEST_EXPECT(unpublished());
+            SC_TEST_EXPECT(not outcome.cleanup and script.closes == 2 and script.completions == 0);
+            reset();
+            script.failProviderRelease = true;
+            SC_TEST_EXPECT(unpublished());
+            SC_TEST_EXPECT(not outcome.cleanup and script.closes == 2 and script.completions == 0);
+            reset();
+            script.staleCompletion = true;
+            SC_TEST_EXPECT(unpublished());
+            SC_TEST_EXPECT(outcome.phase == Phase::RecordCompletion and script.completions == 1);
+
+            reset();
+            script.failure            = Phase::RecordIntent;
+            script.loseAcknowledgment = true;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(script.journal == Journal::Pending and script.creates == 0);
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(outcome.phase == Phase::Reconcile and script.intents == 1 and script.opens == 1);
+
+            reset();
+            script.failure            = Phase::RecordCompletion;
+            script.loseAcknowledgment = true;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(outcome.phase == Phase::RecordCompletion and script.journal == Journal::Completed);
+            SC_TEST_EXPECT(not options.setIdentity(credentials));
+            const auto durable = script.journal;
+            reset();
+            script.journal = durable;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(script.intents == 0 and script.creates == 0);
+            script.found = true;
+            SC_TEST_EXPECT(attempt());
+            SC_TEST_EXPECT(outcome.disposition == Disposition::VerifiedReuse and script.creates == 0);
+            SC_TEST_EXPECT(credentials.close());
+        }
+        if (test_section("Schannel PEM simulated named key"))
+        {
+            SC::TlsServerCredentials         credentials;
+            SC::TlsServerOptions             options;
+            SC::TlsProvisionReport           outcome;
+            SC::TlsTestHooks::NamedKeyScript script;
+            const auto                       attempt = [&]()
+            {
+                script.found = true;
+                return SC::TlsTestHooks::checkSchannelPem(credentials, LocalhostIdentity, script, outcome);
+            };
+            const auto rejected = [&]()
+            {
+                const auto result = attempt();
+                return resultEquals(result,
+                                    SC::Result::Error(SC::TlsResultCategory, SC::TlsError::ServerProvisionPolicy)) and
+                       outcome.phase == SC::TlsProvisionPhase::VerifyExisting and outcome.cleanup and
+                       script.opens == 1 and script.closes == 1 and not options.setIdentity(credentials);
+            };
+            script.readable = false;
+            SC_TEST_EXPECT(rejected());
+            script         = {};
+            script.machine = true;
+            SC_TEST_EXPECT(rejected());
+            script            = {};
+            script.exportable = true;
+            SC_TEST_EXPECT(rejected());
+            script            = {};
+            script.extraUsage = true;
+            SC_TEST_EXPECT(rejected());
+
+            script          = {};
+            script.matched  = false;
+            script.released = false;
+            SC_TEST_EXPECT(
+                resultEquals(attempt(), SC::Result::Error(SC::TlsResultCategory,
+                                                          SC::TlsError::ConnectionSchannelBorrowedIdentityMismatch)));
+            SC_TEST_EXPECT(not outcome.primary and not outcome.cleanup and script.closes == 1);
+            SC_TEST_EXPECT(not options.setIdentity(credentials));
+            script          = {};
+            script.released = false;
+            SC_TEST_EXPECT(not attempt());
+            SC_TEST_EXPECT(outcome.primary and not outcome.cleanup and script.closes == 1);
+            SC_TEST_EXPECT(outcome.disposition == SC::TlsProvisionDisposition::VerifiedReuse);
+            SC_TEST_EXPECT(not options.setIdentity(credentials));
+            for (int i = 0; i < 2; ++i)
+            {
+                script = {};
+                SC_TEST_EXPECT(attempt());
+                SC_TEST_EXPECT(outcome.phase == SC::TlsProvisionPhase::Ready);
+                SC_TEST_EXPECT(outcome.disposition == SC::TlsProvisionDisposition::VerifiedReuse);
+                SC_TEST_EXPECT(options.setIdentity(credentials));
+                SC_TEST_EXPECT(options.schannelBorrowedIdentity.keyName == "Fixture.v1");
+                SC_TEST_EXPECT(not options.schannelBorrowedIdentity.leafCertificateDer.empty());
+                SC_TEST_EXPECT(options.certificate.pemPrivateKey.empty());
+                options = {};
+                SC_TEST_EXPECT(credentials.close());
+                SC_TEST_EXPECT(credentials.close());
+                SC_TEST_EXPECT(script.opens == 1 and script.closes == 1);
+                SC_TEST_EXPECT(strcmp(outcome.name, "Fixture.v1") == 0);
+            }
+        }
+#endif
+        if (test_section("portable server provisioning"))
+        {
+            SC::TlsServerCredentials first;
+            SC::TlsServerOptions     options;
+            SC::TlsServerIdentity    archive;
+            archive.pkcs12 = {"archive", 7};
+            SC_TEST_EXPECT(options.setIdentity(archive));
+            SC_TEST_EXPECT(not options.setIdentity(first));
+            SC_TEST_EXPECT(options.pkcs12Identity.data.data() == archive.pkcs12.data());
+            const SC::Span<const char> chain{"chain", 5};
+            const SC::Span<const char> key{"key", 3};
+            SC::TlsProvisionOptions    policy;
+            SC::TlsProvisionReport     outcome;
+            policy.report = &outcome;
+            SC_TEST_EXPECT(not first.provision({}, key));
+            SC_TEST_EXPECT(not first.provision(chain, {}));
+            policy.name = "Server.v1";
+            SC_TEST_EXPECT(not first.provision(chain, key, policy));
+            SC_TEST_EXPECT(not outcome.primary and outcome.cleanup and outcome.phase == SC::TlsProvisionPhase::Input);
+            policy.persistence = static_cast<SC::TlsPersistence>(255);
+            SC_TEST_EXPECT(not first.provision(chain, key, policy));
+            policy.persistence             = SC::TlsPersistence::AllowIfRequired;
+            const SC::StringSpan invalid[] = {"", "-bad", "a/b", "a\\b", "a\0b", "a b"};
+            for (auto name : invalid)
+            {
+                policy.name = name;
+                SC_TEST_EXPECT(not first.provision(chain, key, policy));
+            }
+            policy.name = "Server.v1";
+#if SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
+            SC_TEST_EXPECT(first.provision(chain, key));
+            SC_TEST_EXPECT(not first.provision(chain, key, policy));
+            SC_TEST_EXPECT(options.setIdentity(first));
+            SC_TEST_EXPECT(options.pkcs12Identity.data.empty());
+            SC_TEST_EXPECT(options.certificate.pemPrivateKey.data() == key.data());
+            SC::TlsServerCredentials second;
+            SC_TEST_EXPECT(second.provision({"next", 4}, key, policy));
+            SC_TEST_EXPECT(outcome.phase == SC::TlsProvisionPhase::Ready and outcome.primary and outcome.cleanup);
+            SC_TEST_EXPECT(outcome.disposition == SC::TlsProvisionDisposition::NoWrite);
+            SC_TEST_EXPECT(strcmp(outcome.name, "Server.v1") == 0 and outcome.provider.isEmpty());
+            SC_TEST_EXPECT(options.setIdentity(second));
+            SC_TEST_EXPECT(first.close());
+            SC_TEST_EXPECT(options.certificate.pemCertificateChain.sizeInBytes() == 4);
+            SC_TEST_EXPECT(options.setIdentity(archive));
+            SC_TEST_EXPECT(second.close());
+            policy.persistence = SC::TlsPersistence::ExistingOnly;
+            SC_TEST_EXPECT(first.provision(chain, key, policy));
+#else
+            SC_TEST_EXPECT(not first.provision(chain, key));
+            SC_TEST_EXPECT(not first.provision(chain, key, policy));
+#endif
+            SC_TEST_EXPECT(first.close());
+            SC_TEST_EXPECT(first.close());
+            SC_TEST_EXPECT(not options.setIdentity(first));
+            SC_TEST_EXPECT(options.pkcs12Identity.data.data() == archive.pkcs12.data());
+        }
         if (test_section("portable server identity configuration"))
         {
             SC::TlsServerOptions  options;
@@ -3334,7 +3728,7 @@ struct SC::TlsTest : public SC::TestCase
         }
 
 #if SC_PLATFORM_WINDOWS
-        if (test_section("borrowed Schannel preflight preserves caller inputs", Execute::OnlyExplicit))
+        if (test_section("borrowed Schannel preflight preserves caller inputs"))
         {
             runTlsTestSection(
                 [&]
@@ -3436,7 +3830,10 @@ struct SC::TlsTest : public SC::TestCase
                     TlsServerOptions options = baseline;
 
                     options.minimumVersion = TlsVersion::TLS13;
-                    check(options, false, TlsError::ConnectionSchannelMinimumTLSVersionNotSupported);
+                    if (backend.getCapabilities().supportsTLS13)
+                        check(options, true);
+                    else
+                        check(options, false, TlsError::ConnectionSchannelMinimumTLSVersionNotSupported);
                     options                = baseline;
                     options.maximumVersion = TlsVersion::TLS13;
                     check(options, false, TlsError::ConnectionSchannelMaximumTLSVersionNotSupported);

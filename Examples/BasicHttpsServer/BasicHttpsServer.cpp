@@ -33,11 +33,19 @@ struct BasicHttpsServerExample
     StringView keyName;
     StringView intermediatePath;
     StringView identityPath;
+    StringView identityName;
+    bool       allowPersistence = false;
+    bool       existingOnly     = false;
+
     StringView provider   = "auto";
     StringView tlsVersion = "1.2";
 
     using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
     Connection connections[4];
+
+    char                 identityMemory[64 * 1024];
+    Span<const char>     intermediates[1];
+    TlsServerCredentials credentials;
 
     AsyncEventLoop   loop;
     HttpsServer<4>   server;
@@ -48,9 +56,6 @@ struct BasicHttpsServerExample
     size_t peerErrors = 0;
 
     bool started = false;
-
-    char             identityMemory[64 * 1024];
-    Span<const char> intermediates[1];
 
     Result readIdentityFile(StringSpan path, Span<char> storage, Span<const char>& contents)
     {
@@ -89,6 +94,9 @@ struct BasicHttpsServerExample
 
     Result configureIdentity(HttpsServerOptions& options, ProcessEnvironment& environment)
     {
+        if ((allowPersistence and existingOnly) or
+            ((allowPersistence or existingOnly or not identityName.isEmpty()) and keyPath.isEmpty()))
+            return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
         TlsServerIdentity identity;
         if (not identityPath.isEmpty())
         {
@@ -108,6 +116,20 @@ struct BasicHttpsServerExample
             if (not keyPath.isEmpty())
             {
                 SC_TRY(readIdentityFile(keyPath, extra, identity.privateKey));
+                TlsProvisionReport  outcome;
+                TlsProvisionOptions provision;
+                provision.report = &outcome;
+                provision.name   = identityName;
+                if (allowPersistence)
+                    provision.persistence = TlsPersistence::AllowIfRequired;
+                else if (existingOnly)
+                    provision.persistence = TlsPersistence::ExistingOnly;
+                const Result prepared = credentials.provision(identity.certificate, identity.privateKey, provision);
+                if (not outcome.cleanup and not outcome.primary)
+                    console.printError("Additional provisioning cleanup failure: category {} code {}.\n",
+                                       outcome.cleanup.category().value, outcome.cleanup.errorValue());
+                SC_TRY(prepared);
+                return options.tls.setIdentity(credentials);
             }
             identity.keyName = keyName;
             if (not intermediatePath.isEmpty())
@@ -223,7 +245,7 @@ struct BasicHttpsServerExample
 
     Result start(Span<const StringSpan> arguments)
     {
-        CommandLineOption options[10];
+        CommandLineOption options[13];
         size_t            count        = 0;
         const auto        stringOption = [&](StringView name, StringView help, StringView valueName, StringView& value)
         {
@@ -251,6 +273,15 @@ struct BasicHttpsServerExample
         stringOption("key-name", "Existing CurrentUser Microsoft Software KSP RSA key name", "NAME", keyName);
         stringOption("identity", "PKCS#12 file; password in SC_HTTPS_IDENTITY_PASSWORD", "FILE", identityPath);
         stringOption("private-key", "Unencrypted PEM private key", "FILE", keyPath);
+        stringOption("identity-name", "Application key name for a named PEM policy", "NAME", identityName);
+        auto& allow       = options[count++];
+        allow.longName    = "allow-persistence";
+        allow.help        = "Allow persistence with --identity-name (currently only reuses existing keys)";
+        allow.value       = CommandLineValue::boolean(allowPersistence);
+        auto& existing    = options[count++];
+        existing.longName = "existing-only";
+        existing.help     = "Require matching reuse where persistence is needed (requires --identity-name)";
+        existing.value    = CommandLineValue::boolean(existingOnly);
         stringOption("backend", "auto, gnutls or openssl (default auto)", "PROVIDER", provider);
         CommandLineSpec spec;
         spec.programName  = "BasicHttpsServer";
@@ -292,6 +323,10 @@ static int basicHttpsServerMain(int argc, Char** argv)
     {
         if (result.isError(TlsResultCategory, TlsError::BackendMinimumTLSVersionNotSupported))
             example.console.printError("Requested TLS version is unavailable for the selected provider.\n");
+        char message[256];
+        if (formatTlsError(result, message))
+            example.console.printError("Server TLS error: {}\n",
+                                       StringSpan::fromNullTerminated(message, StringEncoding::Ascii));
         example.console.printError("Server failed: category {} code {}. Use --help for identity options.\n",
                                    result.category().value, result.errorValue());
         example.console.flushStdErr();

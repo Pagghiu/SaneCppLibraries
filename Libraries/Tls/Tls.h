@@ -187,6 +187,110 @@ struct SC_TLS_EXPORT TlsServerIdentity
     Span<const Span<const char>> intermediates;
 };
 
+/// Only named policies permit Windows key lookup. No policy authorizes deletion.
+enum class TlsPersistence : uint8_t
+{
+    MemoryOnly,
+    ExistingOnly,
+    AllowIfRequired,
+};
+
+enum class TlsProvisionPhase : uint8_t
+{
+    Input,
+    ValidatePair,
+    Lookup,
+    VerifyExisting,
+    Ready,
+    Reconcile,
+    RecordIntent,
+    Create,
+    Restrict,
+    Import,
+    Finalize,
+    VerifyCreated,
+    RecordCompletion,
+};
+
+enum class TlsProvisionDisposition : uint8_t
+{
+    NoWrite,
+    VerifiedReuse,
+    /// Creation outcomes are reserved for providers supporting explicit import.
+    PossiblePersistence,
+    CreatedUnverified,
+    VerifiedCreation,
+};
+
+/// Caller-owned outcome, independent of credentials and their lifetime.
+/// VerifiedReuse records a match, not permission to serve: check provision() too.
+struct SC_TLS_EXPORT TlsProvisionReport
+{
+    TlsProvisionPhase       phase       = TlsProvisionPhase::Input;
+    TlsProvisionDisposition disposition = TlsProvisionDisposition::NoWrite;
+
+    Result primary = Result(true);
+    Result cleanup = Result(true);
+
+    /// Validated ASCII name. A nonempty provider denotes CurrentUser Software KSP.
+    char       name[256] = {};
+    StringSpan provider;
+};
+
+/// Windows reuse authorization from a locked, completed application journal.
+/// Leave empty for unresolved enrollment. Never derive this from the incoming PEM.
+struct SC_TLS_EXPORT TlsProvisionBinding
+{
+    StringSpan                name;       ///< Exact ASCII spelling in the journal.
+    Span<const unsigned char> leafSha256; ///< 32 bytes over the leaf certificate DER.
+};
+
+struct SC_TLS_EXPORT TlsProvisionOptions
+{
+    /// Trusted application name for named policies only. Use 1-255 ASCII letters,
+    /// digits, dots, underscores or hyphens, starting with a letter or digit.
+    StringSpan     name;
+    TlsPersistence persistence = TlsPersistence::MemoryOnly;
+
+    /// Optional output, replaced on each attempt. Not retained by credentials.
+    TlsProvisionReport* report = nullptr;
+
+    /// Optional for direct reuse. For managed Windows identities always pass
+    /// a binding, even when empty. It is checked before lookup, never retained,
+    /// and never authorizes creation. Hold the application lock through provision().
+    const TlsProvisionBinding* binding = nullptr;
+};
+
+/// Address-stable borrowed server configuration. Keep the immutable PEM buffers
+/// and this object alive through all uses, including staged HTTPS options.
+struct SC_TLS_EXPORT TlsServerCredentials
+{
+    TlsServerCredentials() = default;
+
+    TlsServerCredentials(const TlsServerCredentials&)            = delete;
+    TlsServerCredentials(TlsServerCredentials&&)                 = delete;
+    TlsServerCredentials& operator=(const TlsServerCredentials&) = delete;
+    TlsServerCredentials& operator=(TlsServerCredentials&&)      = delete;
+
+    /// Linux and Apple validate the PEM pair at backend startup. Windows requires
+    /// a matching existing CurrentUser key. Neither named policy creates keys yet.
+    [[nodiscard]] Result provision(Span<const char> chain, Span<const char> key,
+                                   const TlsProvisionOptions& options = {});
+    /// Discard all borrowed options and drain connections first. Never retires keys.
+    [[nodiscard]] Result close();
+
+  private:
+    friend struct TlsServerOptions;
+    TlsServerIdentity identity;
+#if SC_PLATFORM_WINDOWS
+    friend struct TlsSchannelProvision;
+
+    wchar_t          keyName[256];
+    unsigned char    certificates[5][16 * 1024];
+    Span<const char> intermediates[4];
+#endif
+};
+
 /// @brief Server handshake options.
 ///
 /// Every string and span, including the `serverNameCertificates` array and its nested buffers, points to caller-owned
@@ -214,6 +318,8 @@ struct SC_TLS_EXPORT TlsServerOptions
     /// Replace the default identity atomically. The backend checks format and
     /// key compatibility at startup. No input is copied, converted or persisted.
     [[nodiscard]] Result setIdentity(const TlsServerIdentity& identity);
+    /// Borrow prepared credentials without carrying provisioning authority.
+    [[nodiscard]] Result setIdentity(TlsServerCredentials& credentials);
 };
 
 /// @brief Runtime TLS backend owner.

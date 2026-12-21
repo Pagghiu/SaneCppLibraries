@@ -8,13 +8,13 @@ draining local teardown. It is not a production graceful-drain or certificate
 management service.
 
 The example uses `HttpsServer<4>::forVersion()` to select the exact TLS policy.
-Identity loading and command-line inputs depend on the platform. The
+The PEM command accepts the same inputs on all three platforms. The
 same request handler, readiness callback and stop/drain/close sequence run
 on all three systems. The server and four HTTP slots live in static storage.
 
 | Platform | TLS implementation | Identity supplied by you |
 | --- | --- | --- |
-| Windows | Schannel, TLS 1.2 default or explicit TLS 1.3-only | Existing CurrentUser Microsoft Software KSP RSA signing key, DER leaf and optional DER intermediate |
+| Windows | Schannel, TLS 1.2 default or explicit TLS 1.3-only | Existing CurrentUser Microsoft Software KSP RSA signing key plus a matching PEM pair or DER leaf and optional DER intermediate |
 | macOS (tested on 27.2.1, Apple Silicon) | Secure Transport 1.2 by default; Network.framework for 1.3 | RSA PEM pair or PKCS#12 file, imported into memory only |
 | Linux | GnuTLS or OpenSSL 3, TLS 1.2 default or explicit TLS 1.3-only | PEM certificate chain and unencrypted PEM private key |
 
@@ -37,6 +37,35 @@ Run from the repository root:
 
 Use `SC.bat` instead of `./SC.sh` on Windows. Replace `Debug` with `Release` to
 build and run that configuration. `build run` is not a replacement for compiling.
+
+## Same PEM files, same arguments
+
+Use a leaf-first PEM chain and an unencrypted RSA PKCS#8 `PRIVATE KEY`.
+On Windows replace `./SC.sh` with `.\SC.bat`.
+
+```sh
+./SC.sh build run BasicHttpsServer Debug -- --certificate=certificate.pem --private-key=private-key.pem --identity-name=MyApplication.Server.v1 --existing-only
+```
+
+| PEM policy | Linux and macOS | Windows (experimental) |
+| --- | --- | --- |
+| No name or policy flags | In memory | Unsupported |
+| `--identity-name=NAME --existing-only` | In memory | Verify and borrow NAME |
+| `--identity-name=NAME --allow-persistence` | In memory | Same as existing-only until creation is qualified |
+
+Neither flag creates a key. For first-time Windows setup, see the separate
+[WindowsPemProvision](../WindowsPemProvision/README.md) utility. It must run
+under the server account before startup. Windows needs a matching, non-exportable,
+signing-only CurrentUser Microsoft Software KSP RSA key of at least 2048 bits.
+The example checks the supplied private key against the leaf in memory, then
+checks the named key. A missing key or mismatched pair stops startup before
+the server listens. On Windows 11 ARM64, the same PEM files and
+`--existing-only` served six verified requests per run with four slots
+under both TLS 1.2 and TLS 1.3 in Debug and Release.
+
+Use a trusted name of 1-255 ASCII letters, digits, dots, underscores or hyphens,
+starting with a letter or digit. Do not combine these flags with `--key-name`.
+If you don't have the private key file on Windows, use the DER instructions below.
 
 ## Linux
 
@@ -173,8 +202,8 @@ local fixture. Leave loopback port 8443 free during this check.
 ```
 
 Omit `--intermediate` for a directly trusted leaf. The example accepts one
-intermediate; the full library API accepts up to four. PEM and PKCS#12 are not
-Windows server identity inputs. LocalMachine keys, services and other KSPs are
+intermediate in this DER mode; the full library API accepts up to four.
+Windows PKCS#12 imports are unsupported. LocalMachine keys, services and other KSPs are
 outside this Draft's validated scope.
 
 If your operator has already associated the key with a certificate in
@@ -230,10 +259,27 @@ subsequent valid request should still work. No stdin or signal handler is needed
 Keep test files private, retain them until the server exits, then remove only your
 own temporary files. The Windows persisted key remains the operator's property.
 
+## Verify the portable PEM pair
+
+On Linux or macOS, run `python3 Support/Scripts/CheckPortablePem.py Debug`.
+On Linux, append `--backend gnutls` or `--backend openssl` to select a provider.
+On macOS the independent client requires Node.js. Repeat with `Release` for the
+optimized build. Add `--policy existing-only` or `--policy allow-persistence`
+to check the named CLI modes. The runner refuses named tests on Windows.
+
+For each TLS version the script first checks that the server rejects an
+unrelated private key before listening. It then replaces the key and starts
+the server again on the same port. Both platforms use the same public RSA
+test key and leaf-first chain. Only the server receives the intermediate. The independent
+client trusts just the fixture root and verifies `localhost`, the exact leaf,
+and six responses each for TLS 1.2 and 1.3. Three successive pairs of live
+connections force slot reuse. Nothing is installed globally.
+The test chain expires on 2036-01-01. Never deploy this public test key.
+
 ## Limits And Maintenance
 
 Identity file storage is bounded: Windows 16 KiB per DER certificate, macOS 64 KiB
-PKCS#12, Linux/macOS 32 KiB PEM chain and 16 KiB PEM key (8 KiB decoded on macOS). Oversized files fail instead
+PKCS#12, 32 KiB PEM chain and 16 KiB PEM key (8 KiB decoded on macOS and Windows). Oversized files fail instead
 of being truncated. The library's own per-certificate limits still apply.
 There are no uploads, routing, certificate issuance/reload, HTTP/2 or proxy features.
 

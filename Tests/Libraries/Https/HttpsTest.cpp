@@ -1923,6 +1923,71 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVers
     return Result::Explicit(context.ready == (required == TlsVersion::Unknown ? 3 : 2));
 }
 
+#if SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
+static SC::Result checkPreparedHttpsRestart(SC::uint16_t port)
+{
+    using namespace SC;
+    using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
+    using Server     = HttpsServer<1>;
+    static Connection slots[1];
+    static Server     server;
+    AsyncEventLoop    loop;
+    SC_TRY(createHttpsTestEventLoop(loop));
+    TlsServerCredentials first;
+    TlsServerCredentials second;
+    char                 firstKey[sizeof(HttpsTestPrivateKey)];
+    memcpy(firstKey, HttpsTestPrivateKey, sizeof(firstKey));
+    SC_TRY(first.provision({HttpsTestAppleCertificate, sizeof(HttpsTestAppleCertificate) - 1},
+                           {firstKey, sizeof(firstKey) - 1}));
+    SC_TRY(second.provision({HttpsTestWrongHostCertificate, sizeof(HttpsTestWrongHostCertificate) - 1},
+                            {HttpsTestWrongHostPrivateKey, sizeof(HttpsTestWrongHostPrivateKey) - 1}));
+    auto options = Server::forVersion(TlsVersion::TLS12);
+    SC_TRY(options.tls.setIdentity(first));
+    server.onRequest = [](HttpConnection&) {};
+    server.onError   = [](Result) {};
+    {
+        HttpsPeerThreadParams occupied;
+        SC_TRY(occupied.listen(port));
+        const Result failed = server.start(loop, slots, "127.0.0.1", port, options);
+        SC_TRY(Result::Explicit(failed.isError(SocketResultCategory, SocketError::AddressInUse)));
+        SC_TRY(Result::Explicit(not server.isStarted()));
+        SC_TRY(server.close());
+        SC_TRY(occupied.listener.close());
+    }
+
+    // Prove the same first identity passes preflight once the port is free.
+    SC_TRY(server.start(loop, slots, "127.0.0.1", port, options));
+    SC_TRY(server.stop());
+    SC_TRY(loop.run());
+    SC_TRY(server.close());
+
+    {
+        HttpAsyncServer              http;
+        static HttpsServerConnection tlsSlots[1];
+        HttpsServerTransport         transport;
+        SC_TRY(http.init(Span<Connection>(slots)));
+        transport.setOptions(options);
+        SC_TRY(transport.init(http, tlsSlots));
+        SC_TRY(options.tls.setIdentity(second));
+        transport.setOptions(options);
+        SC_TRY(transport.close());
+        SC_TRY(first.close());
+        memset(firstKey, 0, sizeof(firstKey));
+        SC_TRY(transport.init(http, tlsSlots));
+        SC_TRY(transport.close());
+        transport.setOptions({});
+    }
+
+    SC_TRY(server.start(loop, slots, "127.0.0.1", port, options));
+    SC_TRY(server.stop());
+    SC_TRY(loop.run());
+    SC_TRY(server.close());
+    options = {};
+    SC_TRY(second.close());
+    return loop.close();
+}
+#endif
+
 static SC::Result checkPortableHttpsServer(SC::uint16_t port)
 {
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)
@@ -1947,6 +2012,12 @@ struct SC::HttpsTest : public SC::TestCase
         {
             SC_TEST_EXPECT(checkPortableHttpsServer(report.mapPort(9073)));
         }
+#if SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
+        if (test_section("prepared HTTPS identity restart", Execute::OnlyExplicit))
+        {
+            SC_TEST_EXPECT(checkPreparedHttpsRestart(report.mapPort(9074)));
+        }
+#endif
 #endif
 #if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)
 #include "../../../Extra/Experimental/TlsNetworkFramework/Tests/HttpsNetworkFrameworkTestSections.inl"

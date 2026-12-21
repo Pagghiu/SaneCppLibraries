@@ -47,6 +47,7 @@ INPUT                  = ../../_Build/_Dependencies/Dependencies.md \
                          ../../Libraries/Tls
 
 INPUT                 += ../../Examples/BasicHttpsServer/README.md
+INPUT                 += ../../Examples/WindowsPemProvision/README.md
 EXAMPLE_PATH           = ../../
 FILE_PATTERNS          = *.h *.md
 RECURSIVE              = NO

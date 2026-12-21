@@ -184,6 +184,12 @@ jobs:
     - name: compile SCStdCppHeaderNoLinkTest
       shell: cmd
       run: SC.bat build compile SCStdCppHeaderNoLinkTest ${{ matrix.config }} ${{ matrix.params.generator }} %WINDOWS_LONG_PATH_ARGS%
+    - name: Verify PEM journal recovery across processes without named keys
+      shell: cmd
+      run: SC.bat build run SCTest ${{ matrix.config }} ${{ matrix.params.generator }} %WINDOWS_LONG_PATH_ARGS% -- --test TlsTest --test-section "PEM trial journal restart"
+    - name: Verify CNG policy on an unnamed RSA key
+      shell: cmd
+      run: SC.bat build run SCTest ${{ matrix.config }} ${{ matrix.params.generator }} %WINDOWS_LONG_PATH_ARGS% -- --test TlsTest --test-section "Schannel unnamed policy before PEM import"
     - name: test SCTest
       shell: pwsh
       run: ./Support/Scripts/CheckSchannelTLS13.ps1 -Configuration ${{ matrix.config }} -Generator ${{ matrix.params.generator }} -AllTests -CheckMessages

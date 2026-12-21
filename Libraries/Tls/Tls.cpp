@@ -781,8 +781,12 @@ static Result encodeALPNProtocols(Span<StringSpan> protocols, Span<unsigned char
 
 #include "Internal/TlsGnuTLS.inl"
 #include "Internal/TlsOpenSSL.inl"
+#if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE
+#include "Internal/TlsPem.inl"
+#endif
 #if SC_PLATFORM_WINDOWS
 #include "Internal/TlsSchannel.inl"
+#include "Internal/TlsSchannelProvision.inl"
 #elif SC_PLATFORM_APPLE
 #include "Internal/TlsSecureTransport.inl"
 #endif
@@ -796,6 +800,78 @@ TlsBackend::~TlsBackend()
         (void)close();
     }
 }
+
+static bool validProvisionOptions(const TlsProvisionOptions& options)
+{
+    if (options.persistence == TlsPersistence::MemoryOnly)
+        return options.name.isEmpty() and options.binding == nullptr;
+    if (options.persistence != TlsPersistence::ExistingOnly and options.persistence != TlsPersistence::AllowIfRequired)
+        return false;
+
+    const auto   name  = options.name;
+    const size_t width = StringEncodingGetSize(name.getEncoding());
+    if (name.isEmpty() or name.sizeInBytes() > 255 * width or name.sizeInBytes() % width != 0)
+        return false;
+    // Command-line arguments may be UTF-16LE on Windows. Do not truncate non-ASCII names.
+    const char* bytes = name.bytesWithoutTerminator();
+    for (size_t i = 0; i < name.sizeInBytes(); i += width)
+    {
+        if (width == 2 and bytes[i + 1] != 0)
+            return false;
+        const char c = bytes[i];
+        if ((c >= 'A' and c <= 'Z') or (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9'))
+            continue;
+        if (i == 0 or (c != '.' and c != '_' and c != '-'))
+            return false;
+    }
+    return true;
+}
+
+static Result finishProvision(TlsProvisionReport& report, Result primary)
+{
+    report.primary = primary;
+    if (primary and report.cleanup)
+        report.phase = TlsProvisionPhase::Ready;
+    return primary ? report.cleanup : primary;
+}
+
+Result TlsServerCredentials::provision(Span<const char> chain, Span<const char> key, const TlsProvisionOptions& options)
+{
+    TlsProvisionReport report;
+    const auto         prepare = [&]() -> Result
+    {
+        SC_TRY(checkTls(identity.certificate.empty(), TlsError::ServerCredentialsBusy));
+        SC_TRY(checkTls(validProvisionOptions(options), TlsError::ServerProvisionOptionsInvalid));
+        const size_t width = StringEncodingGetSize(options.name.getEncoding());
+        for (size_t i = 0; i < options.name.sizeInBytes(); i += width)
+            report.name[i / width] = options.name.bytesWithoutTerminator()[i];
+        SC_TRY(checkTls(not chain.empty() and not key.empty(), TlsError::ServerIdentityInvalid));
+#if SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
+        identity.certificate = chain;
+        identity.privateKey  = key;
+        return Result(true);
+#elif SC_PLATFORM_WINDOWS
+        SC_TRY(checkTls(options.persistence != TlsPersistence::MemoryOnly, TlsError::ServerProvisionUnsupported));
+        TlsSchannelProvision           provision;
+        TlsSchannelProvision::NamedKey named{provision};
+        return provision.prepare(*this, chain, key, report, named, options.persistence, options.binding);
+#else
+        return Result::Error(TlsResultCategory, TlsError::ServerProvisionUnsupported);
+#endif
+    };
+    const Result result = finishProvision(report, prepare());
+    if (options.report)
+        *options.report = report;
+    return result;
+}
+
+Result TlsServerCredentials::close()
+{
+    identity = {};
+    return Result(true);
+}
+
+Result TlsServerOptions::setIdentity(TlsServerCredentials& credentials) { return setIdentity(credentials.identity); }
 
 Result TlsServerOptions::setIdentity(const TlsServerIdentity& identity)
 {

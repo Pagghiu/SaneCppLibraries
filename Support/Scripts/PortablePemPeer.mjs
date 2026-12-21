@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {get} from 'node:https';
+import {X509Certificate} from 'node:crypto';
+import {request} from 'node:https';
 
-const [path, port, version] = process.argv.slice(2);
+const [path, chain, port, version, pairs] = process.argv.slice(2);
 const ca = readFileSync(path);
+const leaf = new X509Certificate(readFileSync(chain)).raw;
 const protocol = 'TLSv' + version;
-for (let i = 0; i < 2; ++i) {
-    await new Promise((resolve, reject) => {
-        get({host: '127.0.0.1', port, ca, servername: 'localhost', agent: false,
+for (let i = 0; i < Number(pairs); ++i) {
+    const ready = [];
+    const peer = () => new Promise((resolve, reject) => {
+        const req = request({host: '127.0.0.1', port, ca, servername: 'localhost', agent: false,
              minVersion: protocol, maxVersion: protocol, ALPNProtocols: ['http/1.1'],
              headers: {Host: 'localhost', Connection: 'close'}}, response => {
-            assert.equal(response.socket.authorized, true);
-            assert.equal(response.socket.getProtocol(), protocol);
             assert.equal(response.statusCode, 200);
             let body = '';
             response.setEncoding('utf8');
@@ -24,5 +25,15 @@ for (let i = 0; i < 2; ++i) {
                 resolve();
             });
         }).on('error', reject);
+        req.on('socket', socket => socket.once('secureConnect', () => {
+            assert.equal(socket.authorized, true);
+            assert.equal(socket.getProtocol(), protocol);
+            assert.deepEqual(socket.getPeerCertificate().raw, leaf);
+            ready.push(req);
+            if (ready.length === 2) {
+                for (const pending of ready) pending.end();
+            }
+        }));
     });
+    await Promise.all([peer(), peer()]);
 }

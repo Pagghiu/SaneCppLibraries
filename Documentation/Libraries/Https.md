@@ -47,15 +47,24 @@ repository root:
 ./SC.sh build run BasicHttpsServer Debug -- --help
 @endcode
 
-Use `SC.bat` on Windows. Supply PEM files on Linux or macOS, a PKCS#12 file on macOS, or a DER certificate and existing CNG key
-name on Windows. The server returns `Hello over HTTPS` and stops naturally after `--seconds` (30 by default).
-The [example README](../../Examples/BasicHttpsServer/README.md) contains exact platform commands and verified-client
-instructions. No CA needs to be installed globally for the example.
+Try the same leaf-first PEM certificate chain and unencrypted RSA PKCS#8 private key:
 
-This is the complete runnable starting point, including identity loading, an event loop, error reporting and cleanup.
-Use its README to supply an identity for your platform, then run the verifying client in a second terminal. A successful
-request returns `Hello over HTTPS` followed by a newline. The timer stops the server so that you can observe teardown.
-The following snippets explain the pieces to use in your own application; they are not standalone programs.
+@code{.sh}
+./SC.sh build run BasicHttpsServer Debug -- --certificate=certificate.pem --private-key=private-key.pem --identity-name=MyApplication.Server.v1 --existing-only
+@endcode
+
+Use `SC.bat` on Windows. **Windows also needs an existing matching key** named
+`MyApplication.Server.v1` in the current user's Microsoft Software Key Storage
+Provider. The example verifies the PEM pair against that key before listening.
+Linux and macOS use only the two files. No command here installs a key.
+
+The Windows example served verified HTTPS requests with Schannel on Windows
+11 ARM64 using this policy for both TLS 1.2 and TLS 1.3. To require TLS 1.3,
+add `--tls-version=1.3`.
+
+The server returns `Hello over HTTPS` and stops after 30 seconds. See the
+[example README](../../Examples/BasicHttpsServer/README.md) for verified-client
+instructions and other identity formats.
 
 # Make an HTTPS request
 
@@ -98,16 +107,20 @@ creates a new connection and fresh TLS state.
 
 # Build your own HTTPS server
 
-Load one `SC::TlsServerIdentity identity` from configuration. The application code below is
-the same on every platform. Keep the referenced buffers alive through shutdown.
+Load both files into byte spans as in [BasicHttpsServer](../../Examples/BasicHttpsServer/BasicHttpsServer.cpp).
+Prepare the credentials once, before starting the listener:
 
-| Configuration | Set these identity fields |
-|---------------|---------------------------|
-| PEM files (Linux and macOS) | `certificate` (leaf first), `privateKey` (unencrypted RSA PKCS#8) |
-| PKCS#12 (macOS) | `pkcs12`, optional `password` |
-| Provisioned key (Windows) | DER `certificate`, UTF-16 `keyName`, optional DER `intermediates` |
+@code{.cpp}
+static SC::TlsServerCredentials credentials;
+SC::TlsProvisionOptions provision;
+provision.name        = "MyApplication.Server.v1";
+provision.persistence = SC::TlsPersistence::ExistingOnly;
+SC_TRY(credentials.provision(certificatePem, privateKeyPem, provision));
+@endcode
 
-See [BasicHttpsServer](../../Examples/BasicHttpsServer/BasicHttpsServer.cpp) for file loading.
+Keep the credentials and file buffers alive through shutdown. For an existing
+Windows key without a private key file, or a macOS PKCS#12 archive, use
+`TlsServerIdentity` instead. See [Tls](@ref library_tls).
 
 Include `SaneCppHttps.h`. The server reserves TLS storage for four simultaneous clients.
 Each HTTP slot can be reused by later clients. Select the exact TLS version once:
@@ -118,7 +131,7 @@ using ServerConnection = SC::HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
 static ServerConnection serverConnections[4];
 static SC::HttpsServer<4> server;
 auto options = SC::HttpsServer<4>::forVersion(SC::TlsVersion::TLS13);
-SC_TRY(options.tls.setIdentity(identity));
+SC_TRY(options.tls.setIdentity(credentials));
 
 server.onError = [](SC::Result error)
 {
@@ -258,7 +271,7 @@ Attaching Https to an `HttpAsyncClient` does not disable plain HTTP. `http://` c
 HTTPS uses full-session TLS close only after an exchange that will not reuse the connection. This drains accepted
 output but does not wait for further peer data. It is not a lossless write-half-close. See [Tls](@ref library_tls).
 
-Windows servers use DER certificates and an existing CurrentUser RSA signing key in Microsoft Software Key Storage
+The verified Windows server path uses DER certificates and an existing CurrentUser RSA signing key in Microsoft Software Key Storage
 Provider. Root-only, hostname-verified OpenSSL peers receive HTTPS responses and reuse a server slot in Debug and
 Release in the tested Windows 11 user context. This remains experimental and limited to that user context; services,
 LocalMachine keys and older Windows versions are not established support. Windows PKCS#12 imports are unsupported.
@@ -280,13 +293,13 @@ accepting a connection. Unsupported policy and malformed or mismatched identitie
 starts. Calling `setOptions()` while attached stages policy for the next `init()`; active connections continue using
 the validated snapshot.
 
-The Windows branch requires an already provisioned RSA signing key of at least 2048 bits, accessible without UI in
+The raw Windows identity requires an already provisioned RSA signing key of at least 2048 bits, accessible without UI in
 the current user's loaded profile. `identity.keyName` is a null-terminated UTF-16 span; `identity.intermediates` is a
 read-only span of DER certificate spans. Do not combine this identity with PEM or PKCS#12 fields on Schannel.
-The other branches supply only the identity format used by that native/runtime provider.
+The experimental PEM path converts the certificate chain to DER and checks the named key before server startup.
 
 Native Windows and macOS servers support TLS 1.2, one default identity, and HTTP/1.1
-fallback without ALPN. Explicit Secure Transport selection requires memory-only PKCS#12 import and does
+fallback without ALPN. Explicit Secure Transport selection accepts memory-only PEM or PKCS#12 and does
 not silently substitute an external provider. Older-macOS OpenSSL compatibility is outside this native Draft scope.
 
 Schannel does not create, import, replace or delete the persisted key. The application owns its provisioning,
@@ -369,7 +382,7 @@ If you only serve TLS 1.3, fix the protocol in the server type:
 @code{.cpp}
 static SC::HttpsServer<4, SC::TlsVersion::TLS13> server;
 auto options = server.forVersion(SC::TlsVersion::TLS13);
-SC_TRY(options.tls.setIdentity(identity));
+SC_TRY(options.tls.setIdentity(credentials));
 @endcode
 
 On macOS this uses Network.framework exclusively: 7,432 bytes per TLS slot

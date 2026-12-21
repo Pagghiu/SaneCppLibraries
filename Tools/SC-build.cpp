@@ -832,6 +832,10 @@ Result configureExamplesConsole(const Parameters& parameters, Workspace& workspa
         nameBuilder.finalize();
         name = normalizedName.view();
 
+        const bool pemUtility = name == "WindowsPemProvision";
+        if (pemUtility and parameters.platform != Platform::Windows)
+            continue;
+
         String taskflowBenchmarksRoot = StringEncoding::Utf8;
         bool   hasTaskflowBenchmarks  = false;
         if (name == "FibersSkynetBenchmark")
@@ -864,6 +868,11 @@ Result configureExamplesConsole(const Parameters& parameters, Workspace& workspa
             String skynetRoot = StringEncoding::Utf8;
             SC_TRY(Path::join(skynetRoot, {taskflowBenchmarksRoot.view(), "benchmarks", "skynet"}));
             SC_TRY(project.addIncludePaths({taskflowBenchmarksRoot.view(), skynetRoot.view()}));
+        }
+        else if (pemUtility)
+        {
+            // The tool compiles the TLS implementation directly, without linking SC.cpp.
+            configureSaneStrictNoStdCpp(project);
         }
         else if (name.startsWith("Await"))
         {

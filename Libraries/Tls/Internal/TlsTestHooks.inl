@@ -1,6 +1,163 @@
 // Copyright (c) Stefano Cristiano
 // SPDX-License-Identifier: MIT
 
+#if SC_PLATFORM_WINDOWS
+bool TlsTestHooks::schannelLeafFingerprint(TlsCertificateChain pem, unsigned char (&fingerprint)[32])
+{
+    TlsSchannelProvision runtime;
+    const auto           hash =
+        tlsFunction<decltype(&::CryptHashCertificate2)>(loadSymbol(runtime.crypto, "CryptHashCertificate2"));
+    Span<const char> bodies[5];
+    BYTE             der[8192];
+    size_t           size   = 0;
+    DWORD            length = sizeof(fingerprint);
+    return hash and
+           countTlsPemItems(pem.pemCertificateChain, "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----",
+                            bodies) != 0 and
+           decodeTlsPemBody(bodies[0], der, size) and
+           hash(BCRYPT_SHA256_ALGORITHM, 0, nullptr, der, static_cast<DWORD>(size), fingerprint, &length) and
+           length == sizeof(fingerprint);
+}
+
+#include "TlsSchannelImport.inl"
+
+// Use the provisioning state machine, but never pass a name to CNG. The first
+// lookup models absence; reopening must fail and prevent publication.
+struct TlsUnnamedTrialKey : TlsSchannelImport
+{
+    using TlsSchannelImport::TlsSchannelImport;
+    Lookup open(NCRYPT_PROV_HANDLE current, LPCWSTR)
+    {
+        if (provider)
+            return Lookup::Failed;
+        provider = current;
+        return Lookup::Absent;
+    }
+
+    bool reconciled() const { return true; }
+    bool mayCreate() const { return provider != 0; }
+    bool recordIntent() const { return true; }
+    bool recordCompletion() const { return false; }
+    bool createExclusive() { return create(provider, &handle, NCRYPT_RSA_ALGORITHM, nullptr, 0, 0) == ERROR_SUCCESS; }
+};
+
+Result TlsTestHooks::checkSchannelPolicyOrder(TlsServerCredentials& credentials, TlsCertificateChain pem,
+                                              TlsProvisionReport& report)
+{
+    TlsSchannelProvision runtime;
+    TlsUnnamedTrialKey   trial(runtime);
+    report = {};
+    if (not trial.predecode(pem))
+        return finishProvision(report, Result::Error(TlsResultCategory, TlsError::ServerProvisionKey));
+    memcpy(report.name, "Fixture.v1", sizeof("Fixture.v1"));
+    const Result result = runtime.prepare(credentials, pem.pemCertificateChain, pem.pemPrivateKey, report, trial,
+                                          TlsPersistence::AllowIfRequired);
+    return finishProvision(report, result);
+}
+
+Result TlsTestHooks::checkSchannelPem(TlsServerCredentials& credentials, TlsCertificateChain pem,
+                                      NamedKeyScript& script, TlsProvisionReport& report)
+{
+    struct SimulatedKey
+    {
+        NamedKeyScript& script;
+        using Lookup = TlsSchannelProvision::Lookup;
+        Lookup open(NCRYPT_PROV_HANDLE, LPCWSTR name)
+        {
+            ++script.opens;
+            if (memcmp(name, L"Fixture.v1", sizeof(L"Fixture.v1")) != 0)
+                return Lookup::Failed;
+            if (script.missingOnReopen and script.opens == 2)
+                return Lookup::Absent;
+            if (script.found)
+                return Lookup::Found;
+            return script.absent ? Lookup::Absent : Lookup::Failed;
+        }
+        using Journal = NamedKeyScript::Journal;
+        bool reconciled() const { return script.journal == Journal::Empty or script.journal == Journal::Completed; }
+        bool mayCreate() const { return script.journal == Journal::Empty; }
+        bool recordIntent()
+        {
+            ++script.intents;
+            if (not mayCreate())
+                return false;
+            const bool failed = script.failure == TlsProvisionPhase::RecordIntent;
+            if (not failed or script.loseAcknowledgment)
+            {
+                if (script.store and not script.store->recordIntent())
+                    return false;
+                script.journal        = Journal::Pending;
+                script.pendingAttempt = script.intents;
+            }
+            return not failed;
+        }
+        bool createExclusive()
+        {
+            ++script.creates;
+            return script.journal == Journal::Pending and not script.found and
+                   script.failure != TlsProvisionPhase::Create;
+        }
+        bool restrictUsage() const { return script.failure != TlsProvisionPhase::Restrict; }
+        bool restricted() { return ++script.policyReads != script.invalidPolicyRead; }
+        bool supplyBlob()
+        {
+            ++script.blobs;
+            return script.policyReads == 1 and script.failure != TlsProvisionPhase::Import;
+        }
+        bool finalize()
+        {
+            ++script.finalizations;
+            if (script.policyReads != 2 or script.failure == TlsProvisionPhase::Finalize)
+                return false;
+            script.found = true;
+            return true;
+        }
+        bool recordCompletion()
+        {
+            ++script.completions;
+            const auto attempt = script.staleCompletion ? script.intents - 1 : script.intents;
+            if (script.journal != Journal::Pending or script.closes != 2 or script.pendingAttempt != attempt)
+                return false;
+            const bool failed = script.failure == TlsProvisionPhase::RecordCompletion;
+            if (not failed or script.loseAcknowledgment)
+            {
+                if (script.store and not script.store->completeAttempt())
+                    return false;
+                script.journal = Journal::Completed;
+            }
+            return not failed;
+        }
+        bool policy(DWORD& type, DWORD& usage, DWORD& exports) const
+        {
+            type  = script.machine ? NCRYPT_MACHINE_KEY_FLAG : 0;
+            usage = NCRYPT_ALLOW_SIGNING_FLAG;
+            if (script.extraUsage)
+                usage |= NCRYPT_ALLOW_DECRYPT_FLAG;
+            exports = script.exportable ? NCRYPT_ALLOW_EXPORT_FLAG : 0;
+            return script.readable and script.failure != TlsProvisionPhase::VerifyCreated;
+        }
+        bool matches(PCCERT_CONTEXT) const
+        {
+            return script.creates and script.opens == 1 ? script.originalMatched : script.matched;
+        }
+        bool close()
+        {
+            ++script.closes;
+            return script.released and not(script.failSecondClose and script.closes == 2);
+        }
+    };
+    if (script.store)
+        script.journal = script.store->read();
+    SimulatedKey         named{script};
+    TlsSchannelProvision provision;
+    provision.failProviderRelease = script.failProviderRelease;
+    report                        = {};
+    memcpy(report.name, "Fixture.v1", sizeof("Fixture.v1"));
+    return finishProvision(report, provision.prepare(credentials, pem.pemCertificateChain, pem.pemPrivateKey, report,
+                                                     named, script.persistence, script.binding));
+}
+#endif
+
 bool TlsTestHooks::requestKeyUpdate(TlsConnection& connection, bool requestPeer)
 {
 #if SC_PLATFORM_LINUX
