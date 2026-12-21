@@ -1735,11 +1735,12 @@ static SC::Result deliverPendingTlsHandshake(FixedTlsEncryptedWritable& source, 
     return SC::Result(true);
 }
 
-template <SC::size_t SliceCount, SC::size_t SliceSize, SC::size_t DescriptorCount = SliceCount>
+template <SC::size_t SliceCount, SC::size_t SliceSize, SC::size_t DescriptorCount = SliceCount,
+          typename Storage = char[SliceCount * SliceSize]>
 struct TlsTestBufferPool
 {
     SC::AsyncBufferView  buffers[DescriptorCount];
-    char                 memory[SliceCount * SliceSize];
+    Storage              memory;
     SC::AsyncBuffersPool pool;
 
     SC::Result init()
@@ -1752,18 +1753,37 @@ struct TlsTestBufferPool
 
 #include "TlsTestSchannelAsync.h"
 
+// The tests use one peer pair at a time. Keep only the large scratch buffers
+// off the Windows stack, with fresh stream state for each test.
 struct TlsTestEncryptedStreams
 {
-    TlsTestBufferPool<12, 4096, 16> buffers;
-    char                            outputMemory[65536];
-    TlsManualEncryptedReadable      input;
-    FixedTlsEncryptedWritable       output;
+    struct Scratch
+    {
+        char inputMemory[12 * 4096];
+        char outputMemory[65536];
+    };
+
+    static Scratch& scratch(bool server)
+    {
+        static Scratch peers[2];
+        return peers[server ? 1 : 0];
+    }
+
+    TlsTestBufferPool<12, 4096, 16, SC::Span<char>> buffers;
+
+    TlsManualEncryptedReadable input;
+    FixedTlsEncryptedWritable  output;
+
+    explicit TlsTestEncryptedStreams(bool server)
+    {
+        buffers.memory = scratch(server).inputMemory;
+        output.storage = scratch(server).outputMemory;
+    }
 
     SC::Result init()
     {
         SC_TRY(buffers.init());
         SC_TRY(input.init(buffers.pool));
-        output.storage = outputMemory;
         return output.init(buffers.pool);
     }
 };
@@ -1783,8 +1803,8 @@ static SC::Result expectAsyncKeyUpdate(bool gnuTLSServer, bool serverInitiates, 
     TlsBackend serverBackend;
     SC_TRY(clientBackend.init(clientBackendOptions));
     SC_TRY(serverBackend.init(serverBackendOptions));
-    TlsTestEncryptedStreams clientStreams;
-    TlsTestEncryptedStreams serverStreams;
+    TlsTestEncryptedStreams clientStreams{false};
+    TlsTestEncryptedStreams serverStreams{true};
     SC_TRY(clientStreams.init());
     SC_TRY(serverStreams.init());
 
@@ -1986,8 +2006,8 @@ static SC::Result checkDelayedTlsWriteClose(bool checkReceiveRecovery = false, b
     TlsBackend backend;
     SC_TRY(backend.init(options));
 
-    TlsTestEncryptedStreams clientStreams;
-    TlsTestEncryptedStreams serverStreams;
+    TlsTestEncryptedStreams clientStreams{false};
+    TlsTestEncryptedStreams serverStreams{true};
     SC_TRY(clientStreams.init());
     SC_TRY(serverStreams.init());
 
@@ -2847,8 +2867,8 @@ struct SC::TlsTest : public SC::TestCase
             {TlsBackendKind::OpenSSL3}, {TlsBackendKind::OpenSSL3},
             [&](TlsBackend& clientBackend, TlsBackend& serverBackend)
             {
-                TlsTestEncryptedStreams clientStreams;
-                TlsTestEncryptedStreams serverStreams;
+                TlsTestEncryptedStreams clientStreams{false};
+                TlsTestEncryptedStreams serverStreams{true};
                 SC_TEST_EXPECT(clientStreams.init());
                 SC_TEST_EXPECT(serverStreams.init());
 
@@ -3286,7 +3306,19 @@ struct SC::TlsTest : public SC::TestCase
             const SC::Span<const char> key{"key", 3};
             SC::TlsProvisionOptions    policy;
             SC::TlsProvisionReport     outcome;
-            policy.report = &outcome;
+            policy.report  = &outcome;
+            policy.backend = TlsBackendKind::None;
+            SC_TEST_EXPECT(not first.provision(chain, key, policy));
+#if SC_PLATFORM_WINDOWS || SC_PLATFORM_LINUX || SC_PLATFORM_APPLE
+            policy.backend = TlsBackendKind::OpenSSL3;
+            SC_TEST_EXPECT(first.provision(chain, key, policy));
+            SC_TEST_EXPECT(outcome.disposition == TlsProvisionDisposition::NoWrite and outcome.provider.isEmpty());
+            SC_TEST_EXPECT(options.setIdentity(first));
+            SC_TEST_EXPECT(options.certificate.pemPrivateKey.data() == key.data());
+            SC_TEST_EXPECT(options.setIdentity(archive));
+            SC_TEST_EXPECT(first.close());
+#endif
+            policy.backend = TlsBackendKind::Auto;
             SC_TEST_EXPECT(not first.provision({}, key));
             SC_TEST_EXPECT(not first.provision(chain, {}));
             policy.name = "Server.v1";
@@ -4224,7 +4256,7 @@ struct SC::TlsTest : public SC::TestCase
 #endif
 
                     const TlsBackendCapabilities openSSL3 = TlsBackend::capabilitiesOf(TlsBackendKind::OpenSSL3);
-#if SC_PLATFORM_LINUX || SC_PLATFORM_APPLE
+#if SC_PLATFORM_LINUX || SC_PLATFORM_APPLE || SC_PLATFORM_WINDOWS
                     SC_TEST_EXPECT(openSSL3.supportsClient);
 #else
                     SC_TEST_EXPECT(not openSSL3.supportsClient);
@@ -4234,12 +4266,12 @@ struct SC::TlsTest : public SC::TestCase
 #else
                     SC_TEST_EXPECT(not gnuTLS.supportsServer);
 #endif
-#if SC_PLATFORM_LINUX || SC_PLATFORM_APPLE
+#if SC_PLATFORM_LINUX || SC_PLATFORM_APPLE || SC_PLATFORM_WINDOWS
                     SC_TEST_EXPECT(openSSL3.supportsServer);
 #else
                     SC_TEST_EXPECT(not openSSL3.supportsServer);
 #endif
-#if SC_PLATFORM_LINUX || SC_PLATFORM_APPLE
+#if SC_PLATFORM_LINUX || SC_PLATFORM_APPLE || SC_PLATFORM_WINDOWS
                     SC_TEST_EXPECT(openSSL3.supportsTLS12);
                     SC_TEST_EXPECT(openSSL3.supportsTLS13);
                     SC_TEST_EXPECT(openSSL3.supportsALPN);
@@ -6437,6 +6469,32 @@ struct SC::TlsTest : public SC::TestCase
 
 #endif
 
+#if SC_PLATFORM_WINDOWS
+        if (test_section("Windows explicit OpenSSL3 runtime", Execute::OnlyExplicit))
+        {
+            TlsBackend        backend;
+            TlsBackendOptions options;
+            options.backend        = TlsBackendKind::OpenSSL3;
+            options.minimumVersion = TlsVersion::TLS13;
+            options.requireServer  = true;
+            SC_TEST_EXPECT(backend.init(options));
+            SC_TEST_EXPECT(backend.getKind() == TlsBackendKind::OpenSSL3);
+            SC_TEST_EXPECT(backend.close());
+            SC_TEST_EXPECT(backend.init({}));
+            SC_TEST_EXPECT(backend.getKind() == TlsBackendKind::Schannel);
+            SC_TEST_EXPECT(backend.close());
+        }
+
+        if (test_section("Windows missing OpenSSL3 runtime", Execute::OnlyExplicit))
+        {
+            TlsBackend backend;
+            SC_TEST_EXPECT(not backend.init({TlsBackendKind::OpenSSL3}));
+            SC_TEST_EXPECT(not backend.isInitialized());
+            SC_TEST_EXPECT(backend.init({}));
+            SC_TEST_EXPECT(backend.getKind() == TlsBackendKind::Schannel);
+            SC_TEST_EXPECT(backend.close());
+        }
+#endif
         if (test_section("OpenSSL3 verified client requires server name"))
         {
             checkVerifiedClientRequiresServerName(TlsBackendKind::OpenSSL3);
@@ -6668,6 +6726,23 @@ struct SC::TlsTest : public SC::TestCase
                                           }
                                       }
                                       SC_TEST_EXPECT(rejected);
+                                      SC_TEST_EXPECT(client.getState() == TlsConnectionState::Error);
+                                      closeMemoryConnections(client, server);
+                                  });
+        }
+
+        if (test_section("OpenSSL3 rejects a trusted server with the wrong hostname"))
+        {
+            withMemoryConnections({TlsBackendKind::OpenSSL3}, {TlsBackendKind::OpenSSL3},
+                                  [&](TlsConnection& client, TlsConnection& server, TlsBackend&, TlsBackend&)
+                                  {
+                                      auto options        = localhostClient(TlsVersion::TLS13, TlsVersion::TLS13);
+                                      options.serverName  = "not-localhost.invalid";
+                                      const auto identity = localhostServer(TlsVersion::TLS13, TlsVersion::TLS13);
+                                      SC_TEST_EXPECT(server.startServer(identity));
+                                      SC_TEST_EXPECT(client.startClient(options));
+                                      char encrypted[16384];
+                                      SC_TEST_EXPECT(not completeMemoryBIOHandshake(client, server, encrypted));
                                       SC_TEST_EXPECT(client.getState() == TlsConnectionState::Error);
                                       closeMemoryConnections(client, server);
                                   });
@@ -6974,31 +7049,15 @@ struct SC::TlsTest : public SC::TestCase
                         localhostClient(TlsVersion::TLS12, TlsVersion::TLS12, TlsVerifyMode::VerifyPeer);
                     const auto serverOptions = localhostServer(TlsVersion::TLS12, TlsVersion::TLS12);
 
-                    TlsTestBufferPool<4, 16384, 6> clientInputBuffers;
-                    SC_TEST_EXPECT(clientInputBuffers.init());
+                    TlsTestEncryptedStreams clientStreams{false};
+                    TlsTestEncryptedStreams serverStreams{true};
+                    SC_TEST_EXPECT(clientStreams.init());
+                    SC_TEST_EXPECT(serverStreams.init());
 
-                    TlsTestBufferPool<4, 16384, 6> serverInputBuffers;
-                    SC_TEST_EXPECT(serverInputBuffers.init());
-
-                    TlsTestBufferPool<8, 4096, 10> clientOutputBuffers;
-                    SC_TEST_EXPECT(clientOutputBuffers.init());
-
-                    TlsTestBufferPool<8, 4096, 10> serverOutputBuffers;
-                    SC_TEST_EXPECT(serverOutputBuffers.init());
-
-                    TlsManualEncryptedReadable clientInput;
-                    TlsManualEncryptedReadable serverInput;
-                    SC_TEST_EXPECT(clientInput.init(clientInputBuffers.pool));
-                    SC_TEST_EXPECT(serverInput.init(serverInputBuffers.pool));
-
-                    char                      clientOutputStorage[65536];
-                    char                      serverOutputStorage[65536];
-                    FixedTlsEncryptedWritable clientOutput;
-                    FixedTlsEncryptedWritable serverOutput;
-                    clientOutput.storage = {clientOutputStorage, sizeof(clientOutputStorage)};
-                    serverOutput.storage = {serverOutputStorage, sizeof(serverOutputStorage)};
-                    SC_TEST_EXPECT(clientOutput.init(clientOutputBuffers.pool));
-                    SC_TEST_EXPECT(serverOutput.init(serverOutputBuffers.pool));
+                    auto& clientInput  = clientStreams.input;
+                    auto& serverInput  = serverStreams.input;
+                    auto& clientOutput = clientStreams.output;
+                    auto& serverOutput = serverStreams.output;
 
                     TlsAsyncHandshakePump  clientPump;
                     TlsAsyncHandshakePump  serverPump;

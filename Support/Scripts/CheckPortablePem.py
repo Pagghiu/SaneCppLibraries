@@ -84,7 +84,7 @@ def check(args, directory, version):
                f"--port={args.port}", "--seconds=5"]
     if args.policy != "memory":
         command.extend(["--identity-name=SC.PortablePem.v1", "--" + args.policy])
-    if os.name == "nt":
+    if os.name == "nt" and args.backend == "auto":
         check_windows_rejections(command, key, version)
         return
     key.write_bytes(fixture("HttpsTestWrongHostPrivateKey"))
@@ -118,13 +118,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("config", choices=["Debug", "Release"])
     parser.add_argument("--backend", choices=["auto", "gnutls", "openssl"], default="auto")
-    parser.add_argument("--port", type=int, default=18443)
+    parser.add_argument("--port", type=int, default=18443, help="first of two consecutive loopback ports")
     parser.add_argument("--policy", choices=["memory", "existing-only", "allow-persistence"], default="memory")
     args = parser.parse_args()
-    if os.name == "nt" and (args.policy != "memory" or args.backend != "auto"):
-        parser.error("Windows checks native rejection only; positive tests require a managed fixture")
+    if os.name == "nt" and (args.policy != "memory" or args.backend not in ("auto", "openssl")):
+        parser.error("Windows checks native rejection or explicit memory-only OpenSSL")
     os.chdir(ROOT)
     subprocess.run([BUILD, "build", "compile", "BasicHttpsServer", args.config], check=True)
     with tempfile.TemporaryDirectory() as tmp:
+        # A native listener can outlive the first protocol's final connection.
         for version in ("1.2", "1.3"):
             check(args, Path(tmp), version)
+            args.port += 1

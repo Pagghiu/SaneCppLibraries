@@ -259,6 +259,10 @@ struct SC_TLS_EXPORT TlsProvisionOptions
     /// a binding, even when empty. It is checked before lookup, never retained,
     /// and never authorizes creation. Hold the application lock through provision().
     const TlsProvisionBinding* binding = nullptr;
+
+    /// Use the same selection as the listener. Explicit OpenSSL3 uses PEM in
+    /// memory even on Windows, without resolving a named Schannel key.
+    TlsBackendKind backend = TlsBackendKind::Auto;
 };
 
 /// Address-stable borrowed server configuration. Keep the immutable PEM buffers
@@ -272,8 +276,8 @@ struct SC_TLS_EXPORT TlsServerCredentials
     TlsServerCredentials& operator=(const TlsServerCredentials&) = delete;
     TlsServerCredentials& operator=(TlsServerCredentials&&)      = delete;
 
-    /// Linux and Apple validate the PEM pair at backend startup. Windows requires
-    /// a matching existing CurrentUser key. Neither named policy creates keys yet.
+    /// Memory backends validate the pair at startup. Windows Auto and Schannel
+    /// require an existing CurrentUser key. This method never creates keys.
     [[nodiscard]] Result provision(Span<const char> chain, Span<const char> key,
                                    const TlsProvisionOptions& options = {});
     /// Discard all borrowed options and drain connections first. Never retires keys.

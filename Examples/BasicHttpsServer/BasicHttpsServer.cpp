@@ -118,8 +118,9 @@ struct BasicHttpsServerExample
                 SC_TRY(readIdentityFile(keyPath, extra, identity.privateKey));
                 TlsProvisionReport  outcome;
                 TlsProvisionOptions provision;
-                provision.report = &outcome;
-                provision.name   = identityName;
+                provision.backend = options.backend.backend;
+                provision.report  = &outcome;
+                provision.name    = identityName;
                 if (allowPersistence)
                     provision.persistence = TlsPersistence::AllowIfRequired;
                 else if (existingOnly)

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "Libraries/Https/Https.h"
 #include "Libraries/Common/Deferred.h"
+#include "Libraries/Common/PlacementNew.h"
 #include "Libraries/File/File.h"
 #include "Libraries/Https/HttpsClient.h"
 #include "Libraries/Https/HttpsErrorFormatter.h"
@@ -799,16 +800,27 @@ static SC::Result runVerifiedHttpsScenario(SC::uint16_t port, SC::TlsBackendKind
 #endif
 
     using ServerConnection = SC::HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
-    ServerConnection serverConnections[2];
-    using ForeignConnection = SC::HttpAsyncConnection<1, 1, 256, 256>;
+    // The scenario runs serially. Reserve space off the Windows stack, but
+    // construct fresh slots so no borrowed streams survive between scenarios.
+    struct Slots
+    {
+        ServerConnection          http[2];
+        SC::HttpsServerConnection tls[2];
+    };
+    alignas(Slots) static unsigned char storage[sizeof(Slots)];
+    auto&                               slots = *reinterpret_cast<Slots*>(storage);
+    SC::placementNew(slots);
+    const auto releaseSlots      = SC::MakeDeferred([&] { SC::dtor(slots); });
+    auto&      serverConnections = slots.http;
+    using ForeignConnection      = SC::HttpAsyncConnection<1, 1, 256, 256>;
     ForeignConnection foreignConnections[3];
 
     SC::HttpAsyncServer foreignServer;
     SC_TRY(foreignServer.init(SC::Span<ForeignConnection>(foreignConnections)));
 
-    SC::HttpAsyncServer       server;
-    SC::HttpsServerConnection serverTlsConnections[2];
-    SC::HttpsServerTransport  serverTransport;
+    SC::HttpAsyncServer      server;
+    auto&                    serverTlsConnections = slots.tls;
+    SC::HttpsServerTransport serverTransport;
     for (const auto& connection : serverConnections)
         SC_TRY(SC::Result::Explicit(serverTransport.getTlsInfo(connection) == nullptr));
 
@@ -3349,11 +3361,13 @@ struct SC::HttpsTest : public SC::TestCase
                     void onError(Result result)
                     {
                         ++errors;
-                        test->recordExpectation(
-                            "intentional first-peer abort",
-                            expectAbort and
-                                result.isError(TlsResultCategory,
-                                               TlsError::AsyncDecryptStreamEncryptedStreamEndedWithoutCloseNotify));
+                        bool aborted = result.isError(
+                            TlsResultCategory, TlsError::AsyncDecryptStreamEncryptedStreamEndedWithoutCloseNotify);
+#if SC_PLATFORM_WINDOWS
+                        // IOCP can report the aborted connection as a failed receive instead of EOF.
+                        aborted = aborted or result.isError(AsyncResultCategory, AsyncError::SocketReceiveFailed);
+#endif
+                        test->recordExpectation("intentional first-peer abort", expectAbort and aborted);
                         test->recordExpectation("metadata unavailable from TLS error callback",
                                                 transport->getTlsInfo(*slot) == nullptr);
                     }
@@ -3499,14 +3513,15 @@ struct SC::HttpsTest : public SC::TestCase
                 metadata.freshPeer       = true;
                 struct FreshPeerContext
                 {
-                    HttpsTest*            test       = nullptr;
-                    HttpAsyncServer*      server     = nullptr;
-                    HttpAsyncClient*      client     = nullptr;
-                    HttpsServerTransport* transport  = nullptr;
-                    HttpConnection*       connection = nullptr;
-                    AsyncEventLoop*       loop       = nullptr;
-                    String*               url        = nullptr;
-                    AsyncLoopTimeout      retry;
+                    ServerMetadataContext* metadata   = nullptr;
+                    HttpsTest*             test       = nullptr;
+                    HttpAsyncServer*       server     = nullptr;
+                    HttpAsyncClient*       client     = nullptr;
+                    HttpsServerTransport*  transport  = nullptr;
+                    HttpConnection*        connection = nullptr;
+                    AsyncEventLoop*        loop       = nullptr;
+                    String*                url        = nullptr;
+                    AsyncLoopTimeout       retry;
 
                     void onRetry(AsyncLoopTimeout::Result&)
                     {
@@ -3515,11 +3530,13 @@ struct SC::HttpsTest : public SC::TestCase
                             test->recordExpectation("wait for first peer quiescence", retry.start(*loop, TimeMs{1}));
                             return;
                         }
+                        metadata->expectAbort = false;
                         test->recordExpectation("no stale metadata between peers",
                                                 transport->getTlsInfo(*connection) == nullptr);
                         test->recordExpectation("fresh peer on reused slot", client->get(*loop, url->view(), true));
                     }
                 } fresh;
+                fresh.metadata   = &metadata;
                 fresh.test       = this;
                 fresh.server     = &server;
                 fresh.client     = &nextClient;

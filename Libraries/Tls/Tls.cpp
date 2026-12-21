@@ -455,6 +455,8 @@ struct TlsConnection::Internal
     static_assert(sizeof(SchannelState) <= WindowsStorageSize, "TlsConnection Windows backend storage too small");
     static_assert(sizeof(BufferedState) <= AppleStorageSize, "TlsConnection Apple buffered backend storage too small");
     static_assert(sizeof(OpenSSLState) <= LinuxStorageSize, "TlsConnection Linux OpenSSL backend storage too small");
+    static_assert(sizeof(OpenSSLState) <= WindowsStorageSize,
+                  "TlsConnection Windows OpenSSL backend storage too small");
     static_assert(sizeof(BufferedState) <= LinuxStorageSize, "TlsConnection Linux buffered backend storage too small");
 
     void* backendContext  = nullptr;
@@ -846,15 +848,26 @@ Result TlsServerCredentials::provision(Span<const char> chain, Span<const char> 
         for (size_t i = 0; i < options.name.sizeInBytes(); i += width)
             report.name[i / width] = options.name.bytesWithoutTerminator()[i];
         SC_TRY(checkTls(not chain.empty() and not key.empty(), TlsError::ServerIdentityInvalid));
-#if SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
+        bool supported =
+            options.backend == TlsBackendKind::Auto or TlsBackend::capabilitiesOf(options.backend).supportsServer;
+#if SC_PLATFORM_APPLE
+        supported = supported or options.backend == TlsBackendKind::NetworkFramework;
+#endif
+        SC_TRY(checkTls(supported, TlsError::ServerProvisionUnsupported));
+#if SC_PLATFORM_WINDOWS
+        if (options.backend != TlsBackendKind::OpenSSL3)
+        {
+            SC_TRY(checkTls(options.persistence != TlsPersistence::MemoryOnly, TlsError::ServerProvisionUnsupported));
+            TlsSchannelProvision           provision;
+            TlsSchannelProvision::NamedKey named{provision};
+            return provision.prepare(*this, chain, key, report, named, options.persistence, options.binding);
+        }
+#endif
+#if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
+        SC_TRY(checkTls(options.binding == nullptr, TlsError::ServerProvisionOptionsInvalid));
         identity.certificate = chain;
         identity.privateKey  = key;
         return Result(true);
-#elif SC_PLATFORM_WINDOWS
-        SC_TRY(checkTls(options.persistence != TlsPersistence::MemoryOnly, TlsError::ServerProvisionUnsupported));
-        TlsSchannelProvision           provision;
-        TlsSchannelProvision::NamedKey named{provision};
-        return provision.prepare(*this, chain, key, report, named, options.persistence, options.binding);
 #else
         return Result::Error(TlsResultCategory, TlsError::ServerProvisionUnsupported);
 #endif
@@ -942,7 +955,7 @@ TlsBackendCapabilities TlsBackend::capabilitiesOf(TlsBackendKind backend)
     const bool native = false;
 #endif
     bool portable = false;
-#if SC_PLATFORM_LINUX || SC_PLATFORM_APPLE
+#if SC_PLATFORM_LINUX || SC_PLATFORM_APPLE || SC_PLATFORM_WINDOWS
     portable = backend == TlsBackendKind::OpenSSL3;
 #if SC_PLATFORM_LINUX
     portable = portable or backend == TlsBackendKind::GnuTLS;

@@ -29,9 +29,61 @@ static bool asciiDNSNameEquals(StringSpan lhs, StringSpan rhs)
     return true;
 }
 
+#if SC_PLATFORM_WINDOWS
+static bool matchesOpenSSLPath(HMODULE module, const wchar_t* expected)
+{
+    wchar_t     path[1024];
+    const DWORD size = ::GetModuleFileNameW(module, path, 1024);
+    return size != 0 and size < 1024 and ::CompareStringOrdinal(path, -1, expected, -1, TRUE) == CSTR_EQUAL;
+}
+
+static Result loadWindowsOpenSSL(void*& primary, void*& secondary)
+{
+    wchar_t ssl[1024];
+    wchar_t crypto[1024];
+    DWORD   prefix = ::GetModuleFileNameW(nullptr, ssl, 1024);
+    SC_TRY(checkTls(prefix < 1024, TlsError::BackendOpenSSL3LibsslUnavailable));
+    while (prefix and ssl[prefix - 1] != L'\\')
+        --prefix;
+    SC_TRY(checkTls(prefix != 0 and prefix + 32 <= 1024, TlsError::BackendOpenSSL3LibsslUnavailable));
+    memcpy(crypto, ssl, prefix * sizeof(wchar_t));
+
+    // Use the dependency name from the selected distribution, never a renamed DLL.
+#if defined(_M_X64) || defined(__x86_64__)
+    constexpr wchar_t sslName[]    = L"libssl-3-x64.dll";
+    constexpr wchar_t cryptoName[] = L"libcrypto-3-x64.dll";
+#else
+    constexpr wchar_t sslName[]    = L"libssl-3.dll";
+    constexpr wchar_t cryptoName[] = L"libcrypto-3.dll";
+#endif
+    memcpy(ssl + prefix, sslName, sizeof(sslName));
+    memcpy(crypto + prefix, cryptoName, sizeof(cryptoName));
+
+    // Windows may reuse an already loaded dependency by basename.
+    HMODULE existing = ::GetModuleHandleW(cryptoName);
+    SC_TRY(
+        checkTls(not existing or matchesOpenSSLPath(existing, crypto), TlsError::BackendOpenSSL3LibcryptoUnavailable));
+    HMODULE library = ::LoadLibraryExW(ssl, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    primary         = library;
+    SC_TRY(checkTls(library and matchesOpenSSLPath(library, ssl), TlsError::BackendOpenSSL3LibsslUnavailable));
+
+    // Acquire a separate reference to the dependency, without a second DLL search.
+    HMODULE dependency = nullptr;
+    SC_TRY(
+        checkTls(::GetModuleHandleExW(0, cryptoName, &dependency) != 0, TlsError::BackendOpenSSL3LibcryptoUnavailable));
+    secondary        = dependency;
+    const auto major = tlsFunction<unsigned (*)()>(loadSymbol(secondary, "OPENSSL_version_major"));
+    SC_TRY(checkTls(matchesOpenSSLPath(dependency, crypto) and major and major() == 3,
+                    TlsError::BackendOpenSSL3LibcryptoUnavailable));
+    return Result(true);
+}
+#endif
+
 static Result loadOpenSSL3(void*& primary, void*& secondary)
 {
-#if SC_PLATFORM_LINUX || SC_PLATFORM_APPLE
+#if SC_PLATFORM_WINDOWS
+    return loadWindowsOpenSSL(primary, secondary);
+#elif SC_PLATFORM_LINUX || SC_PLATFORM_APPLE
     primary = loadLibrary("libssl.so.3");
 #if SC_PLATFORM_APPLE
     if (primary == nullptr)

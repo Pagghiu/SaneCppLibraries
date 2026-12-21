@@ -115,13 +115,16 @@ SC::TlsServerOptions options;
 SC_TRY(options.setIdentity(credentials));
 @endcode
 
-| Policy | Linux and macOS | Windows (experimental) |
+| Policy | Linux, macOS or explicit OpenSSL 3 | Windows Auto / Schannel |
 |--------|-----------------|------------------------|
 | MemoryOnly (default, omit name) | Borrow PEM | Unsupported |
 | ExistingOnly | Borrow PEM | Require a matching named key |
 | AllowIfRequired | Borrow PEM | Same as ExistingOnly for now; no creation |
 
-On Windows the application must already own the matching non-exportable,
+For a Windows OpenSSL 3 listener, set `provision.backend = SC::TlsBackendKind::OpenSSL3`
+and omit the name and persistence fields. No key store is involved.
+
+For Schannel the application must already own the matching non-exportable,
 signing-only RSA key (at least 2048 bits) in the CurrentUser Microsoft Software
 Key Storage Provider. `ExistingOnly` was tested with Schannel on Windows 11
 ARM64, including reuse after a process restart and after server shutdown.
@@ -276,7 +279,7 @@ DNS, or understand HTTP.
 
 | Platform | Client | Server | `Auto` backend | TLS versions |
 |----------|--------|--------|----------------|--------------|
-| Windows | Yes | Yes; caller-provisioned CurrentUser key | OS Schannel | TLS 1.2 by default, explicit 1.3 |
+| Windows | Yes | Yes; named key for Schannel or PEM for explicit OpenSSL 3 | OS Schannel | TLS 1.2 by default, explicit 1.3 |
 | macOS | Yes | Yes; memory-only RSA PEM or PKCS#12 | OS Secure Transport | TLS 1.2; separate Network.framework transport for 1.3 |
 | Linux | Yes | Yes | GnuTLS, then OpenSSL 3 | TLS 1.2 and 1.3 |
 
@@ -425,9 +428,25 @@ deployments that require a specific provider.
 `backend.getCapabilities()` reports what the selected SC adapter implements. It does not merely repeat theoretical
 provider features.
 
+## Windows with OpenSSL 3
+
+Set `selection.backend = SC::TlsBackendKind::OpenSSL3` for a memory-only PEM server
+or an OpenSSL client. Deploy a matching pair beside the **executable**:
+
+| Target | SSL | Crypto |
+|--------|-----|--------|
+| ARM64 | `libssl-3.dll` | `libcrypto-3.dll` |
+| x64 | `libssl-3-x64.dll` | `libcrypto-3-x64.dll` |
+
+Use a trusted application directory and keep both DLLs updated together. Do not
+rename them or mix distributions in the process. SC does not search PATH for the
+pair. Missing DLLs fail initialization; `Auto` never switches to OpenSSL on Windows.
+
 # Certificate trust
 
-With no custom CA configured, the backend uses system trust. Verification is enabled by `Default` and `VerifyPeer`.
+With no custom CA configured, native backends use system trust. OpenSSL uses its own default
+verification paths; supply `caCertificates` instead of assuming Windows roots are available.
+Verification is enabled by `Default` and `VerifyPeer`.
 `InsecureNoVerify` must be selected explicitly and should be limited to controlled testing.
 
 To replace system roots with a caller-provided PEM bundle:

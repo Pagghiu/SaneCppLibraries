@@ -33,7 +33,7 @@ issuer and the certificate must match the requested hostname.
 You supply the event loop and HTTP connection storage. Use `HttpsServer<N>` for a fixed-capacity server,
 or attach the lower-level transport adapters to an existing Http client or server.
 
-Windows and macOS use OS TLS APIs. Linux loads an installed GnuTLS or OpenSSL 3 provider at runtime. Consumers do
+Windows and macOS default to OS TLS APIs. Linux loads an installed GnuTLS or OpenSSL 3 provider at runtime. Consumers do
 not need provider headers or TLS link flags. Platform-specific certificate formats are described below.
 
 # Try the basic HTTPS server
@@ -53,10 +53,17 @@ Try the same leaf-first PEM certificate chain and unencrypted RSA PKCS#8 private
 ./SC.sh build run BasicHttpsServer Debug -- --certificate=certificate.pem --private-key=private-key.pem --identity-name=MyApplication.Server.v1 --existing-only
 @endcode
 
-Use `SC.bat` on Windows. **Windows also needs an existing matching key** named
+Use `SC.bat` on Windows. **Schannel also needs an existing matching key** named
 `MyApplication.Server.v1` in the current user's Microsoft Software Key Storage
 Provider. The example verifies the PEM pair against that key before listening.
 Linux and macOS use only the two files. No command here installs a key.
+
+For memory-only Windows startup, deploy the [OpenSSL 3 DLL pair](@ref library_tls)
+beside the executable and select it explicitly:
+
+@code{.sh}
+SC.bat build run BasicHttpsServer Debug -- --backend=openssl --certificate=certificate.pem --private-key=private-key.pem --tls-version=1.3
+@endcode
 
 The Windows example served verified HTTPS requests with Schannel on Windows
 11 ARM64 using this policy for both TLS 1.2 and TLS 1.3. To require TLS 1.3,
@@ -112,7 +119,9 @@ Prepare the credentials once, before starting the listener:
 
 @code{.cpp}
 static SC::TlsServerCredentials credentials;
+auto options = SC::HttpsServer<4>::forVersion(SC::TlsVersion::TLS13);
 SC::TlsProvisionOptions provision;
+provision.backend     = options.backend.backend;
 provision.name        = "MyApplication.Server.v1";
 provision.persistence = SC::TlsPersistence::ExistingOnly;
 SC_TRY(credentials.provision(certificatePem, privateKeyPem, provision));
@@ -123,14 +132,13 @@ Windows key without a private key file, or a macOS PKCS#12 archive, use
 `TlsServerIdentity` instead. See [Tls](@ref library_tls).
 
 Include `SaneCppHttps.h`. The server reserves TLS storage for four simultaneous clients.
-Each HTTP slot can be reused by later clients. Select the exact TLS version once:
+Each HTTP slot can be reused by later clients. Attach the prepared credentials:
 
 @code{.cpp}
 using ServerConnection = SC::HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
 
 static ServerConnection serverConnections[4];
 static SC::HttpsServer<4> server;
-auto options = SC::HttpsServer<4>::forVersion(SC::TlsVersion::TLS13);
 SC_TRY(options.tls.setIdentity(credentials));
 
 server.onError = [](SC::Result error)
@@ -283,7 +291,7 @@ In plain terms:
 
 - You can make verified HTTP/1.1 HTTPS requests on all three desktop platforms.
 - You can create a basic HTTP/1.1 HTTPS server on Windows, macOS, and Linux.
-- Windows servers borrow one caller-provisioned CNG key; macOS servers load one RSA PEM or PKCS#12 identity. Both default to TLS 1.2.
+- Schannel borrows one caller-provisioned CNG key. Explicit Windows OpenSSL 3 takes PEM directly. macOS accepts RSA PEM or PKCS#12.
 - Linux servers use PEM identities and can also enable ALPN, mutual TLS, and TLS 1.3.
 - Linux needs an accepted GnuTLS or OpenSSL 3 shared library at runtime; setup returns an error when neither is present.
 
