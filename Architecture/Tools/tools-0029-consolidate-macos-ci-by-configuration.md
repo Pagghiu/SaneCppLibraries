@@ -4,6 +4,7 @@ Status: Accepted
 Date: 2026-11-30
 
 Fixture placement revised by [TOOLS-0030](tools-0030-balance-macos-ci-work.md).
+Runner acquisition failure policy revised by [TOOLS-0031](tools-0031-tolerate-macos-runner-unavailability.md).
 
 ## Context
 

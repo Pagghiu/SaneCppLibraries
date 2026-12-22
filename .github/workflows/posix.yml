@@ -218,6 +218,8 @@ jobs:
   macos:
     if: github.event_name != 'schedule'
     name: core (${{ matrix.config }}, macos-latest)
+    # The Linux gate below distinguishes runner acquisition failures from test failures.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -631,11 +633,65 @@ jobs:
           _Build/_Packages/linux-sysroot_musl_arm64
         key: ${{ steps.linux_sysroot_musl_arm64_cache.outputs.cache-primary-key }}
 
+  macos-result:
+    if: always() && github.event_name != 'schedule'
+    needs: [macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+    steps:
+    - name: Check macOS workload results
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python3 - <<'PYCODE'
+        import json
+        import os
+        import subprocess
+
+        repo = os.environ['GITHUB_REPOSITORY']
+        run = os.environ['GITHUB_RUN_ID']
+
+        def api(path):
+            return json.loads(subprocess.check_output(['gh', 'api', '--paginate', '--slurp', path]))
+
+        # Include earlier attempts so re-running only failed jobs retains successful lanes.
+        pages = api(f'repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100')
+        jobs = [job for page in pages for job in page['jobs']]
+        failed = False
+        for config in ('Debug', 'Release'):
+            name = f'core ({config}, macos-latest)'
+            matches = [job for job in jobs if job['name'] == name]
+            if not matches:
+                raise SystemExit(f'Missing expected job: {name}')
+            job = max(matches, key=lambda job: job['id'])
+            conclusion = job['conclusion']
+            steps = job['steps']
+            print(f'{name}: {conclusion}')
+            if conclusion == 'success' and steps and all(
+                step['conclusion'] in ('success', 'skipped') for step in steps
+            ):
+                continue
+            if conclusion == 'cancelled' and not job['runner_id'] and not job['runner_name'] and not steps:
+                check_id = job['check_run_url'].rsplit('/', 1)[-1]
+                annotations = api(f'repos/{repo}/check-runs/{check_id}/annotations?per_page=100')
+                if any('The job was not acquired by Runner of type hosted' in annotation['message']
+                       for page in annotations for annotation in page):
+                    print(f'::warning::{name}: GitHub could not provide a runner; macOS coverage unavailable')
+                    continue
+            failed = True
+        if failed:
+            raise SystemExit('A macOS workload did not succeed')
+        PYCODE
+
   # Preserve the original required check names over the Linux and macOS workloads.
   build:
     if: always() && github.event_name != 'schedule'
-    needs: [core, macos]
+    needs: [core, macos-result]
     strategy:
+      fail-fast: false
       matrix:
         include:
           - config: Debug
