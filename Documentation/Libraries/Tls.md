@@ -132,6 +132,46 @@ The application controls enrollment, rotation and retirement. SC never
 creates or deletes the named key during TLS provisioning. For a separate,
 explicit import step see [WindowsPemProvision](../../Examples/WindowsPemProvision/README.md).
 
+## Optional application startup enrollment
+
+Prefer the separate utility when the serving process should be read-only. To
+automate enrollment during application startup, build the TLS implementation
+and callers with `SC_TLS_ENABLE_MANAGED_PEM=1`. This does not change ordinary
+`provision()`. Use a dedicated account and the same [profile, RSA-2048 and
+journal requirements](../../Examples/WindowsPemProvision/README.md) as the utility.
+
+@code{.cpp}
+SC::TlsManagedPem operation;
+operation.name = "MyApplication.Server.v1";
+operation.attempt = attemptId; // 32 lowercase hex digits, retained across restarts
+operation.admission = admission; // from the application's protected deployment record
+
+SC::TlsManagedPem::Outcome outcome;
+SC::TlsServerCredentials credentials;
+SC::TlsCertificateChain pem;
+pem.pemCertificateChain = certificatePem;
+pem.pemPrivateKey = privateKeyPem;
+SC_TRY(operation.prepare(credentials, pem, options.backend.backend, outcome));
+// Record successful enrollment durably before serving.
+SC_TRY(options.tls.setIdentity(credentials));
+@endcode
+
+For Windows Schannel, hold exclusive control of the name and profile:
+
+1. **First start:** durably mark the unique attempt spent outside the profile
+   before granting `Admission::EnrollOnce`. Never derive this decision from a
+   missing key or file. The extension records intent, imports once and reopens
+   the key to check its identity and policy.
+2. **Restart:** grant `Admission::VerifyCompleted` only after independently
+   recording success for the same attempt, account, name and leaf fingerprint.
+   A missing key or mismatched journal is an error, never a request to recreate.
+3. **Interrupted or failed:** keep `Admission::Unresolved`. Preserve the report
+   and journal for manual reconciliation. Never retry enrollment automatically.
+
+Memory-only providers ignore admission and borrow the PEM buffers. Keep all
+credentials and inputs alive through drain. Rotation uses a fresh name and
+attempt. The application alone retires keys.
+
 Check the result even when the report says VerifiedReuse. The report separates
 the primary error from a failure to release temporary resources. On Linux and
 macOS, provisioning borrows the buffers; the backend checks the pair at startup.

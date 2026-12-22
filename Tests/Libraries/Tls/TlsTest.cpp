@@ -3293,6 +3293,54 @@ struct SC::TlsTest : public SC::TestCase
             }
         }
 #endif
+#if defined(SC_TLS_ENABLE_MANAGED_PEM) && SC_TLS_ENABLE_MANAGED_PEM
+        if (test_section("managed PEM startup admission"))
+        {
+            runTlsTestSection(
+                [&]()
+                {
+                    TlsManagedPem          operation;
+                    TlsManagedPem::Outcome outcome;
+                    TlsServerCredentials   credentials;
+                    TlsServerOptions       options;
+                    TlsCertificateChain    pem;
+                    pem.pemCertificateChain = {"chain", 5};
+                    pem.pemPrivateKey       = {"key", 3};
+#if SC_PLATFORM_WINDOWS
+                    SC_TEST_EXPECT(not operation.prepare(credentials, pem, TlsBackendKind::Auto, outcome));
+                    SC_TEST_EXPECT(outcome.report.primary ==
+                                   Result::Error(TlsResultCategory, TlsError::ServerProvisionPending));
+                    operation.name      = "Server.Test";
+                    operation.admission = TlsManagedPem::Admission::EnrollOnce;
+                    operation.attempt   = "00000000000000000000000000000000";
+                    SC_TEST_EXPECT(not operation.prepare(credentials, pem, TlsBackendKind::Schannel, outcome));
+                    SC_TEST_EXPECT(outcome.report.primary ==
+                                   Result::Error(TlsResultCategory, TlsError::ServerProvisionOptionsInvalid));
+                    SC_TEST_EXPECT(outcome.journalClosed and
+                                   outcome.report.disposition == TlsProvisionDisposition::NoWrite);
+                    SC_TEST_EXPECT(not options.setIdentity(credentials));
+#endif
+#if SC_PLATFORM_WINDOWS || SC_PLATFORM_LINUX || SC_PLATFORM_APPLE
+                    operation.admission = TlsManagedPem::Admission::EnrollOnce;
+                    SC_TEST_EXPECT(operation.prepare(credentials, pem, TlsBackendKind::OpenSSL3, outcome));
+                    SC_TEST_EXPECT(outcome.report.disposition == TlsProvisionDisposition::NoWrite);
+                    SC_TEST_EXPECT(not operation.prepare(credentials, pem, TlsBackendKind::Auto, outcome));
+                    SC_TEST_EXPECT(outcome.report.primary ==
+                                   Result::Error(TlsResultCategory, TlsError::ServerCredentialsBusy));
+                    SC_TEST_EXPECT(options.setIdentity(credentials));
+                    SC_TEST_EXPECT(options.certificate.pemPrivateKey.data() == pem.pemPrivateKey.data());
+                    options = {};
+                    SC_TEST_EXPECT(credentials.close());
+#else
+                    SC_TEST_EXPECT(not operation.prepare(credentials, pem, TlsBackendKind::OpenSSL3, outcome));
+                    SC_TEST_EXPECT(outcome.report.primary ==
+                                   Result::Error(TlsResultCategory, TlsError::ServerProvisionUnsupported));
+                    SC_TEST_EXPECT(outcome.report.disposition == TlsProvisionDisposition::NoWrite);
+                    SC_TEST_EXPECT(not options.setIdentity(credentials));
+#endif
+                });
+        }
+#endif
         if (test_section("portable server provisioning"))
         {
             SC::TlsServerCredentials first;

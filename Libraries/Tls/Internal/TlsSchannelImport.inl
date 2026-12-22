@@ -1,7 +1,7 @@
 // Copyright (c) Stefano Cristiano
 // SPDX-License-Identifier: MIT
 
-// Only the application utility and unnamed policy tests include this file.
+// Shared by the optional managed PEM extension and unnamed policy tests.
 struct TlsSchannelImport : TlsSchannelProvision::NamedKey
 {
     using Lookup = TlsSchannelProvision::Lookup;

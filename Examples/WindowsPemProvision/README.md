@@ -6,6 +6,11 @@ CurrentUser Microsoft Software Key Storage Provider signing key. Enrollment
 is a separate deployment step, never a side effect of starting TLS or HTTPS.
 Neither the utility nor the libraries delete or replace keys.
 
+Applications that need to automate this step can opt into
+[TlsManagedPem](../../Documentation/Libraries/Tls.md#optional-application-startup-enrollment).
+The utility and the extension share the same journal and admission rules.
+Do not enroll twice. Use verify-only admission after a recorded successful import.
+
 Use only a dedicated Windows account with a loaded, protected local profile.
 Run both programs as that user. The application must exclusively control the
 key name, its case variants, the PEM files and the journal through shutdown.

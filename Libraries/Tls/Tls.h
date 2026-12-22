@@ -288,12 +288,45 @@ struct SC_TLS_EXPORT TlsServerCredentials
     TlsServerIdentity identity;
 #if SC_PLATFORM_WINDOWS
     friend struct TlsSchannelProvision;
+    friend struct TlsManagedPem;
 
     wchar_t          keyName[256];
     unsigned char    certificates[5][16 * 1024];
     Span<const char> intermediates[4];
 #endif
 };
+
+#if defined(SC_TLS_ENABLE_MANAGED_PEM) && SC_TLS_ENABLE_MANAGED_PEM
+/// Optional startup operation, separate from ordinary TLS and listener setup.
+/// Serialize enrollment and preserve the application decision outside the
+/// profile journal. Never repeat an uncertain enrollment or infer permission
+/// from a missing file. The application owns the key through retirement.
+struct SC_TLS_EXPORT TlsManagedPem
+{
+    enum class Admission : uint8_t
+    {
+        Unresolved,
+        EnrollOnce,      ///< Fresh application attempt already durably spent.
+        VerifyCompleted, ///< Prior success independently recorded.
+    };
+
+    StringSpan name;    ///< Reserved application name, up to 96 ASCII characters.
+    StringSpan attempt; ///< Nonzero 32-digit lowercase hexadecimal identifier.
+    Admission  admission = Admission::Unresolved;
+
+    struct Outcome
+    {
+        TlsProvisionReport report;
+        unsigned char      leafSha256[32] = {};
+        bool               journalClosed  = true;
+    };
+
+    /// Call once before serving, never per connection. Only Windows Auto or
+    /// Schannel uses the admission. Other supported providers borrow PEM.
+    [[nodiscard]] Result prepare(TlsServerCredentials& credentials, TlsCertificateChain pem, TlsBackendKind backend,
+                                 Outcome& outcome) const;
+};
+#endif
 
 /// @brief Server handshake options.
 ///

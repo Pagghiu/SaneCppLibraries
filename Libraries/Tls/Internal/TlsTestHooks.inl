@@ -19,8 +19,6 @@ bool TlsTestHooks::schannelLeafFingerprint(TlsCertificateChain pem, unsigned cha
            length == sizeof(fingerprint);
 }
 
-#include "TlsSchannelImport.inl"
-
 // Use the provisioning state machine, but never pass a name to CNG. The first
 // lookup models absence; reopening must fail and prevent publication.
 struct TlsUnnamedTrialKey : TlsSchannelImport

@@ -28,6 +28,14 @@
 #include <schannel.h>
 #include <security.h>
 #include <wincrypt.h>
+#if defined(SC_TLS_ENABLE_MANAGED_PEM) && SC_TLS_ENABLE_MANAGED_PEM
+#include <sddl.h>
+#include <stdio.h>
+#include <userenv.h>
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "userenv.lib")
+#pragma comment(lib, "crypt32.lib")
+#endif
 #elif SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
 #include <dlfcn.h>
 #endif
@@ -789,6 +797,9 @@ static Result encodeALPNProtocols(Span<StringSpan> protocols, Span<unsigned char
 #if SC_PLATFORM_WINDOWS
 #include "Internal/TlsSchannel.inl"
 #include "Internal/TlsSchannelProvision.inl"
+#if SC_TLS_ENABLE_TEST_HOOKS || (defined(SC_TLS_ENABLE_MANAGED_PEM) && SC_TLS_ENABLE_MANAGED_PEM)
+#include "Internal/TlsSchannelImport.inl"
+#endif
 #elif SC_PLATFORM_APPLE
 #include "Internal/TlsSecureTransport.inl"
 #endif
@@ -877,6 +888,10 @@ Result TlsServerCredentials::provision(Span<const char> chain, Span<const char> 
         *options.report = report;
     return result;
 }
+
+#if defined(SC_TLS_ENABLE_MANAGED_PEM) && SC_TLS_ENABLE_MANAGED_PEM
+#include "Internal/TlsManagedPem.inl"
+#endif
 
 Result TlsServerCredentials::close()
 {

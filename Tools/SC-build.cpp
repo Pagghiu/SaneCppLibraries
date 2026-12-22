@@ -438,6 +438,7 @@ Result configureTests(const Parameters& parameters, Workspace& workspace, TestPa
     configureSaneStrictNoStdCpp(project);
 
     project.addDefines({"SC_COMPILER_ENABLE_CONFIG=1", "SC_TOOLS_COMPILED_SEPARATELY=1", "SC_TLS_ENABLE_TEST_HOOKS=1"});
+    project.addDefines({"SC_TLS_ENABLE_MANAGED_PEM=1"});
     SC_TRY(addCompiledLibraryRootDefine(project, parameters));
     project.addIncludePaths({
         ".",
