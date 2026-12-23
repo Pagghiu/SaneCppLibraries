@@ -1,0 +1,24 @@
+name: macOS isolated experiment worker
+run-name: macOS experiment ${{ inputs.request }}
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        type: string
+        required: true
+      mode:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run experiment
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          sw_vers
+          if [ "$MODE" = failure ]; then exit 1; fi
