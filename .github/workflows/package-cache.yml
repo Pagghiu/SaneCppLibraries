@@ -2,6 +2,11 @@ name: Package Cache
 
 on:
   workflow_dispatch:
+    inputs:
+      worker-source:
+        description: Internal macOS worker source commit
+        type: string
+        default: ""
   schedule:
     - cron: '17 3 * * 1'
   push:
@@ -19,11 +24,15 @@ permissions:
 
 jobs:
   macos-llvm:
+    if: github.ref == 'refs/heads/ci/macos-worker' && github.event_name == 'workflow_dispatch' && inputs.worker-source != ''
     runs-on: macos-latest
     timeout-minutes: 20
 
     steps:
     - uses: actions/checkout@v5
+      with:
+        ref: ${{ github.ref == 'refs/heads/ci/macos-worker' && inputs.worker-source || github.sha }}
+        persist-credentials: false
     - name: Restore LLVM package cache
       id: llvm-cache
       uses: actions/cache/restore@v5
@@ -70,6 +79,7 @@ jobs:
         key: ${{ steps.llvm-cache.outputs.cache-primary-key }}
 
   macos-linux-sysroot:
+    if: github.ref == 'refs/heads/ci/macos-worker' && github.event_name == 'workflow_dispatch' && inputs.worker-source != ''
     runs-on: macos-latest
     timeout-minutes: 20
     strategy:
@@ -95,6 +105,9 @@ jobs:
 
     steps:
     - uses: actions/checkout@v5
+      with:
+        ref: ${{ github.ref == 'refs/heads/ci/macos-worker' && inputs.worker-source || github.sha }}
+        persist-credentials: false
     - name: Restore Linux sysroot cache
       id: linux_sysroot_cache
       uses: actions/cache/restore@v5
@@ -161,15 +174,19 @@ jobs:
         key: ${{ steps.linux_sysroot_cache.outputs.cache-primary-key }}
 
   posix-llvm-mingw:
+    if: github.ref != 'refs/heads/ci/macos-worker' || (github.event_name == 'workflow_dispatch' && inputs.worker-source != '')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, macos-latest ]
+        os: ${{ fromJSON(github.ref == 'refs/heads/ci/macos-worker' && '["macos-latest"]' || '["ubuntu-latest"]') }}
 
     steps:
     - uses: actions/checkout@v5
+      with:
+        ref: ${{ github.ref == 'refs/heads/ci/macos-worker' && inputs.worker-source || github.sha }}
+        persist-credentials: false
     - name: Restore llvm-mingw cache
       id: llvm-mingw-cache
       uses: actions/cache/restore@v5
@@ -197,6 +214,7 @@ jobs:
         key: ${{ steps.llvm-mingw-cache.outputs.cache-primary-key }}
 
   windows-llvm:
+    if: github.ref != 'refs/heads/ci/macos-worker'
     runs-on: windows-2025
     timeout-minutes: 20
 
@@ -238,6 +256,7 @@ jobs:
         key: ${{ steps.llvm-cache.outputs.cache-primary-key }}
 
   windows-linux-sysroot:
+    if: github.ref != 'refs/heads/ci/macos-worker'
     runs-on: windows-2025
     timeout-minutes: 20
     strategy:
@@ -313,6 +332,7 @@ jobs:
         key: ${{ steps.linux_sysroot_cache.outputs.cache-primary-key }}
 
   filc:
+    if: github.ref != 'refs/heads/ci/macos-worker'
     strategy:
       fail-fast: false
       matrix:
@@ -345,3 +365,20 @@ jobs:
           _Build/_PackagesCache/filc
           _Build/_Packages/filc_*
         key: ${{ steps.filc-cache.outputs.cache-primary-key }}
+
+  macos-result:
+    if: github.ref != 'refs/heads/ci/macos-worker'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - name: Check macOS package cache results
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 Support/Scripts/CheckMacOSCI.py package-cache.yml

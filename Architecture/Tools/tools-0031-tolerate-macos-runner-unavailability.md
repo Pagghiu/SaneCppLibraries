@@ -3,6 +3,8 @@
 Status: Accepted for trial
 Date: 2026-12-22
 
+Worker isolation revised by [TOOLS-0032](tools-0032-isolate-macos-runner-checks.md).
+
 ## Context
 
 Both macOS configurations in Posix run 51188513278 were cancelled before executing any

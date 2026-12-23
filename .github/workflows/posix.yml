@@ -2,9 +2,14 @@ name: Posix
 
 on:
   push:
+    branches-ignore: [ ci/macos-worker ]
   pull_request:
   workflow_dispatch:
     inputs:
+      worker-source:
+        description: Internal macOS worker source commit
+        type: string
+        default: ""
       parallel-tests:
         description: Compare serial and isolated parallel test processes after one build
         type: boolean
@@ -43,7 +48,7 @@ permissions:
 
 jobs:
   core:
-    if: github.event_name != 'schedule'
+    if: github.ref != 'refs/heads/ci/macos-worker' && github.event_name != 'schedule'
     strategy:
       matrix:
         include:
@@ -216,10 +221,10 @@ jobs:
         key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
   macos:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/ci/macos-worker' && github.event_name == 'workflow_dispatch' && inputs.worker-source != '')
     name: core (${{ matrix.config }}, macos-latest)
     # The Linux gate below distinguishes runner acquisition failures from test failures.
-    continue-on-error: true
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -238,6 +243,9 @@ jobs:
 
     steps:
     - uses: actions/checkout@v5
+      with:
+        ref: ${{ github.ref == 'refs/heads/ci/macos-worker' && inputs.worker-source || github.sha }}
+        persist-credentials: false
     - name: Cache stdexec headers
       id: stdexec-cache
       uses: actions/cache@v5
@@ -634,61 +642,29 @@ jobs:
         key: ${{ steps.linux_sysroot_musl_arm64_cache.outputs.cache-primary-key }}
 
   macos-result:
-    if: always() && github.event_name != 'schedule'
+    if: always() && github.ref != 'refs/heads/ci/macos-worker' && github.event_name != 'schedule'
     needs: [macos]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 90
     permissions:
-      actions: read
+      actions: write
       checks: read
+      contents: read
     steps:
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
     - name: Check macOS workload results
       env:
         GH_TOKEN: ${{ github.token }}
-      run: |
-        python3 - <<'PYCODE'
-        import json
-        import os
-        import subprocess
-
-        repo = os.environ['GITHUB_REPOSITORY']
-        run = os.environ['GITHUB_RUN_ID']
-
-        def api(path):
-            return json.loads(subprocess.check_output(['gh', 'api', '--paginate', '--slurp', path]))
-
-        # Include earlier attempts so re-running only failed jobs retains successful lanes.
-        pages = api(f'repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100')
-        jobs = [job for page in pages for job in page['jobs']]
-        failed = False
-        for config in ('Debug', 'Release'):
-            name = f'core ({config}, macos-latest)'
-            matches = [job for job in jobs if job['name'] == name]
-            if not matches:
-                raise SystemExit(f'Missing expected job: {name}')
-            job = max(matches, key=lambda job: job['id'])
-            conclusion = job['conclusion']
-            steps = job['steps']
-            print(f'{name}: {conclusion}')
-            if conclusion == 'success' and steps and all(
-                step['conclusion'] in ('success', 'skipped') for step in steps
-            ):
-                continue
-            if conclusion == 'cancelled' and not job['runner_id'] and not job['runner_name'] and not steps:
-                check_id = job['check_run_url'].rsplit('/', 1)[-1]
-                annotations = api(f'repos/{repo}/check-runs/{check_id}/annotations?per_page=100')
-                if any('The job was not acquired by Runner of type hosted' in annotation['message']
-                       for page in annotations for annotation in page):
-                    print(f'::warning::{name}: GitHub could not provide a runner; macOS coverage unavailable')
-                    continue
-            failed = True
-        if failed:
-            raise SystemExit('A macOS workload did not succeed')
-        PYCODE
+        LOCAL: ${{ github.event_name == 'pull_request' && '--local' || '' }}
+        PARALLEL_TESTS: ${{ inputs.parallel-tests && 'true' || 'false' }}
+        PROFILE_COMPILES: ${{ inputs.profile-compiles && 'true' || 'false' }}
+      run: python3 Support/Scripts/CheckMacOSCI.py posix.yml $LOCAL --parallel-tests "$PARALLEL_TESTS" --profile-compiles "$PROFILE_COMPILES"
 
   # Preserve the original required check names over the Linux and macOS workloads.
   build:
-    if: always() && github.event_name != 'schedule'
+    if: always() && github.ref != 'refs/heads/ci/macos-worker' && github.event_name != 'schedule'
     needs: [core, macos-result]
     strategy:
       fail-fast: false
@@ -721,6 +697,7 @@ jobs:
         PYCODE
 
   filc-package-warmup:
+    if: github.ref != 'refs/heads/ci/macos-worker'
     strategy:
       fail-fast: false
       matrix:
@@ -1128,7 +1105,7 @@ jobs:
 
   filc-linux-experimental:
     needs: [filc-linux-workloads]
-    if: always()
+    if: always() && github.ref != 'refs/heads/ci/macos-worker'
     strategy:
       fail-fast: false
       matrix:
@@ -1150,7 +1127,7 @@ jobs:
   timing-summary:
     runs-on: ubuntu-latest
     needs: [build, filc-linux-experimental]
-    if: always()
+    if: always() && github.ref != 'refs/heads/ci/macos-worker'
 
     steps:
     - uses: actions/checkout@v5
