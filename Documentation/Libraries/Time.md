@@ -80,15 +80,17 @@ are no handles to close and no clock object whose lifetime must be managed. The 
 caller-provided `ParseResult`.
 
 The API deliberately exposes the common denominator of Windows, macOS, and Linux clocks, with NetBSD, FreeBSD, and
-OpenBSD available in the lower experimental platform tier. Consequently it does not
-promise a particular hardware resolution, monotonic-clock epoch, or timezone database. `Realtime` is millisecond
-precision; `Monotonic` also returns milliseconds even when the underlying clock is finer. High-resolution conversion
-is subject to integer range and truncation, and readings from different machines or processes should not be treated as
-sharing an origin.
+OpenBSD available in the lower experimental platform tier. Consequently it does not promise a particular hardware
+resolution, monotonic-clock epoch, or timezone database. `Realtime` is millisecond precision; `Monotonic` also returns
+milliseconds even when the underlying clock is finer. High-resolution conversion is subject to integer range and
+truncation, and readings from different machines or processes should not be treated as sharing an origin.
 
 `Time::Absolute::offsetBy()` saturates positive overflow at `INT64_MAX`, but the duration and subtraction APIs are not
 general checked-arithmetic facilities. Code accepting untrusted or extreme durations should validate them before
-performing arithmetic.
+performing arithmetic. Calendar decomposition floors negative epoch milliseconds to the containing Unix second, so
+one millisecond before the epoch is December 31, 1969 at 23:59:59 UTC on runtimes that support pre-epoch calendar
+conversion. The Windows CRT may reject timestamps before the Unix epoch, in which case the parse operation reports
+failure.
 
 # Fit And Current Limits
 

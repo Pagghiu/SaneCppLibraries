@@ -14,9 +14,19 @@
 
 struct SC::Time::Absolute::Internal
 {
+    [[nodiscard]] static bool epochSeconds(int64_t milliseconds, time_t& seconds)
+    {
+        const int64_t whole = milliseconds / 1000 - (milliseconds % 1000 < 0 ? 1 : 0);
+        seconds = static_cast<time_t>(whole);
+        return static_cast<int64_t>(seconds) == whole;
+    }
+
     [[nodiscard]] static bool tmToParsed(const struct tm& result, ParseResult& local)
     {
-        local.year       = static_cast<decltype(local.year)>(1900 + result.tm_year);
+        const int64_t year      = 1900 + static_cast<int64_t>(result.tm_year);
+        SC_TRY(year >= INT32_MIN and year <= INT32_MAX);
+
+        local.year       = static_cast<decltype(local.year)>(year);
         local.month      = static_cast<decltype(local.month)>(result.tm_mon);
         local.dayOfMonth = static_cast<decltype(local.dayOfMonth)>(result.tm_mday);
         local.dayOfWeek  = static_cast<decltype(local.dayOfWeek)>(result.tm_wday);
@@ -75,8 +85,9 @@ SC::Time::Monotonic SC::Time::Monotonic::now()
 
 bool SC::Time::Absolute::parseLocal(ParseResult& result) const
 {
-    const time_t seconds = static_cast<time_t>(milliseconds / 1000);
-    struct tm    parsedTm;
+    time_t seconds;
+    SC_TRY(Internal::epochSeconds(milliseconds, seconds));
+    struct tm     parsedTm;
 #if SC_PLATFORM_WINDOWS
     SC_TRY(::_localtime64_s(&parsedTm, &seconds) == 0);
 #else
@@ -87,8 +98,9 @@ bool SC::Time::Absolute::parseLocal(ParseResult& result) const
 
 bool SC::Time::Absolute::parseUTC(ParseResult& result) const
 {
-    const time_t seconds = static_cast<time_t>(milliseconds / 1000);
-    struct tm    parsedTm;
+    time_t seconds;
+    SC_TRY(Internal::epochSeconds(milliseconds, seconds));
+    struct tm     parsedTm;
 #if SC_PLATFORM_WINDOWS
     SC_TRY(::_gmtime64_s(&parsedTm, &seconds) == 0);
 #else

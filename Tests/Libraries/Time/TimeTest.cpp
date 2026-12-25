@@ -57,6 +57,19 @@ void SC::TimeTest::testAbsoluteParseLocal()
 
     report.console.printLine(result.view());
     //! [absoluteParseLocalSnippet]
+
+    Time::Absolute::ParseResult utc;
+    SC_TEST_EXPECT(Time::Absolute(1609372800000LL).parseUTC(utc));
+    SC_TEST_EXPECT(utc.year == 2020 and utc.dayOfYear == 365);
+    const bool parsed = Time::Absolute(-1).parseUTC(utc);
+#if !SC_PLATFORM_WINDOWS
+    SC_TEST_EXPECT(parsed);
+#endif
+    if (parsed)
+    {
+        SC_TEST_EXPECT(utc.year == 1969 and utc.dayOfYear == 364);
+        SC_TEST_EXPECT(utc.hour == 23 and utc.minutes == 59 and utc.seconds == 59);
+    }
 }
 
 void SC::TimeTest::testHighResolutionCounterSnap()

@@ -131,14 +131,14 @@ struct Time::Absolute : public TimeMs
     /// @brief Holds information on a parsed absolute time from Absolute::parseLocal
     struct ParseResult
     {
-        uint16_t year       = 0;
-        uint8_t  month      = 0;
-        uint8_t  dayOfMonth = 0;
-        uint8_t  dayOfWeek  = 0;
-        uint8_t  dayOfYear  = 0;
-        uint8_t  hour       = 0;
-        uint8_t  minutes    = 0;
-        uint8_t  seconds    = 0;
+        int32_t year       = 0;
+        uint8_t month      = 0;
+        uint8_t dayOfMonth = 0;
+        uint8_t dayOfWeek  = 0;
+        uint16_t dayOfYear  = 0; ///< Zero-based day within the year (0 to 365)
+        uint8_t hour       = 0;
+        uint8_t minutes    = 0;
+        uint8_t seconds    = 0;
 
         const char* getMonth() const;
         const char* getDay() const;
