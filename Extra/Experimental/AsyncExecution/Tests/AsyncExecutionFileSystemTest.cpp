@@ -281,8 +281,7 @@ struct AsyncExecutionFileSystemTest : AsyncExecutionTestCase
     template <typename Sender>
     void destroyOnCompletion(Fixture& f, Sender sender, bool stopped, bool shouldFail)
     {
-        ExecutionOutcome outcome;
-        outcome.loop = &f.loop;
+        ExecutionOutcome    outcome;
         ExecutionStopSource stop;
         using Operation = decltype(ex::connect(move(sender), ExecutionReceiver{outcome, stop.get_token()}));
         struct Lifetime
@@ -339,7 +338,12 @@ struct AsyncExecutionFileSystemTest : AsyncExecutionTestCase
             SC_TEST_EXPECT(f.pool.waitForTask(blocker));
         }
         if (not lifetime.destroyed)
+        {
+            // Only interrupt a blocking run. Completion during runNoWait would leave
+            // an interrupt pending for the next operation on this fixture.
+            outcome.loop = &f.loop;
             SC_TEST_EXPECT(runBounded(f.loop));
+        }
         SC_TEST_EXPECT(lifetime.destroyed and lifetime.cleaned);
         SC_TEST_EXPECT(outcome.values == (not stopped and not shouldFail ? 1 : 0));
         SC_TEST_EXPECT(outcome.errors == (shouldFail ? 1 : 0));
