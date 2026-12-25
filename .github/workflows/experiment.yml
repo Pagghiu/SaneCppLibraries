@@ -5,6 +5,21 @@ on:
 permissions:
   contents: read
 jobs:
+  apple-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          path: sc
+          ref: 795fa6e0d8b477828a63e7ac2475fd87ff9e0af3
+          persist-credentials: false
+      - name: Cross-compile SC for arm64 macOS
+        run: |
+          cd sc
+          clang++ --version
+          python3 ../compile.py
   probe:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
