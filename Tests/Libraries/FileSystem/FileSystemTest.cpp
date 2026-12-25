@@ -676,7 +676,7 @@ void SC::FileSystemTest::symbolicLink()
     FileSystem relative;
     SC_TEST_EXPECT(relative.init("."));
     SmallStringNative<255> directory = StringEncoding::Native;
-    SC_TEST_EXPECT(StringBuilder::format(directory, "relative-symlink-{}", report.mapPort(637)));
+    SC_TEST_EXPECT(StringBuilder::format(directory, "relative-symlink-{}", report.mapPort(0)));
     SC_TEST_EXPECT(relative.makeDirectory(directory.view()));
     SC_TEST_EXPECT(relative.changeDirectory(directory.view()));
     SC_TEST_EXPECT(relative.writeString("source", "relative"));
@@ -1023,7 +1023,7 @@ void SC::FileSystemTest::oversizedWrites()
     FileSystem fs;
     SC_TEST_EXPECT(fs.init(report.applicationRootDirectory.view()));
     SmallStringNative<255> name = StringEncoding::Native;
-    SC_TEST_EXPECT(StringBuilder::format(name, "FileSystemSizeGuard-{}.txt", report.mapPort(636)));
+    SC_TEST_EXPECT(StringBuilder::format(name, "FileSystemSizeGuard-{}.txt", report.mapPort(0)));
     SC_TEST_EXPECT(fs.removeFileIfExists(name.view()));
     SC_TEST_EXPECT(fs.writeString(name.view(), "original"));
 

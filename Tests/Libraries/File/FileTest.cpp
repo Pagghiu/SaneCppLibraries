@@ -94,7 +94,7 @@ void SC::FileTest::testReadWriteExisting()
 
     SmallStringNative<255> name = StringEncoding::Native;
     SmallStringNative<255> path = StringEncoding::Native;
-    SC_TEST_EXPECT(StringBuilder::format(name, "FileReadWrite-{}.txt", report.mapPort(635)));
+    SC_TEST_EXPECT(StringBuilder::format(name, "FileReadWrite-{}.txt", report.mapPort(0)));
     SC_TEST_EXPECT(Path::join(path, {report.applicationRootDirectory.view(), name.view()}));
     SC_TEST_EXPECT(fs.removeFileIfExists(name.view()));
 
