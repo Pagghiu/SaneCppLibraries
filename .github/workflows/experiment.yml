@@ -1,0 +1,33 @@
+name: Darling Linux experiment
+on:
+  push:
+    branches: [experiment/darling]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          path: sc
+          ref: 795fa6e0d8b477828a63e7ac2475fd87ff9e0af3
+          persist-credentials: false
+      - name: Install Darling
+        run: |
+          uname -m
+          curl -fsSL --retry 3 https://github.com/darlinghq/darling/releases/download/v0.1.20260608/debs_20260608.zip -o debs.zip
+          echo '27469ef3932da2e91dd7fb34b70e3628a3e54b7af9fb5480051f44af35eca1fd  debs.zip' | sha256sum -c
+          unzip -q debs.zip
+          sudo apt-get install -y --no-install-recommends ./debs_20260609/*.deb
+      - name: Build Mach-O from Linux
+        run: |
+          clang++ -target x86_64-apple-macos11 -nostdinc -Isc -c probe.cpp -o probe.o
+          ld64.lld -arch x86_64 -platform_version macos 11.0 11.0 -o probe probe.o -L/usr/libexec/darling/usr/lib -lSystem
+          file probe
+      - name: Run Darwin programs
+        run: |
+          time timeout 60 darling shell uname -a
+          time timeout 30 darling shell "/Volumes/SystemRoot$PWD/probe"
