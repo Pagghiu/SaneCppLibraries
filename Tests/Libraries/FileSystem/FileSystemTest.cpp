@@ -47,6 +47,10 @@ struct SC::FileSystemTest : public SC::TestCase
         {
             structuredFacadeFailures();
         }
+        if (test_section("change directory failure preserves the current directory"))
+        {
+            changeDirectoryFailure();
+        }
         if (test_section("makeDirectory / isDirectory / removeEmptyDirectory"))
         {
             makeRemoveIsDirectory();
@@ -137,6 +141,7 @@ struct SC::FileSystemTest : public SC::TestCase
 
     void structuredErrorsAndFormatter();
     void structuredFacadeFailures();
+    void changeDirectoryFailure();
     void makeRemoveIsDirectory();
     void makeDirectoryRecursive();
     void writeReadRemoveFile();
@@ -246,6 +251,20 @@ void SC::FileSystemTest::structuredErrorsAndFormatter()
                                                           static_cast<FileSystemErrorContextKind>(999), {}),
                                          message)
                        .status == ResultErrorFormatStatus::UnknownError);
+}
+
+void SC::FileSystemTest::changeDirectoryFailure()
+{
+    FileSystem fs;
+    SC_TEST_EXPECT(fs.init(report.applicationRootDirectory.view()));
+    SC_TEST_EXPECT(fs.existsAndIsDirectory("."));
+
+    SmallStringNative<255> missing = StringEncoding::Native;
+    SC_TEST_EXPECT(Path::join(missing, {report.applicationRootDirectory.view(), "__sc_missing_directory_5423__"}));
+    const ResultFileSystem result = fs.changeDirectory(missing.view());
+    SC_TEST_EXPECT(result.isError(FileSystemError::EntryNotFound));
+    SC_TEST_EXPECT(result.detail == FileSystemErrorDetail::ChangeDirectory);
+    SC_TEST_EXPECT(fs.existsAndIsDirectory("."));
 }
 
 void SC::FileSystemTest::structuredFacadeFailures()

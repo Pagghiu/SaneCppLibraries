@@ -154,19 +154,25 @@ SC::ResultFileSystem SC::FileSystem::init(StringSpan currentWorkingDirectory)
 
 SC::ResultFileSystem SC::FileSystem::changeDirectory(StringSpan currentWorkingDirectory)
 {
+    StringPath candidateDirectory;
 #if SC_PLATFORM_WINDOWS
-    const auto pathResult = FileSystemWindowsDetail::WindowsPath::makeAbsoluteLogicalPath(
-        currentWorkingDirectory, currentDirectory.view(), currentDirectory);
+    StringNativeBuffer<WindowsPathTransportCapacity + 1> candidateTransportPath;
+    const auto pathResult = FileSystemWindowsDetail::WindowsPath::makeTransportPath(
+        currentWorkingDirectory, currentDirectory.view(), candidateDirectory, candidateTransportPath);
     if (not pathResult)
         return translateWindowsPathError(pathResult, FileSystemErrorDetail::NormalizePath);
+    const StringSpan candidateNativePath = candidateTransportPath.view();
 #else
-    if (not currentDirectory.assign(currentWorkingDirectory))
+    if (not candidateDirectory.assign(currentWorkingDirectory))
         return {FileSystemError::PathCapacityExceeded, FileSystemErrorDetail::ChangeDirectory};
+    const StringSpan candidateNativePath = candidateDirectory.view();
 #endif
     bool isDirectory;
-    SC_TRY(existsAndIsDirectory(".", isDirectory));
+    SC_TRY(FileSystem::Operations::existsAndIsDirectory(candidateNativePath, isDirectory));
     if (not isDirectory)
         return {FileSystemError::EntryNotFound, FileSystemErrorDetail::ChangeDirectory};
+    if (not currentDirectory.assign(candidateDirectory.view()))
+        return {FileSystemError::PathCapacityExceeded, FileSystemErrorDetail::ChangeDirectory};
     return Result(true);
 }
 
