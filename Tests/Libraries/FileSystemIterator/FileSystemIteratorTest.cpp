@@ -84,6 +84,29 @@ void SC::FileSystemIteratorTest::walkRecursive()
     }
     SC_TEST_EXPECT(fsIterator.checkErrors());
     //! [walkRecursiveSnippet]
+
+    FileSystem fs;
+    SC_TEST_EXPECT(fs.init(report.applicationRootDirectory.view()));
+    SC_TEST_EXPECT(fs.makeDirectoryRecursive("iteratorLevels/outer/inner"));
+    SC_TEST_EXPECT(fs.writeString("iteratorLevels/outer/inner/file", "test"));
+    SC_TEST_EXPECT(fs.writeString("iteratorLevels/outer/sibling", "test"));
+    StringPath root;
+    SC_TEST_EXPECT(root.assign(report.applicationRootDirectory.view()));
+    SC_TEST_EXPECT(root.append("/iteratorLevels"));
+    SC_TEST_EXPECT(fsIterator.init(root.view(), entries));
+    int count = 0;
+    while (fsIterator.enumerateNext())
+    {
+        const auto&      entry = fsIterator.get();
+        const StringView name(entry.name);
+        SC_TEST_EXPECT((name == "outer" and entry.level == 0) or
+                       ((name == "inner" or name == "sibling") and entry.level == 1) or
+                       (name == "file" and entry.level == 2));
+        ++count;
+    }
+    SC_TEST_EXPECT(fsIterator.checkErrors());
+    SC_TEST_EXPECT(count == 4);
+    SC_TEST_EXPECT(fs.removeDirectoryRecursive("iteratorLevels"));
 }
 
 void SC::FileSystemIteratorTest::walkNotEnough()

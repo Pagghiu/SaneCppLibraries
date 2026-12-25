@@ -108,12 +108,12 @@ SC::ResultFileSystemIterator SC::FileSystemIterator::enumerateNextInternal(Entry
     if (recurseStack.isEmpty())
         return ResultFileSystemIterator(FileSystemIteratorError::NotInitialized);
 
-    FolderState&   parent = recurseStack.back();
+    FolderState*   parent = &recurseStack.back();
     struct dirent* item;
     for (;;)
     {
         errno = 0; // readdir uses nullptr for both exhaustion and failure; only a fresh errno distinguishes them.
-        item  = ::readdir(static_cast<DIR*>(parent.dirEnumerator));
+        item  = ::readdir(static_cast<DIR*>(parent->dirEnumerator));
         if (item == nullptr)
         {
             const int errorCode = errno;
@@ -127,21 +127,21 @@ SC::ResultFileSystemIterator SC::FileSystemIterator::enumerateNextInternal(Entry
             {
                 return ResultFileSystemIterator(true);
             }
-            parent = recurseStack.back();
+            parent = &recurseStack.back();
 
-            (void)currentPath.resize(parent.textLengthInBytes);
+            (void)currentPath.resize(parent->textLengthInBytes);
             continue;
         }
-        if (not(parent.gotDot1 and parent.gotDot2))
+        if (not(parent->gotDot1 and parent->gotDot2))
         {
             if (::strcmp(item->d_name, "..") == 0)
             {
-                parent.gotDot2 = true;
+                parent->gotDot2 = true;
                 continue;
             }
             else if (::strcmp(item->d_name, ".") == 0)
             {
-                parent.gotDot1 = true;
+                parent->gotDot1 = true;
                 continue;
             }
         }
@@ -161,7 +161,7 @@ SC::ResultFileSystemIterator SC::FileSystemIterator::enumerateNextInternal(Entry
     entry.path  = currentPath.view();
     entry.level = static_cast<decltype(entry.level)>(recurseStack.size() - 1);
 
-    entry.parentFileDescriptor = parent.fileDescriptor;
+    entry.parentFileDescriptor = parent->fileDescriptor;
     if (item->d_type == DT_DIR)
     {
         entry.type = Type::Directory;

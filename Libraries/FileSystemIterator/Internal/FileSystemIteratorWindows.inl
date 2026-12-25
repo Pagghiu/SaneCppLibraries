@@ -108,17 +108,17 @@ SC::ResultFileSystemIterator SC::FileSystemIterator::enumerateNextInternal(Entry
     hasEntry = false;
     if (recurseStack.isEmpty())
         return ResultFileSystemIterator(FileSystemIteratorError::NotInitialized);
-    FolderState& parent = recurseStack.back();
+    FolderState* parent = &recurseStack.back();
     static_assert(sizeof(dirEnumeratorBuffer) >= sizeof(WIN32_FIND_DATAW), "WIN32_FIND_DATAW");
     WIN32_FIND_DATAW& dirEnumerator = reinterpret_cast<WIN32_FIND_DATAW&>(dirEnumeratorBuffer);
 
-    size_t dirLen = parent.textLengthInBytes / sizeof(wchar_t);
+    size_t dirLen = parent->textLengthInBytes / sizeof(wchar_t);
 
     for (;;)
     {
         if (!expectDotDirectories)
         {
-            if (!::FindNextFileW(parent.fileDescriptor, &dirEnumerator))
+            if (!::FindNextFileW(parent->fileDescriptor, &dirEnumerator))
             {
                 const DWORD errorCode = ::GetLastError();
                 if (errorCode != ERROR_NO_MORE_FILES)
@@ -130,20 +130,20 @@ SC::ResultFileSystemIterator SC::FileSystemIterator::enumerateNextInternal(Entry
                 recurseStack.pop_back();
                 if (recurseStack.isEmpty())
                     return ResultFileSystemIterator(true);
-                parent = recurseStack.back();
-                dirLen = parent.textLengthInBytes / sizeof(wchar_t);
+                parent = &recurseStack.back();
+                dirLen = parent->textLengthInBytes / sizeof(wchar_t);
                 continue;
             }
         }
         expectDotDirectories = false;
-        if (!(parent.gotDot1 && parent.gotDot2))
+        if (!(parent->gotDot1 && parent->gotDot2))
         {
             const bool isDot1 = ::wcsncmp(dirEnumerator.cFileName, L".", 2) == 0;
             const bool isDot2 = ::wcsncmp(dirEnumerator.cFileName, L"..", 3) == 0;
             if (isDot1)
-                parent.gotDot1 = true;
+                parent->gotDot1 = true;
             if (isDot2)
-                parent.gotDot2 = true;
+                parent->gotDot2 = true;
             if (isDot1 || isDot2)
                 continue;
         }
@@ -157,7 +157,11 @@ SC::ResultFileSystemIterator SC::FileSystemIterator::enumerateNextInternal(Entry
         return ResultFileSystemIterator(FileSystemIteratorError::PathTooLong, FileSystemIteratorErrorDetail::BuildPath,
                                         0, static_cast<uint32_t>(recurseStack.size() - 1));
 
-    entry.parentFileDescriptor = parent.fileDescriptor;
+    // FindFirstFileW reuses the enumeration buffer during automatic recursion.
+    entry.name = StringSpan::fromNullTerminated(currentPath.view().getNullTerminatedNative() + dirLen + 1,
+                                                StringEncoding::Utf16);
+    entry.parentFileDescriptor = parent->fileDescriptor;
+    entry.level                = static_cast<decltype(entry.level)>(recurseStack.size() - 1);
     if (dirEnumerator.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
     {
         entry.type = Type::Directory;
@@ -187,8 +191,7 @@ SC::ResultFileSystemIterator SC::FileSystemIterator::enumerateNextInternal(Entry
     {
         entry.path = currentPath.view();
     }
-    entry.level = static_cast<decltype(entry.level)>(recurseStack.size() - 1);
-    hasEntry    = true;
+    hasEntry = true;
     return ResultFileSystemIterator(true);
 }
 
