@@ -8,11 +8,13 @@
 #if !SC_PLATFORM_WINDOWS
 #include <netinet/in.h> // sockaddr_in
 #include <sys/select.h> // select
+#if !SC_PLATFORM_EMSCRIPTEN
+#include <limits.h> // INT_MAX
+#include <poll.h>   // poll
+#endif
 #endif
 
 #if SC_PLATFORM_OPENBSD
-#include <poll.h>
-
 namespace SC
 {
 namespace
@@ -177,6 +179,33 @@ SC::ResultSocket SC::SocketClient::readWithTimeout(Span<char> data, Span<char>& 
 {
     SocketDescriptor::Handle nativeSocket;
     SC_TRY(socket.get(nativeSocket, ResultSocket(SocketError::InvalidSocket, SocketErrorDetail::WaitForRead)));
+#if !SC_PLATFORM_WINDOWS && !SC_PLATFORM_EMSCRIPTEN
+    if (timeout < 0)
+        return ResultSocket::withNativeError(SocketError::ReceiveFailed, SocketErrorDetail::WaitForRead, EINVAL);
+    int64_t remainingTimeout = timeout;
+    for (;;)
+    {
+        const int waitMilliseconds = remainingTimeout > INT_MAX ? INT_MAX : static_cast<int>(remainingTimeout);
+        pollfd    readable         = {nativeSocket, POLLIN, 0};
+        const int result           = ::poll(&readable, 1, waitMilliseconds);
+
+        if (result == SOCKET_ERROR)
+        {
+            return ResultSocket::withNativeError(SocketError::ReceiveFailed, SocketErrorDetail::WaitForRead,
+                                                 static_cast<uint32_t>(errno));
+        }
+        if (result == 0)
+        {
+            if (remainingTimeout <= INT_MAX)
+                return {SocketError::TimedOut, SocketErrorDetail::WaitForRead};
+            remainingTimeout -= INT_MAX;
+            continue;
+        }
+        if ((readable.revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) != 0)
+            return read(data, readData);
+        return {SocketError::TimedOut, SocketErrorDetail::WaitForRead};
+    }
+#else
     fd_set fds;
     FD_ZERO(&fds);
     FD_SET(nativeSocket, &fds);
@@ -203,4 +232,5 @@ SC::ResultSocket SC::SocketClient::readWithTimeout(Span<char> data, Span<char>& 
         return {SocketError::TimedOut, SocketErrorDetail::WaitForRead};
     return FD_ISSET(nativeSocket, &fds) ? read(data, readData)
                                         : ResultSocket(SocketError::TimedOut, SocketErrorDetail::WaitForRead);
+#endif
 }

@@ -237,7 +237,7 @@ void SC::SocketTest::structuredProducerFailures()
     SC_TEST_EXPECT(result.contextKind == SocketErrorContextKind::RequiredBytes);
     SC_TEST_EXPECT(result.context.requiredBytes == 9);
     char exactOutput[9] = {};
-    dnsOutput = {exactOutput};
+    dnsOutput           = {exactOutput};
     SC_TEST_EXPECT(SocketDNS::resolveDNS("127.0.0.1", dnsOutput));
     SC_TEST_EXPECT(dnsOutput.sizeInBytes() == 9);
 
@@ -260,7 +260,7 @@ void SC::SocketTest::structuredProducerFailures()
     SC_TEST_EXPECT(wouldBlockServer.close());
 
 #if SC_PLATFORM_LINUX
-    int pair[2];
+    int       pair[2];
     const int pairResult = ::socketpair(AF_UNIX, SOCK_STREAM, 0, pair);
     SC_TEST_EXPECT(pairResult == 0);
     if (pairResult == 0)
@@ -287,6 +287,28 @@ void SC::SocketTest::structuredProducerFailures()
     SC_TEST_EXPECT(result.detail == SocketErrorDetail::WaitForRead);
     SC_TEST_EXPECT(result.contextKind == SocketErrorContextKind::None);
     SC_TEST_EXPECT(timeoutServer.close());
+#if SC_PLATFORM_LINUX
+    int       pairForRead[2];
+    const int pairForReadResult = ::socketpair(AF_UNIX, SOCK_STREAM, 0, pairForRead);
+    SC_TEST_EXPECT(pairForReadResult == 0);
+    if (pairForReadResult == 0)
+    {
+        SocketDescriptor sender;
+        SocketDescriptor receiver;
+        SC_TEST_EXPECT(sender.assign(pairForRead[0]));
+        const int highFd = ::fcntl(pairForRead[1], F_DUPFD, FD_SETSIZE);
+        SC_TEST_EXPECT(::close(pairForRead[1]) == 0);
+        if (highFd >= 0)
+        {
+            SC_TEST_EXPECT(receiver.assign(highFd));
+            SocketClient reader(receiver);
+            SC_TEST_EXPECT(reader.readWithTimeout(receiveBuffer, receivedData, 0).isError(SocketError::TimedOut));
+            SC_TEST_EXPECT(SocketClient(sender).write({"x", 1}));
+            SC_TEST_EXPECT(reader.readWithTimeout(receiveBuffer, receivedData, 100));
+            SC_TEST_EXPECT(receivedData.sizeInBytes() == 1 and receivedData[0] == 'x');
+        }
+    }
+#endif
 
     const uint16_t  bindPort = report.mapPort(5250);
     SocketIPAddress bindAddress;
