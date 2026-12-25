@@ -21,10 +21,11 @@ jobs:
           curl -fsSL --retry 3 https://github.com/darlinghq/darling/releases/download/v0.1.20260608/debs_20260608.zip -o debs.zip
           echo '27469ef3932da2e91dd7fb34b70e3628a3e54b7af9fb5480051f44af35eca1fd  debs.zip' | sha256sum -c
           unzip -q debs.zip
+          sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ./debs_20260609/*.deb
       - name: Build Mach-O from Linux
         run: |
-          clang++ -target x86_64-apple-macos11 -nostdinc -Isc -c probe.cpp -o probe.o
+          clang++ -std=c++17 -target x86_64-apple-macos11 -DSC_INCLUDE_STD_CPP=0 -nostdinc -Isc -c probe.cpp -o probe.o
           ld64.lld -arch x86_64 -platform_version macos 11.0 11.0 -o probe probe.o -L/usr/libexec/darling/usr/lib -lSystem
           file probe
       - name: Run Darwin programs

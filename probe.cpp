@@ -1,4 +1,5 @@
 #include "Libraries/Foundation/Platform.h"
+#include "Libraries/Strings/StringView.h"
 static_assert(SC_PLATFORM_APPLE && SC_PLATFORM_INTEL && SC_PLATFORM_64_BIT);
 extern "C" int puts(const char*);
 extern "C" int kqueue();
@@ -14,6 +15,10 @@ struct Event {
 struct Timeout { long seconds, nanoseconds; };
 extern "C" int kevent(int, const Event*, int, Event*, int, const Timeout*);
 int main() {
+    using namespace SC;
+    auto utf8 = "café"_u8;
+    if (utf8.sizeInBytes() != 5 || !utf8.isNullTerminated() || utf8 != "café"_u8) return 7;
+    puts("PASS: SC StringView UTF-8");
     puts("SC Apple x86-64 platform selected");
     int queue = kqueue();
     if (queue < 0) return 1;
