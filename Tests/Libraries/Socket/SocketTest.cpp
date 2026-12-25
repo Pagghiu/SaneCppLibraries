@@ -225,11 +225,15 @@ void SC::SocketTest::structuredProducerFailures()
 
     char smallOutput[2] = {};
     dnsOutput           = {smallOutput};
-    result              = SocketDNS::resolveDNS("localhost", dnsOutput);
+    result              = SocketDNS::resolveDNS("127.0.0.1", dnsOutput);
     SC_TEST_EXPECT(result.isError(SocketError::OutputCapacityExceeded));
     SC_TEST_EXPECT(result.detail == SocketErrorDetail::CopyResolvedAddress);
     SC_TEST_EXPECT(result.contextKind == SocketErrorContextKind::RequiredBytes);
-    SC_TEST_EXPECT(result.context.requiredBytes > 2);
+    SC_TEST_EXPECT(result.context.requiredBytes == 9);
+    char exactOutput[9] = {};
+    dnsOutput = {exactOutput};
+    SC_TEST_EXPECT(SocketDNS::resolveDNS("127.0.0.1", dnsOutput));
+    SC_TEST_EXPECT(dnsOutput.sizeInBytes() == 9);
 
     SocketDescriptor datagram;
     SC_TEST_EXPECT(datagram.create(SocketFlags::AddressFamilyIPV4, SocketFlags::SocketDgram, SocketFlags::ProtocolUdp,

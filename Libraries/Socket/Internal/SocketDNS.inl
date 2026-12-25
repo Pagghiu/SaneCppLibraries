@@ -54,7 +54,7 @@ SC::ResultSocket SC::SocketDNS::resolveDNS(StringSpan host, Span<char>& ipAddres
             {
                 result = ResultSocket::withRequiredBytes(SocketError::OutputCapacityExceeded,
                                                          SocketErrorDetail::CopyResolvedAddress,
-                                                         static_cast<uint32_t>(ipOut.sizeInBytes() + 1));
+                                                         static_cast<uint32_t>(ipOut.sizeInBytes()));
                 break;
             }
         }
