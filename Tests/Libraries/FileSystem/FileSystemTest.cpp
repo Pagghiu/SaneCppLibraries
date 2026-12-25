@@ -128,6 +128,10 @@ struct SC::FileSystemTest : public SC::TestCase
                                  FileSystem::Operations::getCurrentWorkingDirectory(stringPath));
         }
 #if SC_PLATFORM_WINDOWS
+        if (test_section("oversized writes preserve existing files"))
+        {
+            oversizedWrites();
+        }
         if (test_section("prefixed path input"))
         {
             prefixedPathInput();
@@ -158,6 +162,7 @@ struct SC::FileSystemTest : public SC::TestCase
     void permissions();
     void prefixedPathInput();
 #if SC_PLATFORM_WINDOWS
+    void oversizedWrites();
     void windowsLongPathHelper();
 #endif
     void snippet();
@@ -994,6 +999,33 @@ void SC::FileSystemTest::permissions()
 }
 
 #if SC_PLATFORM_WINDOWS
+void SC::FileSystemTest::oversizedWrites()
+{
+#if defined(_WIN64)
+    FileSystem fs;
+    SC_TEST_EXPECT(fs.init(report.applicationRootDirectory.view()));
+    SmallStringNative<255> name = StringEncoding::Native;
+    SC_TEST_EXPECT(StringBuilder::format(name, "FileSystemSizeGuard-{}.txt", report.mapPort(636)));
+    SC_TEST_EXPECT(fs.removeFileIfExists(name.view()));
+    SC_TEST_EXPECT(fs.writeString(name.view(), "original"));
+
+    // The Windows size checks must reject these views before accessing the supplied byte.
+    const char       byte      = 'x';
+    const size_t     oversized = static_cast<size_t>(0xffffffffu) + size_t(1);
+    ResultFileSystem result    = fs.write(name.view(), Span<const char>{&byte, oversized});
+    SC_TEST_EXPECT(result.isError(FileSystemError::FileTooLarge));
+    SC_TEST_EXPECT(result.detail == FileSystemErrorDetail::WriteFileContent);
+    result = fs.writeStringAppend(name.view(), StringSpan({&byte, oversized}, false, StringEncoding::Ascii));
+    SC_TEST_EXPECT(result.isError(FileSystemError::FileTooLarge));
+    SC_TEST_EXPECT(result.detail == FileSystemErrorDetail::AppendFileContent);
+
+    String contents;
+    SC_TEST_EXPECT(fs.read(name.view(), contents));
+    SC_TEST_EXPECT(contents.view() == "original");
+    SC_TEST_EXPECT(fs.removeFile(name.view()));
+#endif
+}
+
 void SC::FileSystemTest::prefixedPathInput()
 {
     FileSystem fs;

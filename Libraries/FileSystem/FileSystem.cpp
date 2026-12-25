@@ -253,6 +253,8 @@ SC::ResultFileSystem SC::FileSystem::write(StringSpan path, Span<const char> dat
     StringSpan encodedPath;
     SC_TRY(convert(path, fileFormatBuffer1, fileTransportBuffer1, &encodedPath));
 #if SC_PLATFORM_WINDOWS
+    if (data.sizeInBytes() > static_cast<size_t>(0xffffffffu))
+        return {FileSystemError::FileTooLarge, FileSystemErrorDetail::WriteFileContent};
     HANDLE hFile = ::CreateFileW(encodedPath.getNullTerminatedNative(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                  FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hFile == INVALID_HANDLE_VALUE)
@@ -314,6 +316,8 @@ SC::ResultFileSystem SC::FileSystem::writeStringAppend(StringSpan path, StringSp
     StringSpan encodedPath;
     SC_TRY(convert(path, fileFormatBuffer1, fileTransportBuffer1, &encodedPath));
 #if SC_PLATFORM_WINDOWS
+    if (text.sizeInBytes() > static_cast<size_t>(0xffffffffu))
+        return {FileSystemError::FileTooLarge, FileSystemErrorDetail::AppendFileContent};
     HANDLE hFile = ::CreateFileW(encodedPath.getNullTerminatedNative(), FILE_APPEND_DATA, 0, nullptr, OPEN_ALWAYS,
                                  FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hFile == INVALID_HANDLE_VALUE)
@@ -380,6 +384,8 @@ SC::ResultFileSystem SC::FileSystem::read(StringSpan path, IGrowableBuffer&& buf
     {
         return fileSystemResultFromNative(::GetLastError(), FileSystemErrorDetail::QueryFileSize);
     }
+    if (fileSize.QuadPart < 0 or static_cast<uint64_t>(fileSize.QuadPart) > 0xffffffffu)
+        return {FileSystemError::FileTooLarge, FileSystemErrorDetail::QueryFileSize};
 
     // Grow buffer to accommodate the file
     if (!buffer.resizeWithoutInitializing(static_cast<size_t>(fileSize.QuadPart)))
