@@ -53,6 +53,10 @@ struct SC::FileTest : public SC::TestCase
         {
             testOpen();
         }
+        if (test_section("read/write requires an existing file"))
+        {
+            testReadWriteExisting();
+        }
         if (test_section("open stdhandles"))
         {
             testOpenStdHandles();
@@ -71,6 +75,7 @@ struct SC::FileTest : public SC::TestCase
         }
     }
     inline void testOpen();
+    inline void testReadWriteExisting();
     inline void structuredErrorsAndFormatter();
     inline void structuredProducerFailures();
     inline void testOpenStdHandles();
@@ -81,6 +86,39 @@ struct SC::FileTest : public SC::TestCase
     Result snippetForUniqueHandle();
     Result snippetForNamedPipeServer();
 };
+
+void SC::FileTest::testReadWriteExisting()
+{
+    FileSystem fs;
+    SC_TEST_EXPECT(fs.init(report.applicationRootDirectory.view()));
+
+    SmallStringNative<255> name = StringEncoding::Native;
+    SmallStringNative<255> path = StringEncoding::Native;
+    SC_TEST_EXPECT(StringBuilder::format(name, "FileReadWrite-{}.txt", report.mapPort(635)));
+    SC_TEST_EXPECT(Path::join(path, {report.applicationRootDirectory.view(), name.view()}));
+    SC_TEST_EXPECT(fs.removeFileIfExists(name.view()));
+
+    FileDescriptor fd;
+    SC_TEST_EXPECT(not fd.open(path.view(), FileOpen::ReadWrite));
+    SC_TEST_EXPECT(not fs.exists(name.view()));
+    SC_TEST_EXPECT(fs.writeString(name.view(), "original"));
+
+    SC_TEST_EXPECT(fd.open(path.view(), FileOpen::ReadWrite));
+    size_t size = 0;
+    SC_TEST_EXPECT(fd.sizeInBytes(size) and size == 8);
+    char       buffer[8] = {};
+    Span<char> read;
+    SC_TEST_EXPECT(fd.read({buffer, sizeof(buffer)}, read));
+    SC_TEST_EXPECT(StringView(read, false, StringEncoding::Ascii) == "original");
+    SC_TEST_EXPECT(fd.seek(FileDescriptor::SeekStart, 0));
+    SC_TEST_EXPECT(fd.writeString("O"));
+    SC_TEST_EXPECT(fd.close());
+
+    String contents;
+    SC_TEST_EXPECT(fs.read(name.view(), contents));
+    SC_TEST_EXPECT(contents.view() == "Original");
+    SC_TEST_EXPECT(fs.removeFile(name.view()));
+}
 
 void SC::FileTest::structuredErrorsAndFormatter()
 {

@@ -465,7 +465,7 @@ SC::ResultFile SC::FileDescriptor::open(StringSpan filePath, FileOpen mode)
         break;
     case FileOpen::ReadWrite:
         accessMode |= FILE_GENERIC_READ | FILE_GENERIC_WRITE;
-        createDisposition = OPEN_ALWAYS;
+        createDisposition = OPEN_EXISTING;
         break;
     case FileOpen::WriteRead:
         accessMode |= FILE_GENERIC_READ | FILE_GENERIC_WRITE;
