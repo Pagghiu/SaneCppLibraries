@@ -430,6 +430,13 @@ struct SupportToolsTest : public TestCase
         SC_TEST_EXPECT(Path::join(receipt, {package.installDirectoryLink.view(), PackageReceiptFileName}));
         SC_TEST_EXPECT(fs.read(package.packageLocalTxt.view(), metadata));
 
+        StringPath link;
+        StringPath target;
+        SC_TEST_EXPECT(link.assign(package.installDirectoryLink.view()));
+        SC_TEST_EXPECT(link.append("/lib/libz.so"));
+        SC_TEST_EXPECT(fs.readSymbolicLink(link.view(), target));
+        SC_TEST_EXPECT(target.view() == "libz.so.1");
+
         // A fixed old timestamp makes a rebuild distinguishable even on coarse/shared filesystems.
         const TimeMs         sentinel{1000};
         FileSystem::FileStat fileStat;

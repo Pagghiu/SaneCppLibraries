@@ -2888,7 +2888,8 @@ Result installZLibFilC(StringView packagesCacheDirectory, StringView packagesIns
         return Result::Error(PackageResultCategory, PackageError::PackageBuildArtifactMissing);
     SC_TRY(fs.copyFile(builtLibrary.view(), libzSo1.view(), FileSystem::CopyFlags().setOverwrite(true)));
     SC_TRY(fs.removeLinkIfExists(libzSo.view()));
-    SC_TRY(fs.createSymbolicLink("libz.so.1", libzSo.view()));
+    // Keep the installed link relative to the library directory when the package moves.
+    SC_TRY(FileSystem::Operations::createSymbolicLink("libz.so.1", libzSo.view()));
 
     String zlibHeader  = StringEncoding::Utf8;
     String zconfHeader = StringEncoding::Utf8;
@@ -3270,7 +3271,8 @@ static Result repairLinuxGlibcSysrootLayout(StringView packageRoot, InstructionS
     SC_TRY(Path::join(loaderAlias, {loaderDirectory.view(), "ld-linux-x86-64.so.2"}));
     SC_TRY(fs.makeDirectoryRecursive(loaderDirectory.view()));
     SC_TRY(fs.removeLinkIfExists(loaderAlias.view()));
-    if (not createLink("../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", loaderAlias.view()))
+    if (not FileSystem::Operations::createSymbolicLink("../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+                                                       loaderAlias.view()))
     {
         String targetLoader = StringEncoding::Utf8;
         SC_TRY(Path::join(targetLoader, {packageRoot, "lib", "x86_64-linux-gnu", "ld-linux-x86-64.so.2"}));
