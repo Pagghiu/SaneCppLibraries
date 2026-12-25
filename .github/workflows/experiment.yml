@@ -1,4 +1,4 @@
-name: Darling Linux experiment
+name: macOS cross compilation on Linux
 on:
   push:
     branches: [experiment/darling]
@@ -17,33 +17,10 @@ jobs:
           persist-credentials: false
       - name: Cross-compile SC for arm64 macOS
         run: |
+          curl -fsSL --retry 3 https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz -o zig.tar.xz
+          echo '02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  zig.tar.xz' | sha256sum -c
+          headers=zig-x86_64-linux-0.15.2/lib/libc/include/any-macos-any
+          tar xf zig.tar.xz "$headers"
           cd sc
           clang++ --version
-          python3 ../compile.py
-  probe:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/checkout@v5
-        with:
-          path: sc
-          ref: 795fa6e0d8b477828a63e7ac2475fd87ff9e0af3
-          persist-credentials: false
-      - name: Install Darling
-        run: |
-          uname -m
-          curl -fsSL --retry 3 https://github.com/darlinghq/darling/releases/download/v0.1.20260608/debs_20260608.zip -o debs.zip
-          echo '27469ef3932da2e91dd7fb34b70e3628a3e54b7af9fb5480051f44af35eca1fd  debs.zip' | sha256sum -c
-          unzip -q debs.zip
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends lld-18 ./debs_20260609/*.deb
-      - name: Build Mach-O from Linux
-        run: |
-          clang++ -std=c++17 -target x86_64-apple-macos11 -DSC_INCLUDE_STD_CPP=0 -nostdinc -Isc -c probe.cpp -o probe.o
-          /usr/lib/llvm-18/bin/ld64.lld -syslibroot /usr/libexec/darling -arch x86_64 -platform_version macos 11.0 11.0 -o probe probe.o -L/usr/lib -lSystem
-          file probe
-      - name: Run Darwin programs
-        run: |
-          time timeout 60 darling shell uname -a
-          time timeout 30 darling shell "/Volumes/SystemRoot$PWD/probe"
+          python3 ../compile.py --darwin-headers "../$headers"
