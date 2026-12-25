@@ -9,6 +9,12 @@
 #include "Libraries/Threading/Threading.h"
 
 #include <string.h>
+#if SC_PLATFORM_LINUX
+#include <fcntl.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 namespace SC
 {
@@ -252,6 +258,21 @@ void SC::SocketTest::structuredProducerFailures()
     SC_TEST_EXPECT(result.detail == SocketErrorDetail::ReceiveDatagram);
     SC_TEST_EXPECT(result.contextKind == SocketErrorContextKind::None);
     SC_TEST_EXPECT(wouldBlockServer.close());
+
+#if SC_PLATFORM_LINUX
+    int pair[2];
+    const int pairResult = ::socketpair(AF_UNIX, SOCK_STREAM, 0, pair);
+    SC_TEST_EXPECT(pairResult == 0);
+    if (pairResult == 0)
+    {
+        SocketDescriptor sender;
+        SocketDescriptor receiver;
+        SC_TEST_EXPECT(sender.assign(pair[0]));
+        SC_TEST_EXPECT(receiver.assign(pair[1]));
+        SC_TEST_EXPECT(receiver.close());
+        SC_TEST_EXPECT(SocketClient(sender).write({"x", 1}).isError(SocketError::SendFailed));
+    }
+#endif
 
     SocketDescriptor timeoutSocket;
     SC_TEST_EXPECT(

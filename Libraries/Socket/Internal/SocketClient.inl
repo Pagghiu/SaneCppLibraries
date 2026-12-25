@@ -122,7 +122,11 @@ SC::ResultSocket SC::SocketClient::write(Span<const char> data)
 #else
     const auto sizeInBytes = data.sizeInBytes();
 #endif
+#if SC_PLATFORM_LINUX
+    const auto written = ::send(nativeSocket, data.data(), sizeInBytes, MSG_NOSIGNAL);
+#else
     const auto written = ::send(nativeSocket, data.data(), sizeInBytes, 0);
+#endif
     if (written < 0)
     {
 #if SC_PLATFORM_WINDOWS
