@@ -595,6 +595,24 @@ SC::ResultFileSystem SC::FileSystem::createSymbolicLink(StringSpan sourceFileOrD
     StringSpan sourceFileNative, linkFileNative;
     SC_TRY(convert(sourceFileOrDirectory, fileFormatBuffer1, fileTransportBuffer1, &sourceFileNative));
     SC_TRY(convert(linkFile, fileFormatBuffer2, fileTransportBuffer2, &linkFileNative));
+#if !SC_PLATFORM_WINDOWS
+    // POSIX resolves a relative symlink target from the link's directory. The converted source
+    // path may still be relative when the FileSystem base is relative, so make the target
+    // absolute before creating the link.
+    if (sourceFileNative.isEmpty() or sourceFileNative.bytesWithoutTerminator()[0] != '/')
+    {
+        StringPath processWorkingDirectory;
+        if (Operations::getCurrentWorkingDirectory(processWorkingDirectory).isEmpty())
+            return {FileSystemError::OperationFailed, FileSystemErrorDetail::BuildTransportPath};
+
+        StringPath absoluteSourcePath;
+        if (not absoluteSourcePath.assign(processWorkingDirectory.view()) or not absoluteSourcePath.append("/") or
+            not absoluteSourcePath.append(sourceFileNative))
+            return {FileSystemError::PathCapacityExceeded, FileSystemErrorDetail::BuildTransportPath};
+        SC_TRY(FileSystem::Operations::createSymbolicLink(absoluteSourcePath.view(), linkFileNative));
+        return Result(true);
+    }
+#endif
     SC_TRY(FileSystem::Operations::createSymbolicLink(sourceFileNative, linkFileNative));
     return Result(true);
 }

@@ -672,6 +672,24 @@ void SC::FileSystemTest::symbolicLink()
     SC_TEST_EXPECT(not fs.exists("symlinkTarget.txt"));
     SC_TEST_EXPECT(fs.removeFile("symlinkSource.txt"));
 
+#if !SC_PLATFORM_WINDOWS
+    FileSystem relative;
+    SC_TEST_EXPECT(relative.init("."));
+    SmallStringNative<255> directory = StringEncoding::Native;
+    SC_TEST_EXPECT(StringBuilder::format(directory, "relative-symlink-{}", report.mapPort(637)));
+    SC_TEST_EXPECT(relative.makeDirectory(directory.view()));
+    SC_TEST_EXPECT(relative.changeDirectory(directory.view()));
+    SC_TEST_EXPECT(relative.writeString("source", "relative"));
+    SC_TEST_EXPECT(relative.createSymbolicLink("source", "link"));
+    String linked;
+    SC_TEST_EXPECT(relative.read("link", linked));
+    SC_TEST_EXPECT(linked.view() == "relative");
+    SC_TEST_EXPECT(relative.removeLinkIfExists("link"));
+    SC_TEST_EXPECT(relative.removeFile("source"));
+    SC_TEST_EXPECT(relative.changeDirectory("."));
+    SC_TEST_EXPECT(relative.removeEmptyDirectory(directory.view()));
+#endif
+
     SC_TEST_EXPECT(fs.makeDirectory("symlinkSourceDirectory"));
     SC_TEST_EXPECT(fs.writeString("symlinkSourceDirectory/nested.txt", "nested-content"));
     Result createDirectoryLinkResult = fs.createSymbolicLink("symlinkSourceDirectory", "symlinkTargetDirectory");
