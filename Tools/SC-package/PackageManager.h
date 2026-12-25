@@ -105,6 +105,8 @@ constexpr StringView LLVMMinGWClangArm64     = "aarch64-w64-mingw32-clang";
 constexpr StringView LLVMMinGWClangXX_X86_64 = "x86_64-w64-mingw32-clang++";
 constexpr StringView LLVMMinGWClangXXArm64   = "aarch64-w64-mingw32-clang++";
 constexpr StringView TaskflowBenchmarksRoot  = "taskflow-benchmarks.root";
+
+constexpr StringView JsonTestSuiteTestParsing = "json-test-suite.test-parsing";
 } // namespace PackageExport
 
 namespace PackageExportKind

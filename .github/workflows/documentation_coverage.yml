@@ -77,6 +77,8 @@ jobs:
       run: ./SC.sh format check
     - name: build documentation
       run: ./SC.sh build documentation
+    - name: Install JSONTestSuite corpus
+      run: ./SC.sh package install json-test-suite
     - name: configure
       run: ./SC.sh build configure SCTest
     - name: compile

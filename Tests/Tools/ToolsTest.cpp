@@ -27,7 +27,8 @@ namespace Build
 namespace detail
 {
 Result findTaskflowBenchmarks(const Parameters& parameters, String& root, bool& found);
-}
+Result addOptionalJsonTestSuiteDefine(Project& project, const Parameters& parameters);
+} // namespace detail
 } // namespace Build
 
 static bool writeBuildHelpAddendumToString(Build::Action::Type actionType, String& text)
@@ -1957,6 +1958,14 @@ struct SupportToolsTest : public TestCase
             SC_TEST_EXPECT(entry->exports[0].kind == PackageExportKind::Asset);
             SC_TEST_EXPECT(entry->exports[0].name == PackageExport::TaskflowBenchmarksRoot);
         }
+        if (test_section("package info describes JSONTestSuite corpus"))
+        {
+            arguments.tool      = "package";
+            arguments.action    = "info";
+            args[0]             = "json-test-suite";
+            arguments.arguments = {args, 1};
+            SC_TEST_EXPECT(runPackageTool(arguments));
+        }
         if (test_section("package info rejects unknown package"))
         {
             arguments.tool      = "package";
@@ -2869,6 +2878,38 @@ struct SupportToolsTest : public TestCase
             SC_TEST_EXPECT(StringView(lockText.view()).containsString("capability"));
             SC_TEST_EXPECT(StringView(lockText.view()).containsString("tool.fake"));
             SC_TEST_EXPECT(StringView(lockText.view()).containsString("bin/fake-tool"));
+        }
+        if (test_section("build configure enables JSONTestSuite from installed package receipt"))
+        {
+            String packagesRoot     = StringEncoding::Utf8;
+            String packageDirectory = StringEncoding::Utf8;
+            String packageRoot      = StringEncoding::Utf8;
+            SC_TEST_EXPECT(Path::join(packagesRoot, {outputDirectory.view(), PackagesInstallDirectory}));
+
+            Download download;
+            download.packageName = "json-test-suite";
+            SC_TEST_EXPECT(
+                StringBuilder::format(packageDirectory, "{}_{}", download.packageName, download.packagePlatform));
+            SC_TEST_EXPECT(Path::join(packageRoot, {packagesRoot.view(), packageDirectory.view()}));
+
+            Build::Parameters parameters;
+            parameters.directories.packagesInstallDirectory = packagesRoot.view();
+            Build::Project projectWithoutPackage("SCTest");
+            SC_TEST_EXPECT(Build::detail::addOptionalJsonTestSuiteDefine(projectWithoutPackage, parameters));
+            SC_TEST_EXPECT(projectWithoutPackage.files.compile.defines.isEmpty());
+
+            const PackageReceiptExport exports[] = {
+                {PackageExportKind::Asset, PackageExport::JsonTestSuiteTestParsing, "test_parsing"},
+            };
+            SC_TEST_EXPECT(writePackageReceiptFixture(packageRoot.view(), "json-test-suite", exports));
+
+            Build::Project project("SCTest");
+            SC_TEST_EXPECT(Build::detail::addOptionalJsonTestSuiteDefine(project, parameters));
+
+            SC_TEST_EXPECT(not project.files.compile.defines.isEmpty());
+            StringView define(project.files.compile.defines[0].view());
+            SC_TEST_EXPECT(define.containsString("SC_JSON_TEST_SUITE_ROOT"));
+            SC_TEST_EXPECT(define.containsString("json-test-suite"));
         }
         if (runHeavySections and test_section("clang-format execute"))
         {

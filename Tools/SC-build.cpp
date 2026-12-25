@@ -60,6 +60,7 @@ Result installDearImGui(const Build::Directories& directories, Package& package)
     SC_TRY(packageInstall(download, package, functions));
     return Result(true);
 }
+
 } // namespace Tools
 namespace Build
 {
@@ -320,6 +321,45 @@ static Result addHotReloadIncludePathsDefine(Project& project, const Parameters&
     return Result(true);
 }
 
+namespace detail
+{
+Result addOptionalJsonTestSuiteDefine(Project& project, const Parameters& parameters)
+{
+    Tools::Download download;
+    download.packageName = "json-test-suite";
+
+    String packageDirectory = StringEncoding::Utf8;
+    SC_TRY(StringBuilder::format(packageDirectory, "{}_{}", download.packageName, download.packagePlatform));
+
+    String packageRoot = StringEncoding::Utf8;
+    SC_TRY(Path::join(packageRoot, {parameters.directories.packagesInstallDirectory.view(), packageDirectory.view()}));
+
+    String receiptPath = StringEncoding::Utf8;
+    SC_TRY(Path::join(receiptPath, {packageRoot.view(), Tools::PackageReceiptFileName}));
+
+    FileSystem fs;
+    SC_TRY(fs.init("."));
+    if (not fs.existsAndIsFile(receiptPath.view()))
+    {
+        return Result(true);
+    }
+
+    String testSuiteRoot = StringEncoding::Utf8;
+    SC_TRY(Tools::resolvePackageExportPath(packageRoot.view(), Tools::PackageExport::JsonTestSuiteTestParsing,
+                                           testSuiteRoot));
+    SC_TRY(normalizeRelativePathForCompileDefine(testSuiteRoot));
+
+    String define  = StringEncoding::Utf8;
+    auto   builder = StringBuilder::create(define);
+    SC_TRY(builder.append("SC_JSON_TEST_SUITE_ROOT=\""));
+    SC_TRY(appendEscapedCString(builder, testSuiteRoot.view()));
+    SC_TRY(builder.append("\""));
+    builder.finalize();
+    SC_TRY(project.files.compile.defines.push_back(move(define)));
+    return Result(true);
+}
+} // namespace detail
+
 static constexpr StringView TEST_PROJECT_NAME                        = "SCTest";
 static constexpr StringView AWAIT_TEST_PROJECT_NAME                  = "SCAwaitTest";
 static constexpr StringView BUILD_TEST_PROJECT_NAME                  = "SCBuildTest";
@@ -476,6 +516,8 @@ Result configureTests(const Parameters& parameters, Workspace& workspace, TestPa
         project.addFiles("Tools", "*.h");
     }
 
+    SC_TRY(detail::addOptionalJsonTestSuiteDefine(project, parameters));
+
     if (not project.addExportLibraries({"Foundation", "Memory", "Strings", "Containers"}))
     {
         return Result::Error(BuildResultCategory, BuildError::ExportLibrariesConfigurationFailed);
@@ -561,6 +603,22 @@ Result configureSCAwaitTest(const Parameters& parameters, Workspace& workspace)
     project.addFiles("Tests/SCAwaitTest", "*.h");
     project.addFiles("Tests/Libraries/Await", "**.cpp");
 
+    SC_TRY(workspace.projects.push_back(move(project)));
+    return Result(true);
+}
+
+Result configureJsonTreeTest(const Parameters& parameters, Workspace& workspace)
+{
+    Project project = {"SCJsonTreeTest"};
+    project.setRootDirectory(parameters.directories.projectDirectory.view());
+    project.addPresetConfiguration(Configuration::Preset::Debug, parameters);
+    project.addPresetConfiguration(Configuration::Preset::Release, parameters);
+    configureSaneStrictNoStdCpp(project);
+    SC_TRY(project.addIncludePaths({"."}));
+    SC_TRY(addSaneCppLibraries(project, parameters, Libraries::Multiple));
+    project.addFile("Extra/Experimental/JsonTree/JsonTree.cpp");
+    project.addFile("Extra/Experimental/JsonTree/Tests/JsonTreeTest.cpp");
+    project.addFiles("Extra/Experimental/JsonTree", "*.h");
     SC_TRY(workspace.projects.push_back(move(project)));
     return Result(true);
 }
@@ -784,7 +842,7 @@ Result configureExamplesGUI(const Parameters& parameters, Workspace& workspace)
     project.addFiles("Examples/SCExample", "**.cpp");
 
     if (not project.addExportLibraries({"Async", "Containers", "ContainersReflection", "File", "FileSystem",
-                                        "Foundation", "Http", "Memory", "Plugin", "Process", "Reflection",
+                                        "Foundation", "Http", "Json", "Memory", "Plugin", "Process", "Reflection",
                                         "SerializationBinary", "SerializationText", "Socket", "Strings", "Threading"}))
     {
         return Result::Error(BuildResultCategory, BuildError::ExportLibrariesConfigurationFailed);
@@ -985,6 +1043,7 @@ Result configure(Definition& definition, const Parameters& parameters)
     SC_TRY(configureSCBuildTest(parameters, defaultWorkspace));
     SC_TRY(configureSCAwaitTest(parameters, defaultWorkspace));
     SC_TRY(configureSCAsyncExecutionTest(parameters, defaultWorkspace));
+    SC_TRY(configureJsonTreeTest(parameters, defaultWorkspace));
     SC_TRY(configureSCAsyncExecutionTest(parameters, defaultWorkspace, true));
     SC_TRY(configureSCAsyncExecutionTest(parameters, defaultWorkspace, false, true));
     SC_TRY(configureStdCppHeaderNoLinkTest(parameters, defaultWorkspace));

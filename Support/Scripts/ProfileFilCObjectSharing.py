@@ -17,7 +17,7 @@ import urllib.request
 import zipfile
 
 
-COMMON_UNITS = 43  # Includes Tls.cpp, TlsAsyncStreams.cpp and Https.cpp.
+COMMON_UNITS = 45  # Includes JsonReader.cpp and JsonWriter.cpp.
 
 
 def digest(path):

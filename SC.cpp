@@ -27,6 +27,8 @@
 #include "Libraries/HttpClient/HttpClientScheduler.cpp"
 #include "Libraries/HttpClient/HttpClientSession.cpp"
 #include "Libraries/Https/Https.cpp"
+#include "Libraries/Json/JsonReader.cpp"
+#include "Libraries/Json/JsonWriter.cpp"
 #include "Libraries/Memory/Memory.cpp"
 #include "Libraries/Plugin/Plugin.cpp"
 #include "Libraries/Process/Process.cpp"

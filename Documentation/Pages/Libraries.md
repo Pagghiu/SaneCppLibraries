@@ -20,6 +20,7 @@ Library                                     | Description                       
 @subpage library_hashing                | @copybrief library_hashing                | 101 | 548 | 1076
 @subpage library_http                   | @copybrief library_http                   | 2550 | 8521 | 40615
 @subpage library_http_client            | @copybrief library_http_client            | 1718 | 5095 | 7934
+@subpage library_json                   | @copybrief library_json                   | 0 | 0 | 0
 @subpage library_memory                 | @copybrief library_memory                 | 554 | 1058 | 2855
 @subpage library_plugin                 | @copybrief library_plugin                 | 1303 | 1537 | 12113
 @subpage library_process                | @copybrief library_process                | 585 | 1199 | 7610

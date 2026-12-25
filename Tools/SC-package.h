@@ -482,6 +482,7 @@ Result installLinuxNativeArm64WineRunner(StringView packagesCacheDirectory, Stri
                                          Package& package);
 Result installTaskflowBenchmarks(StringView packagesCacheDirectory, StringView packagesInstallDirectory,
                                  Package& package);
+Result installJsonTestSuite(StringView packagesCacheDirectory, StringView packagesInstallDirectory, Package& package);
 Result installQEMURunner(StringView packagesCacheDirectory, StringView packagesInstallDirectory, Package& package,
                          StringView importDirectory = {});
 Result installLLVMToolchain(StringView packagesCacheDirectory, StringView packagesInstallDirectory, Package& package);

@@ -4,6 +4,7 @@ Experimental code maintained for evaluation. APIs, layout and availability may c
 compatibility guarantees. Inclusion in this repository does not make it part of the supported library set.
 
 - [AsyncExecution](AsyncExecution/README.md): optional C++ sender/receiver adapter over SC::Async.
+- [JsonTree](JsonTree/README.md): retained JSON editing with caller-owned storage.
 - [TLS over Network.framework](TlsNetworkFramework/README.md) preserves the macOS transport prototype and its HTTPS tests.
 
 Experiments include their own evaluation instructions. They may depend on

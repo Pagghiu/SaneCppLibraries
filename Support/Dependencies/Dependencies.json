@@ -169,6 +169,11 @@
             "Tls"
         ]
     },
+    "Json": {
+        "direct_dependencies": [],
+        "minimal_dependencies": [],
+        "all_dependencies": []
+    },
     "Memory": {
         "direct_dependencies": [],
         "minimal_dependencies": [],

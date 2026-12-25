@@ -1822,6 +1822,32 @@ Result installTaskflowBenchmarks(StringView packagesCacheDirectory, StringView p
     return installPackageRecipe(recipe, package);
 }
 
+Result installJsonTestSuite(StringView packagesCacheDirectory, StringView packagesInstallDirectory, Package& package)
+{
+    const PackageReceiptExport exports[] = {
+        {PackageExportKind::Asset, PackageExport::JsonTestSuiteTestParsing, "test_parsing"},
+    };
+
+    PackageRecipe recipe;
+    recipe.download.packagesCacheDirectory   = packagesCacheDirectory;
+    recipe.download.packagesInstallDirectory = packagesInstallDirectory;
+    recipe.download.packageName              = "json-test-suite";
+    recipe.download.packageVersion           = "1ef36fa";
+    recipe.download.shallowClone             = "1ef36fa01286573e846ac449e8683f8833c5b26a";
+    recipe.download.url                      = "https://github.com/nst/JSONTestSuite.git";
+    recipe.download.isGitClone               = true;
+    recipe.package.packageBaseName           = "json-test-suite";
+    recipe.functions.testFunction            = &verifyGitCommitHashInstall;
+    static constexpr StringView phases[]     = {
+        "fetchGitRevision",
+        "validateGitCommit",
+        "writeReceipt",
+    };
+    recipe.exports = exports;
+    recipe.phases  = phases;
+    return installPackageRecipe(recipe, package);
+}
+
 Result clangFormatMatchesVersion(StringView versionString, StringView wantedVersion)
 {
     StringViewTokenizer tokenizer(versionString);

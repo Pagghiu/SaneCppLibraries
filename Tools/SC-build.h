@@ -9,7 +9,7 @@ namespace SC
 namespace Build
 {
 Result configure(Definition& definition, const Parameters& parameters);
-}
+} // namespace Build
 } // namespace SC
 
 #if !defined(SC_TOOLS_COMPILED_SEPARATELY) && !defined(SC_TOOLS_IMPORT) && !defined(SC_BUILD_SOURCE)

@@ -18,6 +18,11 @@ static Result installTaskflowBenchmarksEntry(StringView cache, StringView instal
     return installTaskflowBenchmarks(cache, install, package);
 }
 
+static Result installJsonTestSuiteEntry(StringView cache, StringView install, Package& package, Span<const StringView>)
+{
+    return installJsonTestSuite(cache, install, package);
+}
+
 static Result installClangEntry(StringView cache, StringView install, Package& package, Span<const StringView>)
 {
     return installClangBinaries(cache, install, package);
@@ -154,6 +159,14 @@ static constexpr PackageRegistryExport TaskflowBenchmarksExports[] = {
     {PackageExportKind::Asset, PackageExport::TaskflowBenchmarksRoot},
 };
 static constexpr StringView TaskflowBenchmarksPhases[] = {
+    "fetchGitRevision",
+    "validateGitCommit",
+    "writeReceipt",
+};
+static constexpr PackageRegistryExport JsonTestSuiteExports[] = {
+    {PackageExportKind::Asset, PackageExport::JsonTestSuiteTestParsing},
+};
+static constexpr StringView JsonTestSuitePhases[] = {
     "fetchGitRevision",
     "validateGitCommit",
     "writeReceipt",
@@ -311,6 +324,8 @@ static constexpr PackageRegistryEntry BuiltinPackageRegistryEntries[] = {
      "Pinned Git revision", false, DoxygenAwesomeExports, DoxygenAwesomePhases, installDoxygenAwesomeCssEntry},
     {"taskflow-benchmarks", "taskflow-benchmarks", PackageKind::Asset, "Pinned Taskflow benchmark suite", "host",
      "Pinned Git revision", false, TaskflowBenchmarksExports, TaskflowBenchmarksPhases, installTaskflowBenchmarksEntry},
+    {"json-test-suite", "json-test-suite", PackageKind::Asset, "Pinned JSONTestSuite conformance corpus", "host",
+     "Pinned Git revision", false, JsonTestSuiteExports, JsonTestSuitePhases, installJsonTestSuiteEntry},
     {"clang", "clang-binaries", PackageKind::Tool, "Pinned host clang-format binary", "host",
      "Official LLVM release archive", false, ClangExports, ClangPhases, installClangEntry},
     {"llvm", "llvm", PackageKind::Toolchain, "Pinned host LLVM toolchain", "host", "Official LLVM release archive",

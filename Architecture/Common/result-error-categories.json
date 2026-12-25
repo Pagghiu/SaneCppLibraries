@@ -161,6 +161,13 @@
       "owner": "Https",
       "declaration": "Libraries/Https/HttpsError.h",
       "constant": "HttpsResultCategory"
+    },
+    {
+      "value": 26,
+      "owner": "Json",
+      "status": "experimental",
+      "declaration": "Libraries/Json/JsonCommon.h",
+      "constant": "JsonResultCategory"
     }
   ]
 }

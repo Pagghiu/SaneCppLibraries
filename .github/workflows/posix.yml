@@ -136,6 +136,8 @@ jobs:
       run: python3 Support/Scripts/CheckCompilerCache.py
     - name: Generate Single File Libs (Python)
       run: python3 Support/SingleFileLibs/python/amalgamate_single_file_libs.py
+    - name: Install JSONTestSuite corpus
+      run: ./SC.sh package install json-test-suite
     - name: configure SCTest
       run: ./SC.sh build configure SCTest ${{ matrix.config }}
     - name: configure SCSingleFileLibs
@@ -269,6 +271,8 @@ jobs:
         HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
         "$(brew --prefix openssl@3)/bin/openssl" version
         test -f "$(brew --prefix openssl@3)/lib/libcrypto.3.dylib"
+    - name: Install JSONTestSuite corpus
+      run: ./SC.sh package install json-test-suite
     - name: configure SCTest
       run: ./SC.sh build configure SCTest ${{ matrix.config }}
     - name: compile SCTest
