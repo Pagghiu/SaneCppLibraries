@@ -44,7 +44,9 @@ This compiled test demonstrates the comparison and offset model without waiting 
 `subtractExact()` on high-resolution counters returns another counter containing the precise native difference.
 Convert that difference with `toNanoseconds()`, `toMilliseconds()`, or `toSeconds()`. `subtractApproximate()` instead
 returns `Time::Relative`, converting the difference to floating-point seconds. Integer conversions discard sub-unit
-precision, except `Relative` conversions, which round by adding half a unit before truncation.
+precision, except `Relative` conversions, which round by adding half a unit before truncation. High-resolution offsets
+and conversions retain native counter quantization, so callers should allow the platform's precision rather than
+assuming that a requested millisecond offset converts back to the same integer on every target.
 
 The `_ns`, `_ms`, and `_sec` literals make the unit visible at call sites, as the preceding test's `123_ms` does. They
 construct SC duration wrappers and do not sleep or schedule anything. `offsetBy()` is useful for constructing a

@@ -93,6 +93,9 @@ struct Time::Relative
     [[nodiscard]] bool operator<(const Relative other) const { return seconds < other.seconds; }
     [[nodiscard]] bool operator==(const Relative other) const { return toNanoseconds() == other.toNanoseconds(); }
 
+    /// @brief Return the fractional seconds held by this relative duration.
+    [[nodiscard]] double getSeconds() const { return seconds; }
+
     Seconds      toSeconds() const { return Seconds(static_cast<int64_t>(seconds + 0.5)); }
     Nanoseconds  toNanoseconds() const { return Nanoseconds(static_cast<int64_t>(seconds * 1e9 + 0.5)); }
     Milliseconds toMilliseconds() const { return Milliseconds(static_cast<int64_t>(seconds * 1e3 + 0.5)); }
@@ -131,14 +134,14 @@ struct Time::Absolute : public TimeMs
     /// @brief Holds information on a parsed absolute time from Absolute::parseLocal
     struct ParseResult
     {
-        int32_t year       = 0;
-        uint8_t month      = 0;
-        uint8_t dayOfMonth = 0;
-        uint8_t dayOfWeek  = 0;
+        int32_t  year       = 0;
+        uint8_t  month      = 0;
+        uint8_t  dayOfMonth = 0;
+        uint8_t  dayOfWeek  = 0;
         uint16_t dayOfYear  = 0; ///< Zero-based day within the year (0 to 365)
-        uint8_t hour       = 0;
-        uint8_t minutes    = 0;
-        uint8_t seconds    = 0;
+        uint8_t  hour       = 0;
+        uint8_t  minutes    = 0;
+        uint8_t  seconds    = 0;
 
         const char* getMonth() const;
         const char* getDay() const;
@@ -207,6 +210,24 @@ struct Time::Realtime : public Absolute
 struct Time::HighResolutionCounter
 {
     HighResolutionCounter();
+
+    /// @brief Check whether the platform-specific counter scale is usable.
+    [[nodiscard]] bool isValid() const;
+
+    /// @brief Check whether offsetBy can represent the requested offset safely.
+    [[nodiscard]] bool canOffsetBy(Milliseconds ms) const;
+
+    /// @brief Check whether subtractExact can represent the result safely.
+    [[nodiscard]] bool canSubtractExact(HighResolutionCounter other) const;
+
+    /// @brief Check whether conversion to nanoseconds is representable.
+    [[nodiscard]] bool canConvertToNanoseconds() const;
+
+    /// @brief Check whether conversion to milliseconds is representable.
+    [[nodiscard]] bool canConvertToMilliseconds() const;
+
+    /// @brief Check whether conversion to seconds is valid for this counter.
+    [[nodiscard]] bool canConvertToSeconds() const;
 
     /// @brief Sets HighResolutionCounter to current instant
     /// @n

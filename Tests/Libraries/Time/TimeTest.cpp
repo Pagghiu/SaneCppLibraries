@@ -108,7 +108,26 @@ void SC::TimeTest::testHighResolutionCounterOffsetBy()
     end = start.offsetBy(Time::Milliseconds(321));
 
     Time::Milliseconds elapsed = end.subtractExact(start).toMilliseconds();
+#if SC_PLATFORM_WINDOWS
+    SC_TEST_EXPECT(elapsed.ms >= 320 and elapsed.ms <= 321);
+#else
     SC_TEST_EXPECT(elapsed == 321_ms);
+#endif
+    const auto previous = start.offsetBy(Time::Milliseconds(-1));
+    SC_TEST_EXPECT(previous.isValid());
+    SC_TEST_EXPECT(start.isLaterThanOrEqualTo(previous));
+    SC_TEST_EXPECT(previous.canSubtractExact(start));
+    SC_TEST_EXPECT(previous.subtractExact(start).toNanoseconds().ns < 0);
+    const auto distant = start.offsetBy(Time::Milliseconds(INT64_MAX));
+    if (start.canOffsetBy(Time::Milliseconds(INT64_MAX)))
+    {
+        SC_TEST_EXPECT(not distant.canConvertToNanoseconds());
+        SC_TEST_EXPECT(distant.toNanoseconds() == 0_ns);
+    }
+    else
+    {
+        SC_TEST_EXPECT(distant.toMilliseconds() == 0_ms);
+    }
 
     // Test overflow handling
     Time::Absolute maxTime(static_cast<int64_t>(INT64_MAX - 1000));
@@ -125,8 +144,14 @@ void SC::TimeTest::testHighResolutionCounterOffsetBy()
     Time::HighResolutionCounter base;
     Time::HighResolutionCounter normalized = counter.subtractExact(base);
     Time::Milliseconds          totalMs    = normalized.toMilliseconds();
-    SC_TEST_EXPECT(totalMs == Time::Milliseconds(3000)); // Total time should be 3 seconds
+#if SC_PLATFORM_WINDOWS
+    SC_TEST_EXPECT(totalMs.ms >= 2998 and totalMs.ms <= 3000);
+    SC_TEST_EXPECT(normalized.toSeconds().sec >= 2 and normalized.toSeconds().sec <= 3);
+
+#else
+    SC_TEST_EXPECT(totalMs == 3000_ms);
     SC_TEST_EXPECT(normalized.toSeconds() == 3_sec);
+#endif
 
     // Test time normalization by subtracting larger from smaller time
     Time::HighResolutionCounter smaller = base;
@@ -138,12 +163,20 @@ void SC::TimeTest::testHighResolutionCounterOffsetBy()
     // Subtracting larger from smaller should give normalized negative time
     Time::HighResolutionCounter negDiff   = smaller.subtractExact(larger);
     Time::Milliseconds          negDiffMs = negDiff.toMilliseconds();
-    SC_TEST_EXPECT(negDiffMs == Time::Milliseconds(-400)); // -0.4 seconds
+#if SC_PLATFORM_WINDOWS
+    SC_TEST_EXPECT(negDiffMs.ms >= -401 and negDiffMs.ms <= -399);
+#else
+    SC_TEST_EXPECT(negDiffMs == Time::Milliseconds(-400));
+#endif
 
     // While subtracting smaller from larger gives positive time
     Time::HighResolutionCounter posDiff   = larger.subtractExact(smaller);
     Time::Milliseconds          posDiffMs = posDiff.toMilliseconds();
-    SC_TEST_EXPECT(posDiffMs == Time::Milliseconds(400)); // +0.4 seconds
+#if SC_PLATFORM_WINDOWS
+    SC_TEST_EXPECT(posDiffMs.ms >= 399 and posDiffMs.ms <= 401);
+#else
+    SC_TEST_EXPECT(posDiffMs == Time::Milliseconds(400));
+#endif
     //! [highResolutionCounterOffsetBySnippet]
 }
 
