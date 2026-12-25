@@ -238,6 +238,8 @@ void SC::SocketTest::structuredProducerFailures()
     SocketDescriptor datagram;
     SC_TEST_EXPECT(datagram.create(SocketFlags::AddressFamilyIPV4, SocketFlags::SocketDgram, SocketFlags::ProtocolUdp,
                                    SocketFlags::NonBlocking));
+    SC_TEST_EXPECT(datagram.getAddressFamily(family));
+    SC_TEST_EXPECT(family == SocketFlags::AddressFamilyIPV4);
     SocketIPAddress wouldBlockAddress;
     SC_TEST_EXPECT(wouldBlockAddress.fromAddressPort("127.0.0.1", report.mapPort(5230)));
     SocketServer wouldBlockServer(datagram);

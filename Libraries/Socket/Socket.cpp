@@ -28,6 +28,25 @@ SC::ResultSocket SC::SocketDescriptor::getAddressFamily(SocketFlags::AddressFami
     {
 #if SC_PLATFORM_WINDOWS
         const uint32_t nativeError = static_cast<uint32_t>(WSAGetLastError());
+        if (nativeError == WSAEINVAL)
+        {
+            WSAPROTOCOL_INFOW protocolInfo     = {};
+            socklen_t         protocolInfoSize = sizeof(protocolInfo);
+            if (::getsockopt(handle, SOL_SOCKET, SO_PROTOCOL_INFO, reinterpret_cast<char*>(&protocolInfo),
+                             &protocolInfoSize) == 0)
+            {
+                if (protocolInfo.iAddressFamily == AF_INET)
+                {
+                    addressFamily = SocketFlags::AddressFamilyIPV4;
+                    return {};
+                }
+                if (protocolInfo.iAddressFamily == AF_INET6)
+                {
+                    addressFamily = SocketFlags::AddressFamilyIPV6;
+                    return {};
+                }
+            }
+        }
 #else
         const uint32_t nativeError = static_cast<uint32_t>(errno);
 #endif

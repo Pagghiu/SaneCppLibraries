@@ -234,6 +234,7 @@ struct SC_SOCKET_EXPORT SocketDescriptor : public UniqueHandle<detail::SocketDes
     ResultSocket setBlocking(bool value);
 
     /// @brief Get the address family of this socket
+    /// @details On Windows, this also supports a newly created unbound socket.
     /// @param[out] addressFamily The address family of this socket (if Result is valid)
     /// @return Valid Result the address family for this socket has been queried successfully
     ResultSocket getAddressFamily(SocketFlags::AddressFamily& addressFamily) const;
