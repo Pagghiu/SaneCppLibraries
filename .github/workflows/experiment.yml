@@ -22,5 +22,5 @@ jobs:
           headers=zig-x86_64-linux-0.15.2/lib/libc/include/any-macos-any
           tar xf zig.tar.xz "$headers"
           cd sc
-          clang++ --version
+          clang++ -target arm64-apple-macos11 --version
           python3 ../compile.py --darwin-headers "../$headers"

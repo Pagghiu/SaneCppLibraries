@@ -11,6 +11,11 @@ if sdk:
     files += [Path(name) for name in Path(__file__).with_name('tests').read_text().splitlines()]
     if '--darwin-headers' in sys.argv:
         flags.extend(['-isystem', sys.argv[-1]])
+        # These implementations include Apple framework or runtime headers absent from Zig.
+        missing = {'Cryptography', 'FileSystem', 'FileSystemWatcher', 'HttpClient', 'Strings', 'Testing'}
+        excluded = [path for path in units if path.stem in missing]
+        print('Requires Apple SDK:', *(str(path) for path in excluded))
+        files = [path for path in files if path not in excluded]
 else:
     excluded = {'SaneCppBuild.h', 'SaneCppHashing.h', 'SaneCppHttpClient.h'}
     files = [h for h in headers if h.name not in excluded]
