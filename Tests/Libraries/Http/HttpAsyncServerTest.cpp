@@ -1199,6 +1199,14 @@ void SC::HttpAsyncServerTest::responseDiagnosticMessages()
     {
         ProbeHttpResponse response;
         response.setup(headers, writable);
+        SC_TEST_EXPECT(response.startResponse(414));
+        constexpr char status[] = "HTTP/1.1 414 URI Too Long\r\n";
+        SC_TEST_EXPECT(StringSpan({headers, sizeof(status) - 1}, false, StringEncoding::Ascii) == status);
+    }
+
+    {
+        ProbeHttpResponse response;
+        response.setup(headers, writable);
         SC_TEST_EXPECT(
             resultHasHttpError(response.startResponse(200, "Bad\rReason"), HttpError::ResponseReasonPhraseInvalid));
     }

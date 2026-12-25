@@ -1145,6 +1145,7 @@ Result HttpResponse::startResponse(int code)
     case 404: reasonPhrase = "Not Found"; break;
     case 405: reasonPhrase = "Method Not Allowed"; break;
     case 413: reasonPhrase = "Payload Too Large"; break;
+    case 414: reasonPhrase = "URI Too Long"; break;
     case 416: reasonPhrase = "Range Not Satisfiable"; break;
     case 426: reasonPhrase = "Upgrade Required"; break;
     case 500: reasonPhrase = "Internal Server Error"; break;
