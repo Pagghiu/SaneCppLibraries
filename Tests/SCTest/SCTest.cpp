@@ -95,6 +95,7 @@ void runHttpsTest(TestReport& report);
 // Json
 void runJsonTest(TestReport& report);
 void runJsonFuzzTest(TestReport& report);
+void runApiServerHelloTest(TestReport& report);
 
 // Plugin
 void runPluginTest(TestReport& report);
@@ -519,6 +520,9 @@ int main(int argc, const char* argv[])
     // Json tests
     SC_RUN_TEST(runJsonTest);
     SC_RUN_TEST(runJsonFuzzTest);
+
+    // Example tests
+    SC_RUN_TEST(runApiServerHelloTest);
 
     // Plugin tests
     SC_RUN_TEST(runPluginDynamicLibraryTest);

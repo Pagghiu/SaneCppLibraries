@@ -14,11 +14,11 @@
 #include "../../Libraries/Http/HttpHeaders.h"
 #include "../../Libraries/Http/HttpRouter.h"
 #include "../../Libraries/Http/HttpURLParser.h"
-#include "../../Libraries/Json/JsonWriter.h"
 #include "../../Libraries/Memory/String.h"
 #include "../../Libraries/Strings/CommandLine.h"
 #include "../../Libraries/Strings/Console.h"
 #include "../../Libraries/Strings/StringView.h"
+#include "ApiServerHello.h"
 
 namespace SC
 {
@@ -88,7 +88,7 @@ struct ApiServerExample
             {
                 name = "world";
             }
-            SC_ASSERT_RELEASE(sendHello(connection, name));
+            SC_ASSERT_RELEASE(sendApiServerHello(connection, name));
             return;
         }
         if (match.route == &routes[2])
@@ -126,25 +126,6 @@ struct ApiServerExample
         connection.pipeline.sinks[0] = &connection.response.getWritableStream();
         SC_ASSERT_RELEASE(connection.pipeline.pipe());
         SC_ASSERT_RELEASE(connection.pipeline.start());
-    }
-
-    Result sendHello(HttpConnection& connection, StringSpan name)
-    {
-        char            responseStorage[4096];
-        JsonWriterStack writerStack[1];
-        JsonWriter      writer;
-        SC_TRY(writer.init(responseStorage, writerStack));
-        SC_TRY(writer.beginObject());
-        SC_TRY(writer.key("hello"));
-
-        const ResultJson stringResult = writer.string(name);
-        if (stringResult.error == ResultJson::OutOfOutputStorage)
-        {
-            return connection.sendTextCopy(414, "name is too long\n");
-        }
-        SC_TRY(stringResult);
-        SC_TRY(writer.endObject());
-        return connection.sendJsonCopy(200, writer.written());
     }
 
     Result notFound(HttpConnection& connection) { return connection.sendTextCopy(404, "not found\n"); }
