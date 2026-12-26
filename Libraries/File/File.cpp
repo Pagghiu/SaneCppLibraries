@@ -555,7 +555,7 @@ static SC::ResultFile fillFileDescriptorPosixStat(const struct stat& pathStat, S
         pathStat.st_mtim
 #endif
     );
-#if __APPLE__
+#if __APPLE__ && !defined(__FTLC__)
     fileStat.creationTime = fileDescriptorPosixTimespecToTimeMs(pathStat.st_birthtimespec);
 #endif
     fileStat.posix.mode          = static_cast<SC::uint32_t>(pathStat.st_mode);

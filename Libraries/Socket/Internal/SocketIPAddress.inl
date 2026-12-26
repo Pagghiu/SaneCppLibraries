@@ -190,7 +190,7 @@ SC::ResultSocket SC::SocketAddress::fromUnixPath(StringSpan path)
 
     ::memset(&address, 0, sizeof(address));
     address.sun_family = AF_UNIX;
-#if SC_PLATFORM_APPLE
+#if SC_PLATFORM_APPLE && !defined(__FTLC__)
     address.sun_len = static_cast<unsigned char>(offsetof(sockaddr_un, sun_path) + pathBytes.sizeInBytes() + 1);
 #endif
     ::memcpy(address.sun_path, pathBytes.data(), pathBytes.sizeInBytes());

@@ -23,7 +23,8 @@
 #endif
 #include <DbgHelp.h> // For stack trace symbol resolution
 #else
-#if !SC_PLATFORM_LINUX || defined(__GLIBC__)
+#if !defined(__FTLC__) && (!SC_PLATFORM_LINUX || defined(__GLIBC__))
+#define SC_ASSERT_HAS_EXECINFO 1
 #include <execinfo.h> // backtrace
 #endif
 #include <string.h> // strlen
@@ -103,10 +104,10 @@ struct SC_ASSERT_PROVIDER::Internal
         ::SymCleanup(process);
         return true;
 #else
-#if SC_PLATFORM_LINUX && !defined(__GLIBC__)
+#if !defined(SC_ASSERT_HAS_EXECINFO)
         (void)(backtraceBuffer);
         (void)(backtraceBufferSizeInBytes);
-        printAscii("Backtrace unavailable on this Linux libc/runtime.\n");
+        printAscii("Backtrace unavailable on this runtime.\n");
         return false;
 #else
         const size_t framesToSkip    = 2;
@@ -167,6 +168,8 @@ void SC_ASSERT_PROVIDER::printBacktrace(const char* expression, Result result, c
     Internal::printBacktrace(backtraceBuffer, sizeof(backtraceBuffer));
 }
 SC_ASSERT_NAMESPACE_END
+
+#undef SC_ASSERT_HAS_EXECINFO
 
 #ifndef SC_ASSERT_KEEP_NAMESPACE_MACROS
 #undef SC_ASSERT_NAMESPACE_BEGIN
