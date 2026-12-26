@@ -14,9 +14,13 @@ on all three systems. The server and four HTTP slots live in static storage.
 
 | Platform | TLS implementation | Identity supplied by you |
 | --- | --- | --- |
-| Windows | Schannel, TLS 1.2 default or explicit TLS 1.3-only | Existing CurrentUser Microsoft Software KSP RSA signing key plus a matching PEM pair or DER leaf and optional DER intermediate |
+| Windows | Schannel or explicit OpenSSL 3 | Schannel: existing CurrentUser Microsoft Software KSP RSA signing key plus matching PEM or DER. OpenSSL: PEM pair only |
 | macOS (tested on 27.2.1, Apple Silicon) | Secure Transport 1.2 by default; Network.framework for 1.3 | RSA PEM pair or PKCS#12 file, imported into memory only |
-| Linux | GnuTLS or OpenSSL 3, TLS 1.2 default or explicit TLS 1.3-only | PEM certificate chain and unencrypted PEM private key |
+| Linux | GnuTLS or OpenSSL 3 | PEM certificate chain and unencrypted PEM private key |
+
+Pass `--tls-version=1.2-1.3` to accept TLS 1.2 and TLS 1.3 simultaneously.
+This uses Network.framework on macOS, including for 1.2 peers. Omitting the
+flag still pins TLS 1.2; `--tls-version=1.3` pins TLS 1.3.
 
 The example defaults to TLS 1.2 for a common native-platform baseline. Select
 `--tls-version 1.3` for an exact TLS 1.3-only policy on a supported provider.

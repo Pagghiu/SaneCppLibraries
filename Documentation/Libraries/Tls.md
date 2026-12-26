@@ -427,7 +427,10 @@ Continue with the same byte pump shown earlier. For a server, set `selection.req
 initialization, supply the existing borrowed Windows identity, and set the same minimum on `TlsServerOptions`.
 
 Schannel uses a different record mode for each version. An omitted maximum selects the minimum.
-An explicit TLS 1.2 to 1.3 range fails locally. There is no retry with TLS 1.2. The static capability
+Servers can set the minimum to TLS 1.2 and maximum to TLS 1.3. Schannel prepares both
+credential modes and selects one from the first ClientHello (16 KiB message limit,
+32 KiB encrypted queue). Clients still require an exact version on Schannel.
+There is no retry with TLS 1.2. The static capability
 table reflects SDK support. Check `getCapabilities()` after initialization for runtime support.
 System policy can still prevent a handshake.
 

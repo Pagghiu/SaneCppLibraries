@@ -24,6 +24,22 @@ def fixture(name):
     return source.split(name + '[] = R"(', 1)[1].split(')"', 1)[0].encode("ascii")
 
 
+def reject_legacy_peer(root, port):
+    context = ssl.create_default_context(cafile=str(root))
+    context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
+    with socket.create_connection(("127.0.0.1", port), timeout=3) as tcp:
+        try:
+            with context.wrap_socket(tcp, server_hostname="localhost"):
+                raise RuntimeError("TLS 1.3-only listener accepted TLS 1.2")
+        except ssl.SSLCertVerificationError:
+            raise
+        except (ssl.SSLEOFError, ConnectionResetError):
+            return
+        except ssl.SSLError as error:
+            if error.reason not in ("TLSV1_ALERT_PROTOCOL_VERSION", "SSLV3_ALERT_HANDSHAKE_FAILURE"):
+                raise
+
+
 def verify(root, chain, port, version, pairs):
     if sys.platform == "darwin" or not ssl.HAS_TLSv1_3:
         subprocess.run(["node", "Support/Scripts/PortablePemPeer.mjs",
@@ -104,8 +120,11 @@ def check(args, directory, version):
                 time.sleep(0.05)
             # More than four connections force slot reuse; both peers must be live before either GET.
             pairs = 3
+            if version == "1.3":
+                reject_legacy_peer(FIXTURES / "PortablePemRoot.pem", args.port)
             verify(FIXTURES / "PortablePemRoot.pem", certificate, args.port, version, pairs)
-            if server.wait(timeout=12) or f"Stopped: {pairs * 2} requests, 0 peer errors" not in log.read_text(errors="replace"):
+            errors = int(version == "1.3")
+            if server.wait(timeout=12) or f"Stopped: {pairs * 2} requests, {errors} peer errors" not in log.read_text(errors="replace"):
                 raise RuntimeError("Server did not drain cleanly")
             expected = {"gnutls": "GnuTLS", "openssl": "OpenSSL3"}.get(args.backend)
             if args.backend == "auto" and sys.platform == "darwin":

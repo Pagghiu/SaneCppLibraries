@@ -285,6 +285,11 @@ void TlsConnectionPrivate::closeSchannel()
     if (native.credentialsInitialized)
         (void)tlsFunction<decltype(&::FreeCredentialsHandle)>(runtime.pSchannelFreeCredentials)(
             reinterpret_cast<CredHandle*>(native.credentialsStorage));
+#if defined(SC_TLS_SCHANNEL_MESSAGES)
+    if (native.alternateInitialized)
+        (void)tlsFunction<decltype(&::FreeCredentialsHandle)>(runtime.pSchannelFreeCredentials)(
+            &native.alternateCredentials);
+#endif
     if (native.borrowedKey != 0 and native.callerFreesBorrowedKey)
         (void)tlsFunction<decltype(&::NCryptFreeObject)>(runtime.pSchannelFreeCNGObject)(native.borrowedKey);
     if (native.certificateContext != nullptr)
@@ -539,12 +544,10 @@ Result TlsConnectionPrivate::startSchannelBorrowedServer(const TlsServerOptions&
     forceCredentialFailure = (backend->activeConnections & SchannelCredentialAcquisitionFailureTestFlag) != 0;
     backend->activeConnections &= ~SchannelCredentialAcquisitionFailureTestFlag;
 #endif
-    const TlsVersion maximum =
-        options.maximumVersion == TlsVersion::Unknown ? options.minimumVersion : options.maximumVersion;
     SC_TRY(checkTls(not forceCredentialFailure and
                         acquireSchannelCredentials(runtime.pSchannelAcquireCredentials, runtime.schannelRuntime, true,
-                                                   options.minimumVersion, maximum, credentialFlags, certificate,
-                                                   *credentials, expiry) == SEC_E_OK,
+                                                   options.minimumVersion, options.minimumVersion, credentialFlags,
+                                                   certificate, *credentials, expiry) == SEC_E_OK,
                     TlsError::ConnectionSchannelServerCredentialAcquisitionFailed));
     native.credentialsInitialized = true;
     native.server                 = true;
@@ -557,6 +560,17 @@ Result TlsConnectionPrivate::startSchannelBorrowedServer(const TlsServerOptions&
     freeCertificate.disarm();
     closeStore.disarm();
 #if defined(SC_TLS_SCHANNEL_MESSAGES)
+    if (options.minimumVersion == TlsVersion::TLS12 and options.maximumVersion == TlsVersion::TLS13)
+    {
+        // Preflight both modes before accepting any bytes. Neither credential
+        // permits a different version to be negotiated after selecting a mode.
+        if (acquireSchannelCredentials(runtime.pSchannelAcquireCredentials, runtime.schannelRuntime, true,
+                                       TlsVersion::TLS13, TlsVersion::TLS13, credentialFlags, certificate,
+                                       native.alternateCredentials, expiry) != SEC_E_OK)
+            return schannel13Error(TlsError::ConnectionSchannelServerCredentialAcquisitionFailed);
+        native.alternateInitialized = true;
+        native.selectingVersion     = true;
+    }
     if (options.minimumVersion == TlsVersion::TLS13)
     {
         native.messages = true;
@@ -580,7 +594,7 @@ Result TlsConnectionPrivate::startSchannelServer(const TlsServerOptions& options
                                    ? TlsError::ConnectionSchannelBorrowedIdentityInvalid
                                    : TlsError::ConnectionSchannelPKCS12IdentityUnsupported));
     SC_TRY(schannelVersionPolicy(backend->getCapabilities().supportsTLS13, options.minimumVersion,
-                                 options.maximumVersion));
+                                 options.maximumVersion, true));
     SC_TRY(checkTls(options.alpnProtocols.empty(), TlsError::ConnectionSchannelServerALPNNotImplementedYet));
     SC_TRY(checkTls(options.caCertificates.empty() and options.caCertificatesPath.isEmpty(),
                     TlsError::ConnectionSchannelServerCustomCACertificatesAreNotImplementedYet));
@@ -612,7 +626,27 @@ Result TlsConnectionPrivate::consumeSchannelEncrypted(Span<const char> bytes, si
     }
 
 #if defined(SC_TLS_SCHANNEL_MESSAGES)
-    if (internal.get().schannel().messages)
+    auto& native = internal.get().schannel();
+    if (native.selectingVersion)
+    {
+        const auto offer = native.hello.feed({native.inputStorage, native.inputSize}, native.plaintextStorage);
+        if (offer == TlsClientHello::Offer::Incomplete and native.inputSize < SchannelEncryptedStorageSize)
+            return Result(true);
+        native.selectingVersion = false;
+        if (offer == TlsClientHello::Offer::TLS13)
+        {
+            auto&      current          = *reinterpret_cast<CredHandle*>(native.credentialsStorage);
+            const auto previous         = current;
+            current                     = native.alternateCredentials;
+            native.alternateCredentials = previous;
+            native.messages             = true;
+            if (not native.keys.open())
+                return schannel13Error(TlsError::ConnectionSchannelHandshakeAlgorithmMismatch);
+        }
+        else if (offer != TlsClientHello::Offer::TLS12)
+            return schannel13Error(TlsError::ConnectionSchannelReceivedInvalidTLSMessage);
+    }
+    if (native.messages)
         return schannel13Read();
 #endif
     if (state == TlsConnectionState::Handshaking)

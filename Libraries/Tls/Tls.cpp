@@ -17,6 +17,7 @@
 #include <string.h>
 
 #if SC_PLATFORM_WINDOWS
+#include "Internal/TlsClientHello.h"
 #define SECURITY_WIN32 1
 #include <Windows.h>
 #include <bcrypt.h>
@@ -64,13 +65,14 @@ static TlsSchannelCredentialRuntime schannelCredentialRuntime(uint32_t major, ui
     return TlsSchannelCredentialRuntime::Legacy;
 }
 
-static Result schannelVersionPolicy(bool enableTLS13, TlsVersion minimum, TlsVersion maximum)
+static Result schannelVersionPolicy(bool enableTLS13, TlsVersion minimum, TlsVersion maximum, bool server = false)
 {
     const bool exactTLS13 = enableTLS13 and minimum == TlsVersion::TLS13 and
                             (maximum == TlsVersion::Unknown or maximum == TlsVersion::TLS13);
     SC_TRY(checkTls(minimum == TlsVersion::TLS12 or exactTLS13,
                     TlsError::ConnectionSchannelMinimumTLSVersionNotSupported));
-    SC_TRY(checkTls(maximum == TlsVersion::Unknown or maximum == TlsVersion::TLS12 or exactTLS13,
+    const bool mixedServer = server and enableTLS13 and minimum == TlsVersion::TLS12 and maximum == TlsVersion::TLS13;
+    SC_TRY(checkTls(maximum == TlsVersion::Unknown or maximum == TlsVersion::TLS12 or exactTLS13 or mixedServer,
                     TlsError::ConnectionSchannelMaximumTLSVersionNotSupported));
     return Result(true);
 }
@@ -325,6 +327,11 @@ struct TlsConnection::Internal
         alignas(void*) unsigned char contextStorage[SchannelHandleStorageSize];
 
 #if defined(SC_TLS_SCHANNEL_MESSAGES)
+        CredHandle     alternateCredentials;
+        TlsClientHello hello;
+        bool           alternateInitialized;
+        bool           selectingVersion;
+
         TlsSchannelKeys keys;
         size_t          messageSize;
         bool            messages;

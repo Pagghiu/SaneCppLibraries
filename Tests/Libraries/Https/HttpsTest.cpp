@@ -4249,10 +4249,24 @@ struct SC::HttpsTest : public SC::TestCase
                 {
                     options.tls.maximumVersion = TlsVersion::TLS13;
                     transport.setOptions(options);
-                    SC_TEST_EXPECT(
-                        resultEquals(transport.init(server, tlsConnections),
-                                     nativeFailure(TlsError::ConnectionSchannelMaximumTLSVersionNotSupported,
-                                                   TlsError::ConnectionSecureTransportMaximumTLSVersionNotSupported)));
+#if SC_PLATFORM_WINDOWS
+                    TlsBackend probe;
+                    SC_TEST_EXPECT(probe.init());
+                    const bool mixed = probe.getCapabilities().supportsTLS13;
+                    SC_TEST_EXPECT(probe.close());
+                    if (mixed)
+                    {
+                        SC_TEST_EXPECT(transport.init(server, tlsConnections));
+                        SC_TEST_EXPECT(transport.close());
+                    }
+                    else
+#endif
+                    {
+                        SC_TEST_EXPECT(resultEquals(
+                            transport.init(server, tlsConnections),
+                            nativeFailure(TlsError::ConnectionSchannelMaximumTLSVersionNotSupported,
+                                          TlsError::ConnectionSecureTransportMaximumTLSVersionNotSupported)));
+                    }
                     options.tls.maximumVersion = TlsVersion::Unknown;
                 }
                 {

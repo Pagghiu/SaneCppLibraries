@@ -119,7 +119,7 @@ Prepare the credentials once, before starting the listener:
 
 @code{.cpp}
 static SC::TlsServerCredentials credentials;
-auto options = SC::HttpsServer<4>::forVersion(SC::TlsVersion::TLS13);
+auto options = SC::HttpsServer<4>::forNegotiation();
 SC::TlsProvisionOptions provision;
 provision.backend     = options.backend.backend;
 provision.name        = "MyApplication.Server.v1";
@@ -180,8 +180,17 @@ A fresh query on a reused slot describes its current peer. Provider-dependent
 fields can be empty; native Schannel and Secure Transport currently omit the
 cipher name.
 
-The basic example defaults to TLS 1.2. On all three platforms, `--tls-version 1.3`
-requires TLS 1.3. On macOS this selects Network.framework rather than Secure Transport.
+The basic example defaults to TLS 1.2. Choose a policy before starting the listener:
+
+| BasicHttpsServer flag | Server options | Accepted peers |
+|---|---|---|
+| `--tls-version=1.2-1.3` | `forNegotiation()` | Both versions on the same port, preferring 1.3 |
+| `--tls-version=1.2` | `forVersion(TlsVersion::TLS12)` | TLS 1.2 only |
+| `--tls-version=1.3` | `forVersion(TlsVersion::TLS13)` | TLS 1.3 only |
+
+Use the runtime-version server for negotiation. On Apple this selects Network.framework
+for both versions and requires blocks support. Windows requires a TLS 1.3-capable
+Schannel runtime or explicit OpenSSL 3. No failed handshake is retried at a lower version.
 
 ## macOS TLS 1.3
 

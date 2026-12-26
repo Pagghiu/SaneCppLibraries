@@ -11,6 +11,7 @@
 #include "Libraries/Strings/StringBuilder.h"
 #include "Libraries/Testing/Testing.h"
 #include "Libraries/Threading/Threading.h"
+#include "Libraries/Tls/Internal/TlsClientHello.h"
 #include "Libraries/Tls/Internal/TlsTestHooks.h"
 #include "Libraries/Tls/TlsAsyncStreams.h"
 #include "Libraries/Tls/TlsErrorFormatter.h"
@@ -3341,6 +3342,35 @@ struct SC::TlsTest : public SC::TestCase
                 });
         }
 #endif
+        if (test_section("server version selection across fragmented ClientHello records"))
+        {
+            using Offer = TlsClientHello::Offer;
+            // Split the handshake header itself. The vector offers GREASE,
+            // TLS 1.2 and TLS 1.3, in that order.
+            unsigned char  records[] = {22,   3, 1, 0, 2, 1,  0, 22, 3, 3, 0, 56,   0,    54, 3, 3, 0,
+                                        0,    0, 0, 0, 0, 0,  0, 0,  0, 0, 0, 0,    0,    0,  0, 0, 0,
+                                        0,    0, 0, 0, 0, 0,  0, 0,  0, 0, 0, 0,    0,    0,  0, 0, 2,
+                                        0x13, 1, 1, 0, 0, 11, 0, 43, 0, 7, 6, 0xaa, 0xaa, 3,  3, 3, 4};
+            const auto*    bytes     = reinterpret_cast<const char*>(records);
+            char           scratch[64];
+            TlsClientHello reader = {};
+            for (size_t size = 0; size < sizeof(records); ++size)
+                SC_TEST_EXPECT(reader.feed({bytes, size}, scratch) == Offer::Incomplete);
+            const Span<const char> input{bytes, sizeof(records)};
+            SC_TEST_EXPECT(reader.feed(input, scratch) == Offer::TLS13);
+            SC_TEST_EXPECT(TlsClientHello{}.feed(input, {scratch, 40}) == Offer::Invalid);
+            records[sizeof(records) - 1] = 2;
+            SC_TEST_EXPECT(TlsClientHello{}.feed(input, scratch) == Offer::TLS12);
+            records[sizeof(records) - 3] = 1;
+            SC_TEST_EXPECT(TlsClientHello{}.feed(input, scratch) == Offer::Invalid);
+            records[sizeof(records) - 7] = 4;
+            SC_TEST_EXPECT(TlsClientHello{}.feed(input, scratch) == Offer::Invalid);
+            records[sizeof(records) - 10] = 44;
+            SC_TEST_EXPECT(TlsClientHello{}.feed(input, scratch) == Offer::TLS12);
+            records[0] = 23;
+            SC_TEST_EXPECT(TlsClientHello{}.feed(input, scratch) == Offer::Invalid);
+        }
+
         if (test_section("portable server provisioning"))
         {
             SC::TlsServerCredentials first;
@@ -3748,7 +3778,10 @@ struct SC::TlsTest : public SC::TestCase
                         expectPolicy(TlsError::ConnectionSchannelMinimumTLSVersionNotSupported);
                     options.minimumVersion = TlsVersion::TLS12;
                     options.maximumVersion = TlsVersion::TLS13;
-                    expectPolicy(TlsError::ConnectionSchannelMaximumTLSVersionNotSupported);
+                    if (backend.getCapabilities().supportsTLS13)
+                        expectInvalid();
+                    else
+                        expectPolicy(TlsError::ConnectionSchannelMaximumTLSVersionNotSupported);
                     options.maximumVersion = TlsVersion::Unknown;
                     StringSpan protocols[] = {"http/1.1"};
                     options.alpnProtocols  = protocols;
@@ -3916,7 +3949,10 @@ struct SC::TlsTest : public SC::TestCase
                         check(options, false, TlsError::ConnectionSchannelMinimumTLSVersionNotSupported);
                     options                = baseline;
                     options.maximumVersion = TlsVersion::TLS13;
-                    check(options, false, TlsError::ConnectionSchannelMaximumTLSVersionNotSupported);
+                    if (backend.getCapabilities().supportsTLS13)
+                        check(options, true);
+                    else
+                        check(options, false, TlsError::ConnectionSchannelMaximumTLSVersionNotSupported);
                     options            = baseline;
                     options.verifyMode = TlsVerifyMode::VerifyPeer;
                     check(options, false, TlsError::ConnectionSchannelClientCertificateVerificationNotImplementedYet);
