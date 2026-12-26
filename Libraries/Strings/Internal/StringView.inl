@@ -102,43 +102,115 @@ bool SC::StringView::parseFloat(float& value) const
 
 bool SC::StringView::parseDouble(double& value) const
 {
-    if (text == nullptr)
+    if (isEmpty() or (getEncoding() == StringEncoding::Utf16 and textSizeInBytes % 2 != 0))
         return false;
-    if (hasNullTerm)
-    {
-        value = atof(text);
-    }
-    else
-    {
-        char         buffer[255];
-        const size_t bufferSize = min(textSizeInBytes, static_cast<decltype(textSizeInBytes)>(sizeof(buffer) - 1));
-        if (text != nullptr)
-            memcpy(buffer, text, bufferSize);
-        buffer[bufferSize] = 0;
-        value              = atof(buffer);
-    }
-    if (value == 0.0f)
-    {
-        // atof returns 0 on failed parsing...
-        // TODO: Handle float scientific notation
-        StringIteratorASCII it = getIterator<StringIteratorASCII>();
-        (void)it.advanceIfMatchesAny({'-', '+'}); // optional
-        if (it.isAtEnd())                         // we now require something
+
+    return withIterator(
+        [&](auto it)
         {
-            return false;
-        }
-        (void)it.advanceUntilDifferentFrom('0'); // any number of 0s
-        if (it.advanceIfMatches('.'))            // optional
-        {
-            if (it.isAtEnd()) // but if it exists now we need at least a number
+            StringCodePoint c;
+            bool            exhausted = false;
+            auto            next      = [&]()
             {
-                return false;
+                exhausted = not it.advanceRead(c);
+                if (exhausted)
+                    c = 0;
+            };
+            next();
+            const bool negative = c == '-';
+            if (negative or c == '+')
+                next();
+
+            // As in JSON, retain enough digits to distinguish every binary64 rounding midpoint.
+            // Pass only digits and an exponent to strtod, never a locale-dependent radix character.
+            constexpr size_t maxDigits = 768;
+            char             converted[maxDigits + 32];
+            size_t           count      = 0;
+            int64_t          exponent   = 0;
+            bool             fractional = false;
+            bool             sawDigit   = false;
+            bool             sticky     = false;
+            while (true)
+            {
+                if (c == '.' and not fractional)
+                    fractional = true;
+                else if (c >= '0' and c <= '9')
+                {
+                    sawDigit = true;
+                    if (fractional)
+                        --exponent;
+                    if (count != 0 or c != '0')
+                    {
+                        if (count < maxDigits)
+                            converted[count++] = static_cast<char>(c);
+                        else
+                        {
+                            ++exponent;
+                            sticky |= c != '0';
+                        }
+                    }
+                }
+                else
+                    break;
+                next();
             }
-        }
-        (void)it.advanceUntilDifferentFrom('0'); // any number of 0s
-        return it.isAtEnd();                     // if they where all zeroes
-    }
-    return true;
+            if (not sawDigit)
+                return false;
+            if (c == 'e' or c == 'E')
+            {
+                next();
+                const bool negativeExponent = c == '-';
+                if (negativeExponent or c == '+')
+                    next();
+                if (c < '0' or c > '9')
+                    return false;
+                int64_t explicitExponent = 0;
+                do
+                {
+                    if (explicitExponent < 10000000000LL)
+                        explicitExponent = explicitExponent * 10 + (c - '0');
+                    next();
+                } while (c >= '0' and c <= '9');
+                exponent += negativeExponent ? -explicitExponent : explicitExponent;
+            }
+            if (not exhausted)
+                return false;
+
+            if (count == 0)
+            {
+                value = negative ? -0.0 : 0.0;
+                return true;
+            }
+            while (count > 64 and converted[count - 1] == '0')
+            {
+                --count;
+                ++exponent;
+            }
+            if (sticky)
+            {
+                converted[count++] = '1';
+                --exponent;
+            }
+            converted[count++] = 'e';
+            if (exponent < 0)
+            {
+                converted[count++] = '-';
+                exponent           = -exponent;
+            }
+            char   reversed[20];
+            size_t digits = 0;
+            do
+            {
+                reversed[digits++] = static_cast<char>('0' + exponent % 10);
+                exponent /= 10;
+            } while (exponent != 0);
+            while (digits != 0)
+                converted[count++] = reversed[--digits];
+            converted[count]    = 0;
+            const double parsed = strtod(converted, nullptr);
+            value               = negative ? -parsed : parsed;
+            return true;
+        });
 }
 
 static constexpr uint32_t stringViewLowercaseASCII(uint32_t codePoint)

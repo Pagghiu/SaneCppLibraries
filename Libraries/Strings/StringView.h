@@ -410,6 +410,7 @@ struct SC::StringView : public StringSpan
     [[nodiscard]] bool parseUInt64(uint64_t& value) const;
 
     /// @brief Try parsing current StringView as a floating point number.
+    /// @see parseDouble for input rules.
     /// @param value Will receive the parsed floating point number, if function returns `true`.
     /// @return `true` if the StringView has been successfully parsed as a floating point number.
     ///
@@ -425,6 +426,8 @@ struct SC::StringView : public StringSpan
     [[nodiscard]] bool parseFloat(float& value) const;
 
     /// @brief Try parsing current StringView as a double precision floating point number.
+    /// @details Parses a complete decimal number with optional sign, period and exponent, independent of locale.
+    /// At least one mantissa digit is required. Whitespace, hexadecimal numbers, infinity and NaN are rejected.
     /// @param value Will receive the parsed double precision floating point number, if function returns `true`.
     /// @return `true` if the StringView has been successfully parsed as a double precision floating point number.
     ///

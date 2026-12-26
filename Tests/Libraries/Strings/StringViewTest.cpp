@@ -3,6 +3,8 @@
 #include "Libraries/Strings/StringView.h"
 #include "Libraries/Containers/Algorithms/AlgorithmBubbleSort.h"
 #include "Libraries/Testing/Testing.h"
+#include <locale.h>
+#include <string.h>
 
 #if SC_PLATFORM_WINDOWS
 #define SC_STRING_VIEW_TEST_NO_INLINE __declspec(noinline)
@@ -153,10 +155,117 @@ struct SC::StringViewTest : public SC::TestCase
             SC_TEST_EXPECT(value == 123);
         }
 
+        if (test_section("parseDouble"))
+        {
+            double value = 42;
+            SC_TEST_EXPECT(not StringView("12.5x").parseDouble(value));
+            SC_TEST_EXPECT(not StringView(" 12").parseDouble(value));
+            SC_TEST_EXPECT(not StringView("12 ").parseDouble(value));
+            SC_TEST_EXPECT(not StringView("1e").parseDouble(value));
+            SC_TEST_EXPECT(not StringView("1e+").parseDouble(value));
+            SC_TEST_EXPECT(not StringView("1.2.3").parseDouble(value));
+            SC_TEST_EXPECT(not StringView("0x1p2").parseDouble(value));
+            SC_TEST_EXPECT(not StringView("nan").parseDouble(value));
+            SC_TEST_EXPECT(not StringView("inf").parseDouble(value));
+            SC_TEST_EXPECT(not StringView("1\0"_u8).parseDouble(value));
+            SC_TEST_EXPECT(not StringView("1\0x"_u8).parseDouble(value));
+            SC_TEST_EXPECT(not StringView("1\0x\0"_u16).parseDouble(value));
+            SC_TEST_EXPECT(value == 42);
+            SC_TEST_EXPECT(StringView("0e-3").parseDouble(value) and value == 0);
+            SC_TEST_EXPECT(StringView("1\0.\0"
+                                      "5\0e\0"
+                                      "2\0"_u16)
+                               .parseDouble(value) and
+                           value == 150);
+            char digits[256];
+            for (char& digit : digits)
+                digit = '0';
+            digits[253] = '1';
+            digits[254] = 'x';
+            digits[255] = 0;
+            SC_TEST_EXPECT(StringView({digits, 254}, false, StringEncoding::Ascii).parseDouble(value) and value == 1);
+            SC_TEST_EXPECT(not StringView({digits, 255}, false, StringEncoding::Ascii).parseDouble(value));
+            SC_TEST_EXPECT(value == 1);
+            digits[254] = '2';
+            SC_TEST_EXPECT(StringView({digits, 255}, false, StringEncoding::Ascii).parseDouble(value) and value == 12);
+            SC_TEST_EXPECT(StringView({digits, 255}, true, StringEncoding::Ascii).parseDouble(value) and value == 12);
+            char longNumber[900];
+            for (char& digit : longNumber)
+                digit = '0';
+            longNumber[0]   = '1';
+            longNumber[1]   = '.';
+            longNumber[899] = '1';
+            SC_TEST_EXPECT(
+                StringView({longNumber, sizeof(longNumber)}, false, StringEncoding::Ascii).parseDouble(value) and
+                value == 1);
+        }
+
+        if (test_section("decimal point is independent of numeric locale"))
+        {
+#if SC_PLATFORM_OPENBSD
+            // OpenBSD uses a period for LC_NUMERIC even in de_DE.UTF-8.
+#elif SC_PLATFORM_WINDOWS or SC_PLATFORM_NETBSD
+#if SC_PLATFORM_WINDOWS
+            const int   previousMode = _configthreadlocale(_ENABLE_PER_THREAD_LOCALE);
+            const char* localeName   = "German_Germany.1252";
+#else
+            // NetBSD lacks uselocale. Restore LC_NUMERIC before reporting any expectations.
+            const char* localeName = "de_DE.UTF-8";
+#endif
+            char        saved[128];
+            const char* original   = setlocale(LC_NUMERIC, nullptr);
+            const bool  canRestore = original and strlen(original) < sizeof(saved);
+            if (canRestore)
+                memcpy(saved, original, strlen(original) + 1);
+            const bool installed = canRestore and setlocale(LC_NUMERIC, localeName);
+#else
+            locale_t numeric = newlocale(LC_NUMERIC_MASK, "de_DE.UTF-8", nullptr);
+            if (not numeric)
+                numeric = newlocale(LC_NUMERIC_MASK, "de_DE.utf8", nullptr);
+            locale_t   previous  = numeric ? uselocale(numeric) : nullptr;
+            const bool installed = previous != nullptr;
+#endif
+            // A successful locale lookup does not guarantee a comma radix (e.g. Fil-C with musl).
+            // Always exercise the parser, including on hosts without a German locale.
+            {
+                double value = 0;
+                float  small = 0;
+#if SC_PLATFORM_APPLE or SC_PLATFORM_WINDOWS or SC_PLATFORM_NETBSD or SC_PLATFORM_FREEBSD or defined(__GLIBC__)
+                const bool commaLocale = installed and strcmp(localeconv()->decimal_point, ",") == 0;
+#endif
+                const bool dot      = StringView("12.5").parseDouble(value) and value == 12.5;
+                const bool comma    = StringView("12,5").parseDouble(value);
+                const bool exponent = StringView("-.125E+2").parseFloat(small) and small == -12.5f;
+#if not SC_PLATFORM_OPENBSD
+#if SC_PLATFORM_WINDOWS or SC_PLATFORM_NETBSD
+                const bool restored = not installed or setlocale(LC_NUMERIC, saved) != nullptr;
+#else
+                const bool restored = not installed or uselocale(previous) != nullptr;
+#endif
+                SC_TEST_EXPECT(restored);
+#if SC_PLATFORM_APPLE or SC_PLATFORM_WINDOWS or SC_PLATFORM_NETBSD or SC_PLATFORM_FREEBSD
+                SC_TEST_EXPECT(commaLocale);
+#elif defined(__GLIBC__)
+                SC_TEST_EXPECT(not installed or commaLocale);
+#endif
+#endif
+                SC_TEST_EXPECT(dot);
+                SC_TEST_EXPECT(not comma);
+                SC_TEST_EXPECT(exponent);
+            }
+#if SC_PLATFORM_WINDOWS
+            _configthreadlocale(previousMode);
+#elif not SC_PLATFORM_NETBSD and not SC_PLATFORM_OPENBSD
+            if (numeric)
+                freelocale(numeric);
+#endif
+        }
+
         if (test_section("parseFloat"))
         {
             StringView other;
             float      value;
+            SC_TEST_EXPECT(not StringView("1.2x").parseFloat(value));
             SC_TEST_EXPECT(not other.parseFloat(value));
             other = "\0";
             SC_TEST_EXPECT(not other.parseFloat(value));
