@@ -228,6 +228,10 @@ struct SC::StringView : public StringSpan
     /// @endcode
     [[nodiscard]] bool splitBefore(const StringView stringToMatch, StringView& stringBeforeSplit) const;
 
+    /// @brief Split at the first occurrence of a non-empty separator, excluding it from both views.
+    /// @return False without changing either output if the separator is empty or absent.
+    [[nodiscard]] bool splitOnce(StringView separator, StringView& before, StringView& after) const;
+
     /// @brief Check if StringView contains given utf code point
     /// @param c The utf code point to check against
     /// @return  Returns `true` if this StringView contains code point c

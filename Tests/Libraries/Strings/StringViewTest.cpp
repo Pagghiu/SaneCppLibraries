@@ -115,6 +115,23 @@ struct SC::StringViewTest : public SC::TestCase
             SC_TEST_EXPECT(value == 42);
         }
 
+        if (test_section("splitOnce"))
+        {
+            StringView before, after;
+            SC_TEST_EXPECT(StringView("key=value=42").splitOnce("=", before, after));
+            SC_TEST_EXPECT(before == "key" and after == "value=42");
+            SC_TEST_EXPECT(not StringView("abc").splitOnce("", before, after));
+            SC_TEST_EXPECT(not StringView("abc").splitOnce("=", before, after));
+            SC_TEST_EXPECT(before == "key" and after == "value=42");
+            SC_TEST_EXPECT(StringView("::").splitOnce("::", before, after));
+            SC_TEST_EXPECT(before.isEmpty() and after.isEmpty());
+            SC_TEST_EXPECT(StringView("a\0"
+                                      "=\0"
+                                      "b\0"_u16)
+                               .splitOnce("=", before, after));
+            SC_TEST_EXPECT(before == "a" and after == "b");
+        }
+
         if (test_section("parseUInt64"))
         {
             uint64_t value = 0;

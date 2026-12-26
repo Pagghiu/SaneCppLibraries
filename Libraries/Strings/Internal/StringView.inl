@@ -297,6 +297,28 @@ bool SC::StringView::splitBefore(const StringView stringToMatch, StringView& str
                          });
 }
 
+bool SC::StringView::splitOnce(StringView separator, StringView& before, StringView& after) const
+{
+    if (isEmpty() or separator.isEmpty())
+        return false;
+    return withIterators(*this, separator,
+                         [&](auto source, auto match)
+                         {
+                             if (not source.advanceBeforeFinding(match))
+                                 return false;
+                             const StringView prefix = fromIteratorFromStart(source);
+                             while (match.stepForward())
+                             {
+                                 if (not source.stepForward())
+                                     return false;
+                             }
+                             const StringView suffix = fromIteratorUntilEnd(source);
+                             before                  = prefix;
+                             after                   = suffix;
+                             return true;
+                         });
+}
+
 bool SC::StringView::containsCodePoint(StringCodePoint c) const
 {
     return withIterator([c](auto it) { return it.advanceUntilMatches(c); });
