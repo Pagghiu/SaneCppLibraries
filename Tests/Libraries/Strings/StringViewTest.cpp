@@ -115,6 +115,27 @@ struct SC::StringViewTest : public SC::TestCase
             SC_TEST_EXPECT(value == 42);
         }
 
+        if (test_section("parseUInt64"))
+        {
+            uint64_t value = 0;
+            SC_TEST_EXPECT(StringView("18446744073709551615").parseUInt64(value) and value == ~uint64_t(0));
+            SC_TEST_EXPECT(StringView("000000000000000000000000000000000000000001").parseUInt64(value) and value == 1);
+            SC_TEST_EXPECT(StringView("4\0"
+                                      "2\0"_u16)
+                               .parseUInt64(value) and
+                           value == 42);
+            SC_TEST_EXPECT(StringView("123x").sliceStartLength(0, 3).parseUInt64(value) and value == 123);
+            SC_TEST_EXPECT(not StringView().parseUInt64(value));
+            SC_TEST_EXPECT(not StringView("18446744073709551616").parseUInt64(value));
+            SC_TEST_EXPECT(not StringView("-1").parseUInt64(value));
+            SC_TEST_EXPECT(not StringView("+1").parseUInt64(value));
+            SC_TEST_EXPECT(not StringView(" 1").parseUInt64(value));
+            SC_TEST_EXPECT(not StringView("1 ").parseUInt64(value));
+            SC_TEST_EXPECT(not StringView("1x").parseUInt64(value));
+            SC_TEST_EXPECT(not StringView("1\0x"_u8).parseUInt64(value));
+            SC_TEST_EXPECT(value == 123);
+        }
+
         if (test_section("parseFloat"))
         {
             StringView other;

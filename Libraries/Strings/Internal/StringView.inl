@@ -66,6 +66,29 @@ bool SC::StringView::parseInt32(int32_t& value) const
     return false;
 }
 
+bool SC::StringView::parseUInt64(uint64_t& value) const
+{
+    if (isEmpty())
+        return false;
+    return withIterator(
+        [&](auto it)
+        {
+            uint64_t        parsed = 0;
+            StringCodePoint character;
+            while (it.advanceRead(character))
+            {
+                if (character < '0' or character > '9')
+                    return false;
+                const uint64_t digit = character - '0';
+                if (parsed > (UINT64_MAX - digit) / 10)
+                    return false;
+                parsed = parsed * 10 + digit;
+            }
+            value = parsed;
+            return true;
+        });
+}
+
 bool SC::StringView::parseFloat(float& value) const
 {
     double dValue;

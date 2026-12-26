@@ -401,6 +401,10 @@ struct SC::StringView : public StringSpan
     /// @endcode
     [[nodiscard]] bool parseInt32(int32_t& value) const;
 
+    /// @brief Parse the entire view as one or more ASCII decimal digits, without a sign or whitespace.
+    /// @return False for invalid input or overflow, leaving value unchanged.
+    [[nodiscard]] bool parseUInt64(uint64_t& value) const;
+
     /// @brief Try parsing current StringView as a floating point number.
     /// @param value Will receive the parsed floating point number, if function returns `true`.
     /// @return `true` if the StringView has been successfully parsed as a floating point number.
