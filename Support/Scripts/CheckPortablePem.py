@@ -58,7 +58,8 @@ def verify(root, chain, port, version, pairs, on_live=None):
                 context.maximum_version = getattr(ssl.TLSVersion, "TLSv" + maximum.replace(".", "_"))
                 context.set_alpn_protocols(["http/1.1"])
                 tcp = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=3))
-                client = stack.enter_context(context.wrap_socket(tcp, server_hostname="localhost"))
+                client = stack.enter_context(context.wrap_socket(
+                    tcp, server_hostname="localhost", suppress_ragged_eofs=False))
                 if client.version() != "TLSv" + maximum or client.getpeercert(binary_form=True) != leaf:
                     raise RuntimeError("Unexpected TLS version or leaf certificate")
                 clients.append(client)
@@ -71,7 +72,11 @@ def verify(root, chain, port, version, pairs, on_live=None):
                     response.begin()
                     if response.status != 200 or response.read() != b"Hello over HTTPS\n":
                         raise RuntimeError("Unexpected response")
-                client.unwrap().close()
+                # The server closes the full session. unwrap() also writes a reciprocal
+                # alert, which can race TCP teardown on Windows. Require the peer's
+                # close_notify instead: a bare TCP EOF raises SSLEOFError above.
+                if client.recv(1):
+                    raise RuntimeError("Unexpected application data after the response")
 
 
 def soak(root, certificate, port):
