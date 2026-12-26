@@ -29,7 +29,7 @@ def section(config, name, minimum):
         raise RuntimeError(f"Missing assertions in {name}")
 
 
-def check(config, archive):
+def check(config, archive, soak):
     for target in ("SCTest", "BasicHttpsServer"):
         subprocess.run(["SC.bat", "build", "compile", target, config], check=True)
     directory = ROOT / "_Build/_Outputs" / f"windows-x86_64-Native-msvc-{config}"
@@ -57,13 +57,15 @@ def check(config, archive):
         section(config, "OpenSSL3 client and server negotiate TLS 1.3", 8)
         section(config, "OpenSSL3 rejects a trusted server with the wrong hostname", 4)
         subprocess.run([sys.executable, "Support/Scripts/CheckPortablePem.py", config,
-                        "--backend", "openssl", "--port", "21840"], check=True, timeout=180)
+                        "--backend", "openssl", "--port", "21840", *(["--soak"] if soak else [])],
+                       check=True, timeout=180)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("config", choices=["Debug", "Release"])
     parser.add_argument("--archive", type=Path, help="Local copy of the pinned MinGit archive")
+    parser.add_argument("--soak", action="store_true", help="Run the saturation test instead of the version matrix")
     args = parser.parse_args()
     if args.archive:
         data = args.archive.read_bytes()
@@ -74,4 +76,4 @@ if __name__ == "__main__":
         raise RuntimeError("Unexpected MinGit archive digest")
     os.chdir(ROOT)
     with zipfile.ZipFile(io.BytesIO(data)) as package:
-        check(args.config, package)
+        check(args.config, package, args.soak)

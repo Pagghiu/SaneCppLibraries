@@ -401,6 +401,13 @@ These are measured ARM64 Debug sizes in bytes, excluding identities and provider
 | macOS | 23,920 | 39,256 | 157,912 |
 | Linux (GnuTLS or OpenSSL 3) | 23,920 | 39,256 | 158,032 |
 
+For four slots, add four HTTP slots to the last column. Do not add the
+HTTPS slots again. The example also reserves 64 KiB of identity input and
+one credentials object (82,592 bytes on Windows x64, 96 on macOS/Linux ARM64).
+It prints the sizes for your build at startup. See the
+[capacity and recovery check](../../Examples/BasicHttpsServer/README.md#capacity-and-recovery)
+for measured process memory and connection reuse.
+
 If you only serve TLS 1.3, fix the protocol in the server type:
 
 @code{.cpp}

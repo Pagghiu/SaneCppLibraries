@@ -263,6 +263,7 @@ localhost fixture. This does not change DNS or trust stores. Choose a free `--po
 when running multiple instances.
 
 The server exits naturally after `--seconds` and prints request/peer-error counts.
+Use `--handshake-ms` to set a positive per-peer handshake deadline (default 30,000 ms).
 Plain HTTP on the TLS port and rejected TLS peers may increment peer errors; a
 subsequent valid request should still work. No stdin or signal handler is needed.
 Keep test files private, retain them until the server exits, then remove only your
@@ -281,9 +282,47 @@ unrelated private key before listening. It then replaces the key and starts
 the server again on the same port. Both platforms use the same public RSA
 test key and leaf-first chain. Only the server receives the intermediate. The independent
 client trusts just the fixture root and verifies `localhost`, the exact leaf,
-and six responses each for TLS 1.2 and 1.3. Three successive pairs of live
-connections force slot reuse. Nothing is installed globally.
+and six responses each for TLS 1.2, TLS 1.3 and the mixed listener.
+The pinned TLS 1.3 listener must reject TLS 1.2 before serving valid peers.
+Three successive pairs of live connections force slot reuse. Nothing is installed globally.
 The test chain expires on 2036-01-01. Never deploy this public test key.
+
+## Capacity and recovery
+
+Run from the repository root, picking one command for the target platform:
+
+```sh
+python3 Support/Scripts/CheckPortablePem.py Release --soak --backend gnutls
+python3 Support/Scripts/CheckPortablePem.py Release --soak --backend openssl
+python3 Support/Scripts/CheckPortablePem.py Release --soak  # macOS
+python Support/Scripts/CheckWindowsOpenSSL.py Release --soak
+```
+
+The Windows command needs an x64 MSVC environment and a clean Native output
+directory. It downloads a digest-pinned MinGit archive for its OpenSSL 3 DLLs;
+pass `--archive PATH` for the same archive offline. No keys are enrolled.
+
+The 25-second run fills four slots with incomplete handshakes and opens a
+fifth connection. Excess peers can be closed or queued, not guaranteed service.
+After the one-second deadlines, twelve peers disconnect mid-handshake.
+Five batches must then serve a total of 240 authenticated requests, half
+at each version. The server must stop naturally. This passed on macOS ARM64
+Network.framework, Windows x64 OpenSSL under ARM64 emulation, and both
+Linux ARM64 providers. It does not measure throughput or maximum load.
+
+Linux Release loopback samples after 48 and 240 requests, in KiB:
+
+| Provider | Two live peers: RSS | Idle RSS | Provider mappings, live / idle |
+| --- | ---: | ---: | ---: |
+| GnuTLS | 6,288 to 6,292 | 3,220 to 3,224 | 1,780 / 0 |
+| OpenSSL 3 | 7,500 to 7,504 | 7,500 to 7,504 | 4,356 / 4,356 |
+
+Both servers returned from eight open descriptors to six after every batch.
+The Linux check requires stable idle descriptor counts and at most 2 MiB
+idle RSS variation after warmup. Provider mappings are resident pages of
+libgnutls or libssl and libcrypto from `/proc/PID/smaps`, included in total
+RSS. They do not isolate provider heap usage. These observations are not
+a leak proof or a memory guarantee on another system.
 
 ## Limits And Maintenance
 

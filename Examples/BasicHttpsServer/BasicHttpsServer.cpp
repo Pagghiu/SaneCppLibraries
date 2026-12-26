@@ -24,9 +24,10 @@ struct BasicHttpsServerExample
 {
     Console console;
 
-    StringView address = "127.0.0.1";
-    uint16_t   port    = 8443;
-    int32_t    seconds = 30;
+    StringView address     = "127.0.0.1";
+    uint16_t   port        = 8443;
+    int32_t    seconds     = 30;
+    int32_t    handshakeMs = 30000;
 
     StringView certificatePath;
     StringView keyPath;
@@ -76,6 +77,8 @@ struct BasicHttpsServerExample
 
     Result configurePolicy(HttpsServerOptions& options)
     {
+        if (handshakeMs <= 0)
+            return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
         if (tlsVersion == "1.2")
             options = HttpsServer<4>::forVersion(TlsVersion::TLS12);
         else if (tlsVersion == "1.3")
@@ -85,6 +88,7 @@ struct BasicHttpsServerExample
         else
             return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
 
+        options.handshakeTimeout = {handshakeMs};
         if (provider == "gnutls")
             options.backend.backend = TlsBackendKind::GnuTLS;
         else if (provider == "openssl")
@@ -189,6 +193,8 @@ struct BasicHttpsServerExample
     void announce()
     {
         announced = true;
+        console.print("Storage bytes: HTTP slot {}, HTTPS slot {}, server {}, credentials {}\n", sizeof(Connection),
+                      sizeof(HttpsServer<4>) - sizeof(HttpsServer<3>), sizeof(server), sizeof(credentials));
         console.print("Listening: https://{}:{} ({} seconds, 4 connection slots)\n", address, port, seconds);
         console.flush();
     }
@@ -247,7 +253,7 @@ struct BasicHttpsServerExample
 
     Result start(Span<const StringSpan> arguments)
     {
-        CommandLineOption options[13];
+        CommandLineOption options[14];
         size_t            count        = 0;
         const auto        stringOption = [&](StringView name, StringView help, StringView valueName, StringView& value)
         {
@@ -269,6 +275,11 @@ struct BasicHttpsServerExample
         durationOption.help      = "Stop and drain after 1..3600 seconds (default 30)";
         durationOption.valueName = "SECONDS";
         durationOption.value     = CommandLineValue::int32(seconds);
+        auto& timeoutOption      = options[count++];
+        timeoutOption.longName   = "handshake-ms";
+        timeoutOption.help       = "Positive handshake timeout in milliseconds (default 30000)";
+        timeoutOption.valueName  = "MILLISECONDS";
+        timeoutOption.value      = CommandLineValue::int32(handshakeMs);
         stringOption("certificate", "PEM chain or DER leaf for a named key", "FILE", certificatePath);
         stringOption("intermediate", "Optional intermediate certificate in DER format", "FILE", intermediatePath);
         stringOption("key-name", "Existing CurrentUser Microsoft Software KSP RSA key name", "NAME", keyName);
