@@ -98,6 +98,21 @@ struct SC::StringViewTest : public SC::TestCase
             SC_TEST_EXPECT(not StringView("\x2d\x00\x61\x00\x31\x00\x34\x00"_u16).parseInt32(value));
 #endif
             SC_TEST_EXPECT(not StringView("1234567891234567").parseInt32(value)); // Too long for int32
+            value = 42;
+            SC_TEST_EXPECT(not StringView("1\0"
+                                          "2\0"
+                                          "3\0"
+                                          "4\0"
+                                          "5\0"
+                                          "6\0"
+                                          "7\0"
+                                          "8\0"
+                                          "9\0"
+                                          "0\0"
+                                          "1\0"
+                                          "2\0"_u16)
+                                   .parseInt32(value));
+            SC_TEST_EXPECT(value == 42);
         }
 
         if (test_section("parseFloat"))

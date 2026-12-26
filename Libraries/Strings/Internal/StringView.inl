@@ -23,12 +23,12 @@ bool SC::StringView::parseInt32(int32_t& value) const
 
         if ((codePoint < '0' or codePoint > '9') and (codePoint != '-' and codePoint != '+'))
             return false;
-        int index       = 0;
+        size_t index    = 0;
         buffer[index++] = static_cast<char>(codePoint);
 
         while (it.advanceRead(codePoint))
         {
-            if (codePoint < '0' or codePoint > '9')
+            if (index >= sizeof(buffer) - 1 or codePoint < '0' or codePoint > '9')
                 return false;
             buffer[index++] = static_cast<char>(codePoint);
         }
