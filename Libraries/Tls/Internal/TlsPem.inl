@@ -51,6 +51,7 @@ static size_t countTlsPemItems(Span<const char>       certificates, const char (
     return count;
 }
 
+#if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE
 static bool decodeTlsPemBody(Span<const char> body, Span<unsigned char> storage, size_t& size)
 {
     unsigned bits    = 0;
@@ -119,3 +120,4 @@ static bool decodeTlsRsaKey(Span<const char> body, Span<unsigned char> storage, 
     payload = {storage.data() + offset, size - offset};
     return unwrap(0x30);
 }
+#endif

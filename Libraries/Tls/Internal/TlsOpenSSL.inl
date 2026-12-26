@@ -306,13 +306,15 @@ static Result addOpenSSLTrustedCertificatesFromMemory(
     SC_TRY(checkTls(addCert != nullptr, TlsError::ConnectionOpenSSLCertificateStoreAddSymbolMissing));
     SC_TRY(checkTls(certificates.sizeInBytes() <= OpenSSLMaxInt, TlsError::ConnectionOpenSSLCABufferTooLarge));
 
+    const size_t expected = countTlsPemItems(certificates, "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----");
+    SC_TRY(checkTls(expected != 0, TlsError::ConnectionOpenSSLCACertificateParseFailed));
     void* store = getCertStore(ctx);
     SC_TRY(checkTls(store != nullptr, TlsError::ConnectionOpenSSLCertificateStoreUnavailable));
 
     void* certificateBIO = bioNewMem(certificates.data(), static_cast<int>(certificates.sizeInBytes()));
     SC_TRY(checkTls(certificateBIO != nullptr, TlsError::ConnectionOpenSSLCABIONewMemBufFailed));
 
-    bool loadedAny = false;
+    size_t loaded = 0;
     for (;;)
     {
         void* certificate = readX509(certificateBIO, nullptr, nullptr, nullptr);
@@ -320,7 +322,7 @@ static Result addOpenSSLTrustedCertificatesFromMemory(
         {
             break;
         }
-        loadedAny = true;
+        ++loaded;
         if (addCert(store, certificate) != 1)
         {
             freeX509(certificate);
@@ -334,7 +336,7 @@ static Result addOpenSSLTrustedCertificatesFromMemory(
         clearError();
     }
     (void)bioFree(certificateBIO);
-    SC_TRY(checkTls(loadedAny, TlsError::ConnectionOpenSSLCACertificateParseFailed));
+    SC_TRY(checkTls(loaded == expected, TlsError::ConnectionOpenSSLCACertificateParseFailed));
     return Result(true);
 }
 

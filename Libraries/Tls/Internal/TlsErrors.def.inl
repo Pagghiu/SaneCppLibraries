@@ -545,4 +545,8 @@ SC_TLS_ERROR(611, ServerProvisionPending, "Reconcile the previous provisioning a
 SC_TLS_ERROR(612, ServerProvisionJournal, "Cannot durably record the provisioning attempt")
 SC_TLS_ERROR(613, ServerProvisionCreate, "Cannot create the named key without replacement")
 SC_TLS_ERROR(614, ServerProvisionFinalize, "Cannot finalize the named key")
+SC_TLS_ERROR(615, ConnectionSchannelInvalidRoots, "Invalid or oversized Schannel PEM trust bundle")
+SC_TLS_ERROR(616, ConnectionSchannelTrustUnavailable, "Schannel private trust validation unavailable")
+SC_TLS_ERROR(617, ConnectionSchannelChainEngine, "Cannot create Schannel private chain engine")
+SC_TLS_ERROR(618, ConnectionSchannelChainPolicy, "Cannot evaluate Schannel SSL server policy")
 // clang-format on

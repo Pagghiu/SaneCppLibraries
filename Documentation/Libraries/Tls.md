@@ -342,8 +342,8 @@ The socket-independent `TlsConnection` providers differ as follows:
 |---------|----------|------------------|---------|-----------|
 | Verified client | Yes | Yes | Yes | Yes |
 | Basic server | Yes | Yes | Yes | Yes |
-| System trust | Yes | Yes | Yes | Yes |
-| Custom CA PEM | No | Yes | Yes | Yes |
+| Default roots | Windows | Apple | System | OpenSSL paths |
+| Custom CA PEM | Yes | Yes | Yes | Yes |
 | Client certificate | No | No | Yes | Yes |
 | Server ALPN | No | No | Yes | Yes |
 | TLS 1.3 | Explicit minimum | No | Yes | Yes |
@@ -499,12 +499,17 @@ options.verifyMode     = SC::TlsVerifyMode::VerifyPeer;
 options.caCertificates = caCertificatePem;
 @endcode
 
-Custom PEM roots work with Secure Transport, GnuTLS, and OpenSSL 3. GnuTLS and OpenSSL also accept a CA file path.
+Use certificate-only PEM. GnuTLS and OpenSSL also accept a CA file path.
 Secure Transport accepts certificate-only PEM bundles and retains native hostname, expiry, and certificate-policy
 checks even for custom roots. Supplying a root does not waive those checks.
-Schannel currently supports system trust only. Its Windows chain engine can retrieve a missing intermediate through AIA,
-so an incomplete server-supplied chain may still verify when the issuer is trusted and network policy permits retrieval.
-Self-signed and untrusted-root chains are rejected.
+
+Schannel accepts up to 16 distinct PEM roots (16 KiB DER each) and an ASCII DNS
+name up to 253 bytes. Use self-signed roots. No certificate is installed. This
+path uses the supplied roots exclusively, checks server usage, validity and
+hostname, and disables issuer downloads. It does not request online revocation
+checks. Send intermediates with the leaf; cached issuers may be available.
+Without PEM, Windows uses the normal system policy, which can retrieve issuers.
+Network.framework accepts a single custom anchor.
 
 # Server identity and storage details
 

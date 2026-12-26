@@ -691,6 +691,8 @@ struct TlsConnectionPrivate
 #endif
     void                 closeSchannel();
     [[nodiscard]] Result startSchannelClient(const TlsClientOptions& options);
+    [[nodiscard]] Result prepareSchannelRoots(const TlsClientOptions& options);
+    [[nodiscard]] Result verifySchannelPeer();
     [[nodiscard]] Result startSchannelServer(const TlsServerOptions& options);
     [[nodiscard]] Result startSchannelBorrowedServer(const TlsServerOptions& options);
     [[nodiscard]] Result consumeSchannelEncrypted(Span<const char> bytes, size_t& consumed);
@@ -796,11 +798,10 @@ static Result encodeALPNProtocols(Span<StringSpan> protocols, Span<unsigned char
     return Result(true);
 }
 
+#include "Internal/TlsPem.inl"
+
 #include "Internal/TlsGnuTLS.inl"
 #include "Internal/TlsOpenSSL.inl"
-#if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE
-#include "Internal/TlsPem.inl"
-#endif
 #if SC_PLATFORM_WINDOWS
 #include "Internal/TlsSchannel.inl"
 #include "Internal/TlsSchannelProvision.inl"

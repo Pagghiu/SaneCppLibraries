@@ -287,7 +287,7 @@ Attaching Https to an `HttpAsyncClient` does not disable plain HTTP. `http://` c
 
 | Platform | HTTPS client | HTTPS server | Default TLS backend |
 |----------|--------------|--------------|---------------------|
-| Windows | Yes; system trust | Yes; caller-provisioned CurrentUser key | OS Schannel, TLS 1.2 by default, explicit 1.3 |
+| Windows | Yes; system or private roots | Yes; named key or explicit OpenSSL 3 with PEM | OS Schannel, TLS 1.2 by default, explicit 1.3 |
 | macOS | Yes; system or custom trust | Yes; memory-only RSA PEM or PKCS#12 | Secure Transport 1.2 or explicit Network.framework 1.3 |
 | Linux | Yes | Yes | GnuTLS or OpenSSL 3, TLS 1.2/1.3 |
 
@@ -348,9 +348,10 @@ options.handshakeTimeout   = SC::TimeMs{10000};
 https.setOptions(options);
 @endcode
 
-A custom CA PEM buffer works with Secure Transport, GnuTLS, and OpenSSL 3 and replaces system roots for that connection.
-Schannel currently supports system trust only. Windows may retrieve a missing intermediate through AIA, but still
-rejects self-signed and untrusted-root chains. Unsupported options produce a `Result` error instead of being ignored.
+A custom CA PEM buffer replaces the default roots for that connection. It does not disable hostname checks.
+Schannel accepts up to 16 roots and does not request online revocation checks with private roots.
+Network.framework accepts one anchor. OpenSSL uses its own default trust paths, not the Windows root store.
+See [Tls](@ref library_tls) for backend limits.
 
 `https.getTlsInfo()` exposes available negotiated backend, TLS version, cipher, and ALPN information while the HTTPS
 connection is active.

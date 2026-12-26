@@ -16,6 +16,7 @@
 #include "Libraries/Tls/TlsAsyncStreams.h"
 #include "Libraries/Tls/TlsErrorFormatter.h"
 #include "TlsTestEncryptedKey.h"
+#include "TlsTestPrivateTrust.h"
 
 #if SC_PLATFORM_WINDOWS || SC_PLATFORM_APPLE
 #include "TlsTestNativeAvailability.h"
@@ -6552,6 +6553,91 @@ struct SC::TlsTest : public SC::TestCase
         }
 
 #endif
+
+        if (test_section("Private CA verification matrix", Execute::OnlyExplicit))
+        {
+#if SC_PLATFORM_WINDOWS
+            const TlsBackendKind clients[] = {TlsBackendKind::Schannel, TlsBackendKind::OpenSSL3};
+#elif SC_PLATFORM_APPLE
+            const TlsBackendKind clients[] = {TlsBackendKind::SecureTransport};
+#else
+            const TlsBackendKind clients[] = {TlsBackendKind::GnuTLS, TlsBackendKind::OpenSSL3};
+#endif
+            enum Scenario
+            {
+                Accepted,
+                WrongName,
+                WrongRoot,
+                Malformed,
+                MissingIssuer,
+                Expired
+            };
+            const Scenario   scenarios[] = {Accepted, WrongName, WrongRoot, Malformed, MissingIssuer, Expired};
+            const TlsVersion versions[]  = {TlsVersion::TLS12, TlsVersion::TLS13};
+            for (auto provider : clients)
+                for (auto version : versions)
+                {
+                    if (provider == TlsBackendKind::SecureTransport and version == TlsVersion::TLS13)
+                        continue;
+                    const auto peer = provider == TlsBackendKind::Schannel ? TlsBackendKind::OpenSSL3 : provider;
+                    for (auto scenario : scenarios)
+                    {
+                        withMemoryConnections(
+                            {provider, version}, {peer, version},
+                            [&](TlsConnection& client, TlsConnection& server, TlsBackend&, TlsBackend&)
+                            {
+                                auto options           = localhostClient(version, version);
+                                options.caCertificates = {PrivateTrustRoot, sizeof(PrivateTrustRoot) - 1};
+                                if (scenario == WrongName)
+                                    options.serverName = "not-localhost.invalid";
+                                if (scenario == WrongRoot)
+                                    options.caCertificates = ApiLocalhostIdentity.pemCertificateChain;
+                                if (scenario == Malformed)
+                                {
+                                    char mixed[sizeof(PrivateTrustRoot)];
+                                    memcpy(mixed, PrivateTrustRoot, sizeof(mixed));
+                                    mixed[sizeof(mixed) - 1] = '!';
+                                    options.caCertificates   = mixed;
+                                    SC_TEST_EXPECT(not client.startClient(options));
+                                }
+                                else
+                                {
+                                    auto         identity = localhostServer(version, version);
+                                    char         chain[sizeof(PrivateTrustLeaf) + sizeof(PrivateTrustExpired) +
+                                               sizeof(PrivateTrustIssuer)];
+                                    const char*  leaf  = scenario == Expired ? PrivateTrustExpired : PrivateTrustLeaf;
+                                    const size_t size  = strlen(leaf);
+                                    const size_t extra = scenario == MissingIssuer ? 0 : sizeof(PrivateTrustIssuer) - 1;
+                                    memcpy(chain, leaf, size);
+                                    memcpy(chain + size, PrivateTrustIssuer, extra);
+                                    identity.certificate.pemCertificateChain = {chain, size + extra};
+                                    SC_TEST_EXPECT(server.startServer(identity));
+                                    SC_TEST_EXPECT(client.startClient(options));
+                                    char         encrypted[16384];
+                                    const Result result = completeMemoryBIOHandshake(client, server, encrypted);
+                                    if (scenario == Accepted)
+                                    {
+                                        SC_TEST_EXPECT(result);
+                                        SC_TEST_EXPECT(client.getState() == TlsConnectionState::Connected);
+                                    }
+                                    else
+                                    {
+                                        auto expected = TlsError::ConnectionSchannelPeerCertificateNotTrusted;
+                                        if (scenario == WrongName)
+                                            expected = TlsError::ConnectionSchannelPeerCertificateNameMismatch;
+                                        if (scenario == Expired)
+                                            expected = TlsError::ConnectionSchannelPeerCertificateExpired;
+                                        SC_TEST_EXPECT(not result);
+                                        if (provider == TlsBackendKind::Schannel)
+                                            SC_TEST_EXPECT(result.isError(TlsResultCategory, expected));
+                                        SC_TEST_EXPECT(client.getState() == TlsConnectionState::Error);
+                                    }
+                                }
+                                closeMemoryConnections(client, server);
+                            });
+                    }
+                }
+        }
 
 #if SC_PLATFORM_WINDOWS
         if (test_section("Windows explicit OpenSSL3 runtime", Execute::OnlyExplicit))

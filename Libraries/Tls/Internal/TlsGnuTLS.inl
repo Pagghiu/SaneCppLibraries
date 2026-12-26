@@ -405,8 +405,11 @@ Result TlsConnectionPrivate::startGnuTLS(const TlsClientOptions* client, const T
     {
         if (not caCertificates.empty())
         {
-            GnuTLSDatum ca = gnuTLSDatum(caCertificates);
-            if (setTrustMemory(credentials, &ca, GnuTLSX509FormatPEM) < 0)
+            GnuTLSDatum  ca = gnuTLSDatum(caCertificates);
+            const size_t expected =
+                countTlsPemItems(caCertificates, "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----");
+            const int loaded = expected ? setTrustMemory(credentials, &ca, GnuTLSX509FormatPEM) : 0;
+            if (loaded <= 0 or static_cast<size_t>(loaded) != expected)
                 return failSetup(isServer ? TlsError::ConnectionGnuTLSClientTrustSetupFailed
                                           : TlsError::ConnectionGnuTLSCACertificateSetupFailed);
         }

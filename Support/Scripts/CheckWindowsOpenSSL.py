@@ -53,6 +53,7 @@ def check(config, archive):
             section(config, missing, 5)
         stage(stack, ssl, archive.read("mingw64/bin/" + ssl.name))
         section(config, "Windows explicit OpenSSL3 runtime", 6)
+        section(config, "Private CA verification matrix", 220)
         section(config, "OpenSSL3 client and server negotiate TLS 1.3", 8)
         section(config, "OpenSSL3 rejects a trusted server with the wrong hostname", 4)
         subprocess.run([sys.executable, "Support/Scripts/CheckPortablePem.py", config,

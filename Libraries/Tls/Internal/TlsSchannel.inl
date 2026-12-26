@@ -300,6 +300,8 @@ void TlsConnectionPrivate::closeSchannel()
             static_cast<HCERTSTORE>(native.certificateStore), 0);
 }
 
+#include "TlsSchannelTrust.inl"
+
 Result TlsConnectionPrivate::startSchannelClient(const TlsClientOptions& options)
 {
     SC_TRY(checkTls(state == TlsConnectionState::Idle, TlsError::ConnectionConnectionAlreadyStarted));
@@ -314,7 +316,8 @@ Result TlsConnectionPrivate::startSchannelClient(const TlsClientOptions& options
                                                      memchr(options.serverName.bytesWithoutTerminator(), 0,
                                                             options.serverName.sizeInBytes()) == nullptr),
                     TlsError::ConnectionSchannelServerNameNullTerminated));
-    SC_TRY(checkTls(options.caCertificates.empty() and options.caCertificatesPath.isEmpty(),
+    SC_TRY(checkTls(options.caCertificatesPath.isEmpty() and
+                        (options.caCertificates.empty() or options.verifyMode != TlsVerifyMode::InsecureNoVerify),
                     TlsError::ConnectionSchannelCustomCACertificatesAreNotImplementedYet));
     SC_TRY(checkTls(options.certificate.pemCertificateChain.empty() and options.certificate.pemPrivateKey.empty(),
                     TlsError::ConnectionSchannelClientCertificatesAreNotImplementedYet));
@@ -323,7 +326,12 @@ Result TlsConnectionPrivate::startSchannelClient(const TlsClientOptions& options
                                  options.maximumVersion));
 
     DWORD credentialFlags = SCH_USE_STRONG_CRYPTO | SCH_CRED_NO_DEFAULT_CREDS;
-    if (options.verifyMode == TlsVerifyMode::InsecureNoVerify)
+    if (not options.caCertificates.empty())
+    {
+        SC_TRY(prepareSchannelRoots(options));
+        credentialFlags |= SCH_CRED_MANUAL_CRED_VALIDATION;
+    }
+    else if (options.verifyMode == TlsVerifyMode::InsecureNoVerify)
     {
         credentialFlags |= SCH_CRED_MANUAL_CRED_VALIDATION;
     }
@@ -420,6 +428,7 @@ Result TlsConnectionPrivate::startSchannelClient(const TlsClientOptions& options
             state = TlsConnectionState::Error;
             return updateInfo;
         }
+        SC_TRY(verifySchannelPeer());
         state = TlsConnectionState::Connected;
     }
     return Result(true);
@@ -783,6 +792,7 @@ Result TlsConnectionPrivate::advanceSchannelHandshake(bool postHandshake, bool& 
             state = TlsConnectionState::Error;
             return updateInfo;
         }
+        SC_TRY(verifySchannelPeer());
         if (not postHandshake)
             state = TlsConnectionState::Connected;
         complete = true;

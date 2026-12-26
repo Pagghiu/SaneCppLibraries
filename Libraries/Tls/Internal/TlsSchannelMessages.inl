@@ -180,6 +180,7 @@ Result TlsConnectionPrivate::schannel13Step()
                 context, SECPKG_ATTR_CONNECTION_INFO, &negotiated) != SEC_E_OK or
             negotiated.dwProtocol != static_cast<DWORD>(native.server ? SP_PROT_TLS1_3_SERVER : SP_PROT_TLS1_3_CLIENT))
             return schannel13Error(TlsError::ConnectionSchannelControlVersionUnavailable);
+        SC_TRY(verifySchannelPeer());
         info.negotiatedVersion  = TlsVersion::TLS13;
         info.negotiatedProtocol = "TLSv1.3";
         state                   = TlsConnectionState::Connected;
