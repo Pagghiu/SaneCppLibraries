@@ -4,6 +4,7 @@
 #include "Libraries/Common/PlatformMacrosType.h"
 #include "Libraries/Common/PlatformType.h"
 #include "Libraries/Common/ResultErrorFormatter.h"
+#include "Libraries/Common/Span.h"
 #include "Libraries/Common/StringPath.h"
 #include "Libraries/Common/TypeTraits.h"
 #include "Libraries/Containers/Array.h"
@@ -163,6 +164,15 @@ struct SC::BaseTest : public SC::TestCase
         if (test_section("platform core smoke"))
         {
             SC_TEST_EXPECT(runPlatformSmoke());
+        }
+
+        if (test_section("Span list and pointer constructors"))
+        {
+            auto checkPair = [](Span<const int> items)
+            { return items.sizeInElements() == 2 and items[0] == 7 and items[1] == 11; };
+            int values[] = {7, 11};
+            SC_TEST_EXPECT(checkPair({7, 11}));
+            SC_TEST_EXPECT(checkPair({values, 2}));
         }
 
         if (test_section("Result diagnostic writer"))

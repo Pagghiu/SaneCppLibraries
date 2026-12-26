@@ -67,8 +67,9 @@ struct SC_FOUNDATION_EXPORT Span
 
     /// @brief Span specialized constructor (mainly used for converting const char* to StringView)
     /// @param list an initializer list of elements
-    template <typename U = Type>
-    constexpr Span(std::initializer_list<TypeInitializerList<U>> list) : items(nullptr), sizeElements(0)
+    // Keep the constraint out of the list element type. FTLC recurses resolving {pointer, size} otherwise.
+    template <typename U = Type, typename = TypeInitializerList<U>>
+    constexpr Span(std::initializer_list<Type> list) : items(nullptr), sizeElements(0)
     {
         // We need this two step initialization to avoid warnings on all compilers
         items        = list.begin();
