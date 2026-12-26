@@ -31,16 +31,18 @@ def verify(root, chain, port, version, pairs):
         return
     end = "-----END CERTIFICATE-----"
     leaf = ssl.PEM_cert_to_DER_cert(chain.read_text().split(end, 1)[0] + end)
-    context = ssl.create_default_context(cafile=str(root))
-    context.minimum_version = context.maximum_version = getattr(ssl.TLSVersion, "TLSv" + version.replace(".", "_"))
-    context.set_alpn_protocols(["http/1.1"])
-    for _ in range(pairs):
+    low, high = version.split("-") if "-" in version else (version, version)
+    for pair in range(pairs):
         with ExitStack() as stack:
             clients = []
-            for _ in range(2):
+            for minimum, maximum in ((low, low), (high if pair == 0 else low, high)):
+                context = ssl.create_default_context(cafile=str(root))
+                context.minimum_version = getattr(ssl.TLSVersion, "TLSv" + minimum.replace(".", "_"))
+                context.maximum_version = getattr(ssl.TLSVersion, "TLSv" + maximum.replace(".", "_"))
+                context.set_alpn_protocols(["http/1.1"])
                 tcp = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=3))
                 client = stack.enter_context(context.wrap_socket(tcp, server_hostname="localhost"))
-                if client.version() != "TLSv" + version or client.getpeercert(binary_form=True) != leaf:
+                if client.version() != "TLSv" + maximum or client.getpeercert(binary_form=True) != leaf:
                     raise RuntimeError("Unexpected TLS version or leaf certificate")
                 clients.append(client)
             for client in clients:
@@ -110,6 +112,11 @@ def check(args, directory, version):
                 expected = "SecureTransport" if version == "1.2" else "Network.framework"
             if expected and log.read_bytes().count(f"TLS: {expected} / ".encode()) != pairs * 2:
                 raise RuntimeError(f"Expected every connection to use {expected}")
+            if version == "1.2-1.3":
+                metadata = log.read_text(errors="replace").replace("TLSv", "TLS")
+                for negotiated in ("TLS1.2", "TLS1.3"):
+                    if metadata.count(f" / {negotiated} / ") != pairs:
+                        raise RuntimeError(f"Expected {pairs} requests using {negotiated}")
         finally:
             print(log.read_text(errors="replace"))
 
@@ -118,7 +125,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("config", choices=["Debug", "Release"])
     parser.add_argument("--backend", choices=["auto", "gnutls", "openssl"], default="auto")
-    parser.add_argument("--port", type=int, default=18443, help="first of two consecutive loopback ports")
+    parser.add_argument("--port", type=int, default=18443, help="first of three consecutive loopback ports")
     parser.add_argument("--policy", choices=["memory", "existing-only", "allow-persistence"], default="memory")
     args = parser.parse_args()
     if os.name == "nt" and (args.policy != "memory" or args.backend not in ("auto", "openssl")):
@@ -127,6 +134,6 @@ if __name__ == "__main__":
     subprocess.run([BUILD, "build", "compile", "BasicHttpsServer", args.config], check=True)
     with tempfile.TemporaryDirectory() as tmp:
         # A native listener can outlive the first protocol's final connection.
-        for version in ("1.2", "1.3"):
+        for version in ("1.2", "1.3", "1.2-1.3"):
             check(args, Path(tmp), version)
             args.port += 1

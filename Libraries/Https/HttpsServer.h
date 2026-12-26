@@ -35,6 +35,17 @@ struct HttpsServer
         return options;
     }
 
+    /// Negotiate TLS 1.2 or 1.3 on one listener. Use the transport capable of
+    /// the upper bound even when a peer only supports the lower bound.
+    static HttpsServerOptions forNegotiation()
+    {
+        auto options = forVersion(TlsVersion::TLS13);
+
+        options.backend.minimumVersion = TlsVersion::TLS12;
+        options.tls.minimumVersion     = TlsVersion::TLS12;
+        return options;
+    }
+
     /// onReady may run synchronously. A failure before readiness is a listener error.
     Function<void()> onReady;
 

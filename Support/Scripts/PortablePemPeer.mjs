@@ -8,12 +8,12 @@ import {request} from 'node:https';
 const [path, chain, port, version, pairs] = process.argv.slice(2);
 const ca = readFileSync(path);
 const leaf = new X509Certificate(readFileSync(chain)).raw;
-const protocol = 'TLSv' + version;
+const mixed = version === '1.2-1.3';
 for (let i = 0; i < Number(pairs); ++i) {
     const ready = [];
-    const peer = () => new Promise((resolve, reject) => {
+    const peer = (minVersion, maxVersion) => new Promise((resolve, reject) => {
         const req = request({host: '127.0.0.1', port, ca, servername: 'localhost', agent: false,
-             minVersion: protocol, maxVersion: protocol, ALPNProtocols: ['http/1.1'],
+             minVersion, maxVersion, ALPNProtocols: ['http/1.1'],
              headers: {Host: 'localhost', Connection: 'close'}}, response => {
             assert.equal(response.statusCode, 200);
             let body = '';
@@ -27,7 +27,7 @@ for (let i = 0; i < Number(pairs); ++i) {
         }).on('error', reject);
         req.on('socket', socket => socket.once('secureConnect', () => {
             assert.equal(socket.authorized, true);
-            assert.equal(socket.getProtocol(), protocol);
+            assert.equal(socket.getProtocol(), maxVersion);
             assert.deepEqual(socket.getPeerCertificate().raw, leaf);
             ready.push(req);
             if (ready.length === 2) {
@@ -35,5 +35,7 @@ for (let i = 0; i < Number(pairs); ++i) {
             }
         }));
     });
-    await Promise.all([peer(), peer()]);
+    const low = mixed ? 'TLSv1.2' : 'TLSv' + version;
+    const high = mixed ? 'TLSv1.3' : low;
+    await Promise.all([peer(low, low), peer(i === 0 ? high : low, high)]);
 }

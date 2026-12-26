@@ -80,6 +80,8 @@ struct BasicHttpsServerExample
             options = HttpsServer<4>::forVersion(TlsVersion::TLS12);
         else if (tlsVersion == "1.3")
             options = HttpsServer<4>::forVersion(TlsVersion::TLS13);
+        else if (tlsVersion == "1.2-1.3")
+            options = HttpsServer<4>::forNegotiation();
         else
             return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
 
@@ -257,8 +259,7 @@ struct BasicHttpsServerExample
             option.value     = CommandLineValue::stringView(value);
         };
         stringOption("interface", "Listening address (default 127.0.0.1)", "ADDRESS", address);
-        stringOption("tls-version", "Require exactly 1.2 (default) or 1.3; unsupported native policy fails", "VERSION",
-                     tlsVersion);
+        stringOption("tls-version", "1.2 (default), 1.3 or negotiated 1.2-1.3", "VERSION", tlsVersion);
         auto& portOption         = options[count++];
         portOption.longName      = "port";
         portOption.help          = "Listening port (default 8443)";
