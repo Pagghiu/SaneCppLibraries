@@ -225,7 +225,7 @@ struct SC_PROCESS_EXPORT Process
         GrowableBuffer<typename TypeTraits::RemoveReference<Out>::type> gbOut = {stdOut};
         GrowableBuffer<typename TypeTraits::RemoveReference<In>::type>  gbIn  = {stdIn};
         GrowableBuffer<typename TypeTraits::RemoveReference<Err>::type> gbErr = {stdErr};
-        return launch(StdOut(gbOut), StdIn(gbIn), StdErr(gbErr));
+        return launchWithStreams(StdOut(gbOut), StdIn(gbIn), StdErr(gbErr));
     }
 
     /// @brief Executes a  child process with the given arguments, waiting (blocking) until it's fully finished
@@ -282,7 +282,7 @@ struct SC_PROCESS_EXPORT Process
     FileDescriptor stdOutFd; ///< Descriptor of process stdout
     FileDescriptor stdErrFd; ///< Descriptor of process stderr
 
-    ResultProcess launch(const StdOut& stdOutput, const StdIn& stdInput, const StdErr& stdError);
+    ResultProcess launchWithStreams(const StdOut& stdOutput, const StdIn& stdInput, const StdErr& stdError);
 
     ResultProcess formatArguments(Span<const StringSpan> cmd);
 
