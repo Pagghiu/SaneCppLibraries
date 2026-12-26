@@ -14,6 +14,24 @@ static constexpr Result checkHttps(bool condition, HttpsError failure)
 
 static StringSpan SC_HTTPS_HTTP11_PROTOCOLS[] = {"http/1.1"};
 
+Result HttpsServerOptions::setPemIdentity(TlsServerCredentials& owner, Span<const char> chain, Span<const char> key,
+                                          TlsProvisionOptions provision)
+{
+    if (provision.backend != TlsBackendKind::Auto and provision.backend != backend.backend)
+    {
+        const Result error = Result::Error(TlsResultCategory, TlsError::ServerProvisionOptionsInvalid);
+        if (provision.report)
+        {
+            *provision.report         = {};
+            provision.report->primary = error;
+        }
+        return error;
+    }
+    provision.backend = backend.backend;
+    SC_TRY(owner.provision(chain, key, provision));
+    return tls.setIdentity(owner);
+}
+
 static bool equalsIgnoreCaseASCII(StringSpan first, StringSpan second)
 {
     if (first.sizeInBytes() != second.sizeInBytes())

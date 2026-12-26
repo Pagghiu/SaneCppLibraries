@@ -1949,12 +1949,18 @@ static SC::Result checkPreparedHttpsRestart(SC::uint16_t port)
     TlsServerCredentials second;
     char                 firstKey[sizeof(HttpsTestPrivateKey)];
     memcpy(firstKey, HttpsTestPrivateKey, sizeof(firstKey));
-    SC_TRY(first.provision({HttpsTestAppleCertificate, sizeof(HttpsTestAppleCertificate) - 1},
-                           {firstKey, sizeof(firstKey) - 1}));
-    SC_TRY(second.provision({HttpsTestWrongHostCertificate, sizeof(HttpsTestWrongHostCertificate) - 1},
-                            {HttpsTestWrongHostPrivateKey, sizeof(HttpsTestWrongHostPrivateKey) - 1}));
     auto options = Server::forVersion(TlsVersion::TLS12);
-    SC_TRY(options.tls.setIdentity(first));
+    SC_TRY(options.setPemIdentity(first, {HttpsTestAppleCertificate, sizeof(HttpsTestAppleCertificate) - 1},
+                                  {firstKey, sizeof(firstKey) - 1}));
+    TlsProvisionReport  report;
+    TlsProvisionOptions conflict;
+    conflict.backend = TlsBackendKind::Schannel;
+    conflict.report  = &report;
+    SC_TRY(Result::Explicit(not options.setPemIdentity(second, {}, {}, conflict)));
+    SC_TRY(Result::Explicit(report.primary.isError(TlsResultCategory, TlsError::ServerProvisionOptionsInvalid)));
+    SC_TRY(Result::Explicit(
+        options.setPemIdentity(second, {}, {}).isError(TlsResultCategory, TlsError::ServerIdentityInvalid)));
+    SC_TRY(Result::Explicit(options.tls.certificate.pemPrivateKey.data() == firstKey));
     server.onRequest = [](HttpConnection&) {};
     server.onError   = [](Result) {};
     {
@@ -1980,7 +1986,9 @@ static SC::Result checkPreparedHttpsRestart(SC::uint16_t port)
         SC_TRY(http.init(Span<Connection>(slots)));
         transport.setOptions(options);
         SC_TRY(transport.init(http, tlsSlots));
-        SC_TRY(options.tls.setIdentity(second));
+        SC_TRY(options.setPemIdentity(second,
+                                      {HttpsTestWrongHostCertificate, sizeof(HttpsTestWrongHostCertificate) - 1},
+                                      {HttpsTestWrongHostPrivateKey, sizeof(HttpsTestWrongHostPrivateKey) - 1}));
         transport.setOptions(options);
         SC_TRY(transport.close());
         SC_TRY(first.close());

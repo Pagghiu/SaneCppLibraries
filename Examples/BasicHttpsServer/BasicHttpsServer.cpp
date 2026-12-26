@@ -120,19 +120,18 @@ struct BasicHttpsServerExample
                 SC_TRY(readIdentityFile(keyPath, extra, identity.privateKey));
                 TlsProvisionReport  outcome;
                 TlsProvisionOptions provision;
-                provision.backend = options.backend.backend;
-                provision.report  = &outcome;
-                provision.name    = identityName;
+                provision.report = &outcome;
+                provision.name   = identityName;
                 if (allowPersistence)
                     provision.persistence = TlsPersistence::AllowIfRequired;
                 else if (existingOnly)
                     provision.persistence = TlsPersistence::ExistingOnly;
-                const Result prepared = credentials.provision(identity.certificate, identity.privateKey, provision);
+                const Result prepared =
+                    options.setPemIdentity(credentials, identity.certificate, identity.privateKey, provision);
                 if (not outcome.cleanup and not outcome.primary)
                     console.printError("Additional provisioning cleanup failure: category {} code {}.\n",
                                        outcome.cleanup.category().value, outcome.cleanup.errorValue());
-                SC_TRY(prepared);
-                return options.tls.setIdentity(credentials);
+                return prepared;
             }
             identity.keyName = keyName;
             if (not intermediatePath.isEmpty())

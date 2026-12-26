@@ -115,31 +115,37 @@ creates a new connection and fresh TLS state.
 # Build your own HTTPS server
 
 Load both files into byte spans as in [BasicHttpsServer](../../Examples/BasicHttpsServer/BasicHttpsServer.cpp).
-Prepare the credentials once, before starting the listener:
+Choose the backend first. This example serves both TLS versions on one port
+with the same code on all three platforms:
 
 @code{.cpp}
 static SC::TlsServerCredentials credentials;
 auto options = SC::HttpsServer<4>::forNegotiation();
 SC::TlsProvisionOptions provision;
-provision.backend     = options.backend.backend;
 provision.name        = "MyApplication.Server.v1";
 provision.persistence = SC::TlsPersistence::ExistingOnly;
-SC_TRY(credentials.provision(certificatePem, privateKeyPem, provision));
+SC_TRY(options.setPemIdentity(credentials, certificatePem, privateKeyPem, provision));
 @endcode
 
-Keep the credentials and file buffers alive through shutdown. For an existing
+Schannel checks an existing CurrentUser key with that name. It never creates
+one. Linux and macOS use the PEM bytes in memory. For memory-only operation
+omit the fourth argument; on Windows select `options.backend.backend = SC::TlsBackendKind::OpenSSL3`
+first and supply the runtime DLLs.
+
+Keep the credentials and both buffers stable through shutdown and discard
+all option copies before closing or reusing the credentials. Stop on any
+error: a failed replacement leaves the old identity selected. For an existing
 Windows key without a private key file, or a macOS PKCS#12 archive, use
 `TlsServerIdentity` instead. See [Tls](@ref library_tls).
 
 Include `SaneCppHttps.h`. The server reserves TLS storage for four simultaneous clients.
-Each HTTP slot can be reused by later clients. Attach the prepared credentials:
+Each HTTP slot can be reused by later clients. Start with the prepared options:
 
 @code{.cpp}
 using ServerConnection = SC::HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
 
 static ServerConnection serverConnections[4];
 static SC::HttpsServer<4> server;
-SC_TRY(options.tls.setIdentity(credentials));
 
 server.onError = [](SC::Result error)
 {

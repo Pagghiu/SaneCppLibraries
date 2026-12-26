@@ -55,7 +55,12 @@ On Windows replace `./SC.sh` with `.\SC.bat`.
 | --- | --- | --- |
 | No name or policy flags | In memory | Unsupported |
 | `--identity-name=NAME --existing-only` | In memory | Verify and borrow NAME |
-| `--identity-name=NAME --allow-persistence` | In memory | Same as existing-only until creation is qualified |
+| `--identity-name=NAME --allow-persistence` | In memory | Same as existing-only; the listener never creates keys |
+
+The PEM branch calls `options.setPemIdentity(credentials, chain, key, provision)`
+once before starting. The listener selects the backend. Keep the credentials
+and PEM buffers alive and unchanged through drain and discard all staged
+options before reusing the credentials, including after a failed bind.
 
 Neither flag creates a key. For first-time Windows setup, see the separate
 [WindowsPemProvision](../WindowsPemProvision/README.md) utility. It must run

@@ -143,6 +143,13 @@ struct SC_HTTPS_EXPORT HttpsServerConnection
 /// remain valid and unchanged until `HttpsServerTransport::close()`.
 struct SC_HTTPS_EXPORT HttpsServerOptions
 {
+    /// Prepare and attach a borrowed PEM identity using this listener's backend.
+    /// Select the backend first. Schannel needs an explicit existing key name and policy.
+    /// Keep owner and both buffers stable until all staged and active copies are discarded.
+    /// Failure leaves the previous identity unchanged; do not start after an error.
+    [[nodiscard]] Result setPemIdentity(TlsServerCredentials& owner, Span<const char> chain, Span<const char> key,
+                                        TlsProvisionOptions provision = {});
+
     TlsBackendOptions        backend;
     TlsAsyncTransportOptions transport;
     TlsServerOptions         tls;
