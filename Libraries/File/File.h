@@ -116,6 +116,7 @@ struct SC_FILE_EXPORT FileOpen
     bool inheritable = false; ///< Set to true to make the file visible to child processes
     bool blocking    = true;  ///< Set to false if file will be used for Async I/O (see @ref library_async)
     bool sync        = false; ///< Set to true to open file in synchronous mode, bypassing local file system cache
+    bool shareDelete = false; ///< Windows: allow reopening a file marked for deletion on close
     bool exclusive   = false; ///< Set to true to fail if the file already exists (like 'x' flag in fopen)
 
 #if !SC_PLATFORM_WINDOWS
@@ -291,6 +292,27 @@ struct SC_FILE_EXPORT FileDescriptor : public UniqueHandle<detail::FileDescripto
     friend struct File;
     friend struct PipeDescriptor;
     struct Internal;
+};
+
+/// @brief Owns an exclusively created read/write file in a trusted absolute directory.
+/// @details The path is borrowed until close or destruction. On Windows set FileOpen::shareDelete
+/// when reopening the file. Close removes the POSIX name or requests deletion on final Windows close.
+struct SC_FILE_EXPORT TemporaryFile
+{
+    TemporaryFile()                                = default;
+    TemporaryFile(const TemporaryFile&)            = delete;
+    TemporaryFile& operator=(const TemporaryFile&) = delete;
+    ~TemporaryFile() { (void)close(); }
+
+    ResultFile create(StringSpan directory);
+    ResultFile close();
+
+    StringSpan      path() const { return name.view(); }
+    FileDescriptor& descriptor() { return file; }
+
+  private:
+    StringPath     name;
+    FileDescriptor file;
 };
 
 /// @brief Owns a shared read/write view of a nonempty file. The descriptor may close after map.

@@ -46,6 +46,7 @@ enum class FileError : uint32_t
     MappingFailed,
     UnmappingFailed,
     IncompleteRead,
+    TemporaryFileCleanupFailed,
 };
 
 /// @brief Stable logical operation or native backend stage retained for a File failure.
@@ -93,6 +94,7 @@ enum class FileErrorDetail : uint16_t
     DuplicateNamedPipeConnection,
     MapFile,
     UnmapFile,
+    RemoveTemporaryFile,
 };
 
 /// @brief Kind of scalar diagnostic context stored in ResultFile.

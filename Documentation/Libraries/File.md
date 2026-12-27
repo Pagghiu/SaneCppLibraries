@@ -82,6 +82,14 @@ SC::FileDescriptor::syncData focuses on file data where the platform distinguish
 durability primitive, not a transaction: applications still need their own ordering and recovery protocol when replacing
 structured state safely.
 
+# Reopenable temporary files
+
+Call `TemporaryFile::create` with a trusted absolute directory. Use `descriptor()` to size or
+map the file. Pass the borrowed `path()` to a peer before closing the owner. When reopening
+on Windows set `FileOpen::shareDelete` to true. Once the peer has opened the file, call
+`close()` to check cleanup or let the owner leave scope. The name is removed on POSIX and
+deletion can be deferred on Windows while a handle or view remains.
+
 # Shared file mappings
 
 Open a nonempty file for reading and writing and call `SC::FileMapping::map` with its descriptor.

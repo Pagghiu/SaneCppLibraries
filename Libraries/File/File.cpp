@@ -488,6 +488,8 @@ SC::ResultFile SC::FileDescriptor::open(StringSpan filePath, FileOpen mode)
     }
 
     DWORD shareMode = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    if (mode.shareDelete)
+        shareMode |= FILE_SHARE_DELETE;
 
     SECURITY_ATTRIBUTES security;
     security.nLength              = sizeof(SECURITY_ATTRIBUTES);
@@ -509,8 +511,9 @@ SC::ResultFile SC::FileDescriptor::open(StringSpan filePath, FileOpen mode)
 
 #else
 //! [UniqueHandleDefinitionSnippet]
-#include <errno.h> // errno
-#include <fcntl.h> // fcntl
+#include <errno.h>  // errno
+#include <fcntl.h>  // fcntl
+#include <stdlib.h> // mkstemp
 #include <sys/mman.h>
 #include <sys/socket.h> // socket/connect/accept
 #include <sys/stat.h>   // fstat
@@ -1940,4 +1943,86 @@ SC::ResultFile SC::FileMapping::unmap()
 #endif
     mapped = {};
     return ResultFile(true);
+}
+
+SC::ResultFile SC::TemporaryFile::create(StringSpan directory)
+{
+    if (not name.isEmpty() or file.isValid())
+        return {FileError::InvalidState, FileErrorDetail::OpenFile};
+    StringPath candidate;
+#if SC_PLATFORM_WINDOWS
+    const auto normalized = FileWindowsDetail::WindowsPath::makeLogicalPath(directory, candidate);
+    if (not normalized)
+        return translateWindowsPathError(normalized, FileErrorDetail::NormalizePath);
+    if (not FileWindowsDetail::WindowsPath::isAbsolute(candidate.view()))
+        return {FileError::PathMustBeAbsolute, FileErrorDetail::ValidateAbsolutePath};
+    const size_t count = candidate.view().sizeInBytes() / sizeof(wchar_t);
+    if (candidate.writableSpan()[count - 1] != L'\\' and not candidate.append(L"\\"))
+        return {FileError::PathCapacityExceeded, FileErrorDetail::NormalizePath};
+    if (not candidate.append(L"sc-0000000000000000"))
+        return {FileError::PathCapacityExceeded, FileErrorDetail::NormalizePath};
+    LARGE_INTEGER counter;
+    ::QueryPerformanceCounter(&counter);
+    uint64_t id = static_cast<uint64_t>(counter.QuadPart) ^ (static_cast<uint64_t>(::GetCurrentProcessId()) << 32);
+    for (unsigned attempt = 0; attempt < 64; ++attempt, ++id)
+    {
+        const size_t end = candidate.view().sizeInBytes() / sizeof(wchar_t);
+        for (size_t digit = 0; digit < 16; ++digit)
+            candidate.writableSpan()[end - 1 - digit] = L"0123456789abcdef"[(id >> (4 * digit)) & 15];
+        FileWindowsDetail::WindowsPath::TransportString path;
+        const auto result = FileWindowsDetail::WindowsPath::appendTransportPrefix(candidate.view(), path);
+        if (not result)
+            return translateWindowsPathError(result, FileErrorDetail::BuildTransportPath);
+        HANDLE handle = ::CreateFileW(path.view().getNullTerminatedNative(), GENERIC_READ | GENERIC_WRITE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_NEW,
+                                      FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        if (handle != INVALID_HANDLE_VALUE)
+        {
+            if (not file.assign(handle))
+            {
+                ::CloseHandle(handle);
+                return {FileError::InvalidState, FileErrorDetail::OpenFile};
+            }
+            name = candidate;
+            return ResultFile(true);
+        }
+        const DWORD error = ::GetLastError();
+        if (error != ERROR_FILE_EXISTS and error != ERROR_ALREADY_EXISTS)
+            return ResultFile::withNativeError(FileError::OpenFailed, FileErrorDetail::OpenFile, error);
+    }
+    return ResultFile::withNativeError(FileError::OpenFailed, FileErrorDetail::OpenFile, ERROR_FILE_EXISTS);
+#else
+    if (directory.getEncoding() == StringEncoding::Utf16)
+        return {FileError::UnsupportedPathEncoding, FileErrorDetail::ValidatePathEncoding};
+    if (directory.isEmpty() or directory.bytesWithoutTerminator()[0] != '/')
+        return {FileError::PathMustBeAbsolute, FileErrorDetail::ValidateAbsolutePath};
+    if (::memchr(directory.bytesWithoutTerminator(), 0, directory.sizeInBytes()))
+        return {FileError::InvalidPath, FileErrorDetail::NormalizePath};
+    if (not candidate.assign(directory) or not candidate.append("/sc-XXXXXX"))
+        return {FileError::PathCapacityExceeded, FileErrorDetail::NormalizePath};
+    const int fd = ::mkstemp(candidate.writableSpan().data());
+    if (fd < 0)
+        return ResultFile::withNativeError(FileError::OpenFailed, FileErrorDetail::OpenFile,
+                                           static_cast<uint32_t>(errno));
+    name = candidate;
+    if (::fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 or not file.assign(fd))
+    {
+        const auto error = static_cast<uint32_t>(errno);
+        ::close(fd);
+        (void)close();
+        return ResultFile::withNativeError(FileError::DescriptorConfigurationFailed, FileErrorDetail::OpenFile, error);
+    }
+    return ResultFile(true);
+#endif
+}
+
+SC::ResultFile SC::TemporaryFile::close()
+{
+#if !SC_PLATFORM_WINDOWS
+    if (not name.isEmpty() and ::unlink(name.view().getNullTerminatedNative()) != 0 and errno != ENOENT)
+        return ResultFile::withNativeError(FileError::TemporaryFileCleanupFailed, FileErrorDetail::RemoveTemporaryFile,
+                                           static_cast<uint32_t>(errno));
+#endif
+    (void)name.resize(0);
+    return file.close();
 }

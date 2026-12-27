@@ -49,6 +49,40 @@ struct SC::FileTest : public SC::TestCase
         {
             structuredProducerFailures();
         }
+        if (test_section("temporary file ownership"))
+        {
+            TemporaryFile temp;
+            SC_TEST_EXPECT(not temp.create("relative"));
+            SC_TEST_EXPECT(temp.path().isEmpty());
+            const auto directory = report.applicationRootDirectory.view();
+            SC_TEST_EXPECT(temp.create(directory));
+            SC_TEST_EXPECT(temp.create(directory).isError(FileError::InvalidState));
+            StringPath saved;
+            SC_TEST_EXPECT(saved.assign(temp.path()));
+            SC_TEST_EXPECT(temp.descriptor().truncate(128));
+            FileOpen options(FileOpen::ReadWrite);
+            options.shareDelete = true;
+            FileDescriptor peer;
+            SC_TEST_EXPECT(peer.open(temp.path(), options));
+            FileMapping shared;
+            SC_TEST_EXPECT(shared.map(peer));
+            SC_TEST_EXPECT(peer.close());
+            SC_TEST_EXPECT(temp.close());
+            if (shared.isMapped())
+                shared.bytes()[127] = 'x';
+            SC_TEST_EXPECT(shared.unmap());
+            SC_TEST_EXPECT(not peer.open(saved.view(), options));
+            SC_TEST_EXPECT(temp.close());
+            SC_TEST_EXPECT(temp.create(directory));
+            {
+                TemporaryFile other;
+                SC_TEST_EXPECT(other.create(directory));
+                SC_TEST_EXPECT(other.path() != temp.path());
+                SC_TEST_EXPECT(saved.assign(other.path()));
+            }
+            SC_TEST_EXPECT(not peer.open(saved.view(), options));
+            SC_TEST_EXPECT(temp.descriptor().isValid());
+        }
         if (test_section("shared file mapping"))
         {
             SmallStringNative<255> name = StringEncoding::Native;

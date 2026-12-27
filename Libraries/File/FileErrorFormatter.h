@@ -25,6 +25,7 @@ inline bool appendFileError(ResultErrorFormatter& formatter, FileError error)
     case FileError::CloseFailed: formatter.append("Failed to close file descriptor"); break;
     case FileError::ReadFailed: formatter.append("Failed to read file descriptor"); break;
     case FileError::WriteFailed: formatter.append("Failed to write file descriptor"); break;
+    case FileError::TemporaryFileCleanupFailed: formatter.append("Failed to remove temporary file"); break;
     case FileError::IncompleteRead: formatter.append("Unexpected end of file"); break;
     case FileError::IncompleteWrite: formatter.append("File descriptor write was incomplete"); break;
     case FileError::SeekFailed: formatter.append("Failed to seek file descriptor"); break;
@@ -96,6 +97,7 @@ inline bool appendFileErrorDetail(ResultErrorFormatter& formatter, FileErrorDeta
     case FileErrorDetail::WaitNamedPipeClient: formatter.append("wait for named pipe server"); break;
     case FileErrorDetail::ConnectNamedPipeClient: formatter.append("connect named pipe client"); break;
     case FileErrorDetail::MapFile: formatter.append("map file"); break;
+    case FileErrorDetail::RemoveTemporaryFile: formatter.append("remove temporary file"); break;
     case FileErrorDetail::UnmapFile: formatter.append("unmap file"); break;
     case FileErrorDetail::DuplicateNamedPipeConnection: formatter.append("duplicate named pipe connection"); break;
     default: return false;
