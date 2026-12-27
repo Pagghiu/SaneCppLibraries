@@ -7,16 +7,22 @@
 #include <memory.h> // memcpy
 #include <stdint.h> // uintptr_t
 
+#if SC_PLATFORM_APPLE && __has_include(<CoreFoundation/CoreFoundation.h>)
+#define SC_STRINGS_USE_CF 1
+#else
+#define SC_STRINGS_USE_CF 0
+#endif
+
 #if SC_PLATFORM_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
-#elif SC_PLATFORM_APPLE
+#elif SC_STRINGS_USE_CF
 #include <CoreFoundation/CoreFoundation.h>
 #endif
 
 struct SC::StringConverter::Internal
 {
-#if !SC_PLATFORM_WINDOWS && !SC_PLATFORM_APPLE
+#if !SC_PLATFORM_WINDOWS && !SC_STRINGS_USE_CF
     [[nodiscard]] static bool readCodePoint(const char*& source, const char* end, bool utf16, uint32_t& codePoint);
     [[nodiscard]] static bool convertFallback(StringSpan text, IGrowableBuffer& buffer, StringTermination terminate,
                                               StringEncoding destinationEncoding);
@@ -91,7 +97,7 @@ bool SC::StringConverter::Internal::convertEncodingToUTF8(StringSpan text, IGrow
     }
     else if (text.getEncoding() == StringEncoding::Utf16)
     {
-#if !SC_PLATFORM_WINDOWS && !SC_PLATFORM_APPLE
+#if !SC_PLATFORM_WINDOWS && !SC_STRINGS_USE_CF
         return Internal::convertFallback(text, ibuffer, terminate, StringEncoding::Utf8);
 #else
         Internal::ConverterBuffer& buffer        = static_cast<Internal::ConverterBuffer&>(ibuffer);
@@ -102,7 +108,7 @@ bool SC::StringConverter::Internal::convertEncodingToUTF8(StringSpan text, IGrow
         const wchar_t* source            = reinterpret_cast<const wchar_t*>(text.bytesWithoutTerminator());
         const int      numChars =
             WideCharToMultiByte(CP_UTF8, 0, source, sourceSizeInBytes / sizeof(uint16_t), nullptr, 0, nullptr, 0);
-#elif SC_PLATFORM_APPLE
+#elif SC_STRINGS_USE_CF
         const int    sourceSizeInBytes = static_cast<int>(text.sizeInBytes());
         CFIndex      numChars          = 0;
         const UInt8* source            = reinterpret_cast<const UInt8*>(text.bytesWithoutTerminator());
@@ -122,7 +128,7 @@ bool SC::StringConverter::Internal::convertEncodingToUTF8(StringSpan text, IGrow
 #if SC_PLATFORM_WINDOWS
         WideCharToMultiByte(CP_UTF8, 0, source, sourceSizeInBytes / sizeof(uint16_t),
                             reinterpret_cast<char*>(buffer.data() + oldSize), numChars, nullptr, 0);
-#elif SC_PLATFORM_APPLE
+#elif SC_STRINGS_USE_CF
         CFStringGetBytes(tmpStr, charRange, kCFStringEncodingUTF8, 0, false,
                          reinterpret_cast<UInt8*>(buffer.data() + oldSize), numChars, NULL);
 #endif
@@ -142,7 +148,7 @@ bool SC::StringConverter::Internal::convertEncodingToUTF16(StringSpan text, IGro
     }
     else if (text.getEncoding() == StringEncoding::Utf8 || text.getEncoding() == StringEncoding::Ascii)
     {
-#if !SC_PLATFORM_WINDOWS && !SC_PLATFORM_APPLE
+#if !SC_PLATFORM_WINDOWS && !SC_STRINGS_USE_CF
         return Internal::convertFallback(text, ibuffer, terminate, StringEncoding::Utf16);
 #else
         Internal::ConverterBuffer& buffer              = static_cast<Internal::ConverterBuffer&>(ibuffer);
@@ -157,7 +163,7 @@ bool SC::StringConverter::Internal::convertEncodingToUTF16(StringSpan text, IGro
         const int sourceSizeInBytes = static_cast<int>(text.sizeInBytes());
         const int writtenCodeUnits =
             MultiByteToWideChar(CP_UTF8, 0, text.bytesWithoutTerminator(), sourceSizeInBytes, nullptr, 0);
-#elif SC_PLATFORM_APPLE
+#elif SC_STRINGS_USE_CF
         const int    sourceSizeInBytes = static_cast<int>(text.sizeInBytes());
         CFIndex      numChars          = 0;
         const UInt8* source            = reinterpret_cast<const UInt8*>(text.bytesWithoutTerminator());
@@ -178,7 +184,7 @@ bool SC::StringConverter::Internal::convertEncodingToUTF16(StringSpan text, IGro
 #if SC_PLATFORM_WINDOWS
         MultiByteToWideChar(CP_UTF8, 0, text.bytesWithoutTerminator(), static_cast<int>(text.sizeInBytes()),
                             reinterpret_cast<wchar_t*>(buffer.data() + oldSize), writtenCodeUnits);
-#elif SC_PLATFORM_APPLE
+#elif SC_STRINGS_USE_CF
         CFStringGetBytes(tmpStr, charRange, kCFStringEncodingUTF16, 0, false,
                          reinterpret_cast<UInt8*>(buffer.data() + oldSize), numChars, NULL);
 #endif
@@ -210,7 +216,7 @@ bool SC::StringConverter::appendEncodingTo(StringEncoding encoding, StringSpan t
     return false;
 }
 
-#if !SC_PLATFORM_WINDOWS && !SC_PLATFORM_APPLE
+#if !SC_PLATFORM_WINDOWS && !SC_STRINGS_USE_CF
 
 bool SC::StringConverter::Internal::readCodePoint(const char*& source, const char* end, bool utf16, uint32_t& codePoint)
 {
@@ -309,3 +315,5 @@ bool SC::StringConverter::Internal::convertFallback(StringSpan text, IGrowableBu
     return true;
 }
 #endif
+
+#undef SC_STRINGS_USE_CF
