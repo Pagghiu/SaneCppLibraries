@@ -95,6 +95,23 @@ struct SC::FileTest : public SC::TestCase
             SC_TEST_EXPECT(file.close());
             SC_TEST_EXPECT(fs.removeFile(name.view()));
         }
+        if (test_section("exact pipe reads"))
+        {
+            PipeDescriptor pipe;
+            SC_TEST_EXPECT(pipe.createPipe());
+            SC_TEST_EXPECT(pipe.writePipe.write({"abc", 3}));
+            SC_TEST_EXPECT(pipe.writePipe.close());
+            char bytes[2] = {};
+            SC_TEST_EXPECT(pipe.readPipe.readExact({}));
+            SC_TEST_EXPECT(pipe.readPipe.readExact(bytes));
+            SC_TEST_EXPECT(bytes[0] == 'a' and bytes[1] == 'b');
+            const ResultFile partial = pipe.readPipe.readExact(bytes);
+            SC_TEST_EXPECT(partial.isError(FileError::IncompleteRead));
+            SC_TEST_EXPECT(partial.context.actualBytes == 1 and bytes[0] == 'c');
+            SC_TEST_EXPECT(pipe.readPipe.readExact(bytes).isError(FileError::IncompleteRead));
+            SC_TEST_EXPECT(pipe.readPipe.close());
+            SC_TEST_EXPECT(pipe.readPipe.readExact(bytes).isError(FileError::InvalidHandle));
+        }
         if (test_section("open"))
         {
             testOpen();

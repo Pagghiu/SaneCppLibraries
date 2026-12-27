@@ -25,6 +25,7 @@ inline bool appendFileError(ResultErrorFormatter& formatter, FileError error)
     case FileError::CloseFailed: formatter.append("Failed to close file descriptor"); break;
     case FileError::ReadFailed: formatter.append("Failed to read file descriptor"); break;
     case FileError::WriteFailed: formatter.append("Failed to write file descriptor"); break;
+    case FileError::IncompleteRead: formatter.append("Unexpected end of file"); break;
     case FileError::IncompleteWrite: formatter.append("File descriptor write was incomplete"); break;
     case FileError::SeekFailed: formatter.append("Failed to seek file descriptor"); break;
     case FileError::MetadataQueryFailed: formatter.append("Failed to query file descriptor metadata"); break;

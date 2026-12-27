@@ -45,6 +45,7 @@ enum class FileError : uint32_t
     PipeDisconnected,
     MappingFailed,
     UnmappingFailed,
+    IncompleteRead,
 };
 
 /// @brief Stable logical operation or native backend stage retained for a File failure.

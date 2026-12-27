@@ -1069,6 +1069,18 @@ SC::ResultFile SC::FileDescriptor::write(Span<const uint8_t> data)
     return write({reinterpret_cast<const char*>(data.data()), data.sizeInBytes()});
 }
 
+SC::ResultFile SC::FileDescriptor::readExact(Span<char> data)
+{
+    Span<char> readData;
+    SC_TRY(readUntilFullOrEOF(data, readData));
+    if (readData.sizeInBytes() == data.sizeInBytes())
+        return ResultFile(true);
+    if (readData.sizeInBytes() <= 0xffffffffULL)
+        return ResultFile::withActualBytes(FileError::IncompleteRead, FileErrorDetail::ReadDescriptor,
+                                           static_cast<uint32_t>(readData.sizeInBytes()));
+    return {FileError::IncompleteRead, FileErrorDetail::ReadDescriptor};
+}
+
 SC::ResultFile SC::FileDescriptor::readUntilFullOrEOF(Span<char> data, Span<char>& actuallyRead)
 {
     auto availableData = data;
