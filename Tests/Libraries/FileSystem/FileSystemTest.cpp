@@ -511,10 +511,10 @@ void SC::FileSystemTest::copyDirectoryRecursive()
 
     // Create a nested directory structure with some files too
     SC_TEST_EXPECT(fs.makeDirectory("copyDirectory"));
-    SC_TEST_EXPECT(fs.write("copyDirectory/testFile.txt", "asdf"));
+    SC_TEST_EXPECT(fs.write("copyDirectory/testFile.txt", Span<const char>("asdf")));
     SC_TEST_EXPECT(fs.existsAndIsFile("copyDirectory/testFile.txt"));
     SC_TEST_EXPECT(fs.makeDirectory("copyDirectory/subdirectory"));
-    SC_TEST_EXPECT(fs.write("copyDirectory/subdirectory/testFile.txt", "asdf"));
+    SC_TEST_EXPECT(fs.write("copyDirectory/subdirectory/testFile.txt", Span<const char>("asdf")));
 
     // Copy the directory (recursively)
     SC_TEST_EXPECT(fs.copyDirectory("copyDirectory", "COPY_copyDirectory"));
@@ -550,9 +550,9 @@ void SC::FileSystemTest::removeDirectoryRecursive()
 
     // Create a nested directory structure with some files too
     SC_TEST_EXPECT(fs.makeDirectory("removeDirectoryTest"));
-    SC_TEST_EXPECT(fs.write("removeDirectoryTest/testFile.txt", "asdf"));
+    SC_TEST_EXPECT(fs.write("removeDirectoryTest/testFile.txt", Span<const char>("asdf")));
     SC_TEST_EXPECT(fs.makeDirectory("removeDirectoryTest/another"));
-    SC_TEST_EXPECT(fs.write("removeDirectoryTest/another/yeah.txt", "asdf"));
+    SC_TEST_EXPECT(fs.write("removeDirectoryTest/another/yeah.txt", Span<const char>("asdf")));
 
     // Remove the entire tree of directories
     SC_TEST_EXPECT(fs.removeDirectoryRecursive("removeDirectoryTest"));
@@ -995,7 +995,7 @@ void SC::FileSystemTest::permissions()
     SC_TEST_EXPECT(linkStatAfter.posix.uid == linkStatBefore.posix.uid);
     SC_TEST_EXPECT(linkStatAfter.posix.gid == linkStatBefore.posix.gid);
 
-#if SC_PLATFORM_APPLE
+#if SC_PLATFORM_APPLE && !defined(__FTLC__)
     const uint32_t oldLinkMode = linkStatAfter.posix.mode & 0777u;
     const uint32_t newLinkMode = oldLinkMode == 0700u ? 0755u : 0700u;
     SC_TEST_EXPECT(fs.lchmod("permissionsLink.txt", newLinkMode));
@@ -1152,9 +1152,9 @@ SC_TEST_EXPECT(fs.init(report.applicationRootDirectory.view()));
 
 // Create a nested directory structure with some files too
 SC_TEST_EXPECT(fs.makeDirectoryRecursive("copyDirectory/subdirectory"));
-SC_TEST_EXPECT(fs.write("copyDirectory/testFile.txt", "asdf"));
+SC_TEST_EXPECT(fs.write("copyDirectory/testFile.txt", Span<const char>("asdf")));
 SC_TEST_EXPECT(fs.existsAndIsFile("copyDirectory/testFile.txt"));
-SC_TEST_EXPECT(fs.write("copyDirectory/subdirectory/testFile.txt", "asdf"));
+SC_TEST_EXPECT(fs.write("copyDirectory/subdirectory/testFile.txt", Span<const char>("asdf")));
 
 // Copy the directory (recursively)
 SC_TEST_EXPECT(fs.copyDirectory("copyDirectory", "COPY_copyDirectory"));

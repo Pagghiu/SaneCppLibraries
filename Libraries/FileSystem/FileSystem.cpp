@@ -1581,13 +1581,17 @@ SC::StringSpan SC::FileSystem::Operations::getApplicationRootDirectory(StringPat
 #include <string.h>   // strcmp
 #include <sys/stat.h> // mkdir
 #include <unistd.h>   // rmdir
-#if __APPLE__
+#if SC_PLATFORM_APPLE
+#include <mach-o/dyld.h>
+#if !defined(__FTLC__)
+// FTLC provides dyld and the POSIX APIs but lacks the Apple SDK file operations.
+#define SC_FILESYSTEM_APPLE_SDK 1
 #include <CoreFoundation/CoreFoundation.h>
 #include <copyfile.h>
-#include <mach-o/dyld.h> // NSGetExecutablePath
 #include <removefile.h>
 #include <sys/attr.h>
 #include <sys/clonefile.h>
+#endif
 #elif SC_PLATFORM_LINUX && !defined(__FTLC__)
 #include <sys/sendfile.h>
 #elif SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
@@ -1656,7 +1660,7 @@ static SC::Result fillPosixFileStat(const struct stat& pathStat, SC::FileSystemS
         pathStat.st_mtim
 #endif
     );
-#if __APPLE__
+#if defined(SC_FILESYSTEM_APPLE_SDK)
     fileStat.creationTime = posixTimespecToTimeMs(pathStat.st_birthtimespec);
 #endif
     fileStat.posix.mode          = static_cast<SC::uint32_t>(pathStat.st_mode);
@@ -1957,7 +1961,7 @@ SC::ResultFileSystem SC::FileSystem::Operations::lchown(StringSpan path, uint32_
 SC::ResultFileSystem SC::FileSystem::Operations::lchmod(StringSpan path, uint32_t mode)
 {
     SC_TRY(Internal::validatePath(path));
-#if SC_PLATFORM_APPLE
+#if defined(SC_FILESYSTEM_APPLE_SDK)
     if (::lchmod(path.getNullTerminatedNative(), static_cast<mode_t>(mode)) != 0)
         return fileSystemResultFromNative(static_cast<uint32_t>(errno), FileSystemErrorDetail::ChangeLinkPermissions);
     return Result(true);
@@ -2006,7 +2010,7 @@ SC::ResultFileSystem SC::FileSystem::Operations::copyDirectory(StringSpan srcPat
     return Internal::copyFile(srcPath, destPath, flags, true);
 }
 
-#if __APPLE__
+#if defined(SC_FILESYSTEM_APPLE_SDK)
 SC::ResultFileSystem SC::FileSystem::Operations::Internal::copyFile(StringSpan source, StringSpan destination,
                                                                     FileSystemCopyFlags options, bool isDirectory)
 {
@@ -2079,30 +2083,6 @@ SC::ResultFileSystem SC::FileSystem::Operations::removeDirectoryRecursive(String
     if (::removefile(path.getNullTerminatedNative(), state, REMOVEFILE_RECURSIVE) != 0)
         return fileSystemResultFromNative(static_cast<uint32_t>(errno), FileSystemErrorDetail::RemoveDirectoryEntry);
     return Result(true);
-}
-#if SC_XCTEST
-#include "../Memory/Memory.h" // OPTIONAL DEPENDENCY
-#include "Path.h"             // OPTIONAL DEPENDENCY
-#include <dlfcn.h>
-#endif
-SC::StringSpan SC::FileSystem::Operations::getExecutablePath(StringPath& executablePath)
-{
-#if SC_XCTEST
-    Dl_info dlinfo;
-    int     res = dladdr((void*)Memory::allocate, &dlinfo);
-    if (res != 0 and executablePath.assign(StringSpan::fromNullTerminated(dlinfo.dli_fname, StringEncoding::Utf8)))
-    {
-        return executablePath.view();
-    }
-#else
-    uint32_t executableLength = static_cast<uint32_t>(StringPath::MaxPath);
-    if (::_NSGetExecutablePath(executablePath.writableSpan().data(), &executableLength) == 0)
-    {
-        (void)executablePath.resize(::strlen(executablePath.view().bytesIncludingTerminator()));
-        return executablePath.view();
-    }
-#endif
-    return {};
 }
 
 SC::StringSpan SC::FileSystem::Operations::getCurrentWorkingDirectory(StringPath& currentWorkingDirectory)
@@ -2391,21 +2371,6 @@ SC::ResultFileSystem SC::FileSystem::Operations::removeDirectoryRecursive(String
     return Result(true);
 }
 
-SC::StringSpan SC::FileSystem::Operations::getExecutablePath(StringPath& executablePath)
-{
-#if SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
-    return FileSystemBSDDetail::getExecutablePath(executablePath);
-#else
-    const int pathLength = ::readlink("/proc/self/exe", executablePath.writableSpan().data(), StringPath::MaxPath);
-    if (pathLength > 0)
-    {
-        (void)executablePath.resize(static_cast<size_t>(pathLength));
-        return executablePath.view();
-    }
-    return {};
-#endif
-}
-
 SC::StringSpan SC::FileSystem::Operations::getCurrentWorkingDirectory(StringPath& currentWorkingDirectory)
 {
     if (::getcwd(currentWorkingDirectory.writableSpan().data(), StringPath::MaxPath) != nullptr)
@@ -2436,6 +2401,48 @@ SC::StringSpan SC::FileSystem::Operations::getApplicationRootDirectory(StringPat
     return {};
 }
 
+#endif
+
+#if SC_PLATFORM_APPLE
+#if SC_XCTEST
+#include "../Memory/Memory.h" // OPTIONAL DEPENDENCY
+#include "Path.h"             // OPTIONAL DEPENDENCY
+#include <dlfcn.h>
+#endif
+SC::StringSpan SC::FileSystem::Operations::getExecutablePath(StringPath& executablePath)
+{
+#if SC_XCTEST
+    Dl_info dlinfo;
+    int     res = dladdr((void*)Memory::allocate, &dlinfo);
+    if (res != 0 and executablePath.assign(StringSpan::fromNullTerminated(dlinfo.dli_fname, StringEncoding::Utf8)))
+    {
+        return executablePath.view();
+    }
+#else
+    uint32_t executableLength = static_cast<uint32_t>(StringPath::MaxPath);
+    if (::_NSGetExecutablePath(executablePath.writableSpan().data(), &executableLength) == 0)
+    {
+        (void)executablePath.resize(::strlen(executablePath.view().bytesIncludingTerminator()));
+        return executablePath.view();
+    }
+#endif
+    return {};
+}
+#else
+SC::StringSpan SC::FileSystem::Operations::getExecutablePath(StringPath& executablePath)
+{
+#if SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
+    return FileSystemBSDDetail::getExecutablePath(executablePath);
+#else
+    const int pathLength = ::readlink("/proc/self/exe", executablePath.writableSpan().data(), StringPath::MaxPath);
+    if (pathLength > 0)
+    {
+        (void)executablePath.resize(static_cast<size_t>(pathLength));
+        return executablePath.view();
+    }
+    return {};
+#endif
+}
 #endif
 
 #endif
