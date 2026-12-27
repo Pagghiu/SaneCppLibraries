@@ -5,7 +5,7 @@
 #include "HttpConnection.h"
 #include "Internal/HttpStringIterator.h"
 
-#if SC_PLATFORM_APPLE
+#if SC_PLATFORM_APPLE && __has_include(<CommonCrypto/CommonDigest.h>)
 #include <CommonCrypto/CommonDigest.h>
 #elif SC_PLATFORM_WINDOWS
 #define WIN32_LEAN_AND_MEAN
@@ -362,7 +362,7 @@ static void scHttpWebSocketSelfContainedSha1(SC::Span<const uint8_t> data, uint8
     sha1.finish(digest);
 }
 
-#if SC_PLATFORM_APPLE
+#if SC_PLATFORM_APPLE && __has_include(<CommonCrypto/CommonDigest.h>)
 #if SC_COMPILER_CLANG
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
