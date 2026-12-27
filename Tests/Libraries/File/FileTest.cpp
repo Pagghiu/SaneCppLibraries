@@ -49,6 +49,52 @@ struct SC::FileTest : public SC::TestCase
         {
             structuredProducerFailures();
         }
+        if (test_section("shared file mapping"))
+        {
+            SmallStringNative<255> name = StringEncoding::Native;
+            SmallStringNative<255> path = StringEncoding::Native;
+            FileSystem             fs;
+            SC_TEST_EXPECT(fs.init(report.applicationRootDirectory.view()));
+            SC_TEST_EXPECT(StringBuilder::format(name, "FileMapping-{}.bin", report.mapPort(0)));
+            SC_TEST_EXPECT(Path::join(path, {report.applicationRootDirectory.view(), name.view()}));
+            FileMapping    view;
+            FileDescriptor file;
+            SC_TEST_EXPECT(view.map(file).isError(FileError::InvalidHandle));
+            SC_TEST_EXPECT(file.open(path.view(), FileOpen::WriteRead));
+            SC_TEST_EXPECT(view.map(file).isError(FileError::InvalidState));
+            SC_TEST_EXPECT(file.truncate(4097));
+            SC_TEST_EXPECT(file.close());
+            SC_TEST_EXPECT(file.open(path.view(), FileOpen::Read));
+            SC_TEST_EXPECT(view.map(file).isError(FileError::MappingFailed));
+            SC_TEST_EXPECT(not view.isMapped());
+            SC_TEST_EXPECT(file.close());
+            SC_TEST_EXPECT(file.open(path.view(), FileOpen::ReadWrite));
+            SC_TEST_EXPECT(view.map(file));
+            SC_TEST_EXPECT(view.map(file).isError(FileError::InvalidState));
+            SC_TEST_EXPECT(view.bytes().sizeInBytes() == 4097);
+            {
+                FileMapping other;
+                SC_TEST_EXPECT(other.map(file));
+                SC_TEST_EXPECT(file.close());
+                if (view.isMapped() and other.isMapped())
+                {
+                    view.bytes()[0]     = 'a';
+                    other.bytes()[4096] = 'z';
+                    SC_TEST_EXPECT(other.bytes()[0] == 'a');
+                    SC_TEST_EXPECT(view.bytes()[4096] == 'z');
+                }
+            }
+            SC_TEST_EXPECT(view.unmap());
+            SC_TEST_EXPECT(view.bytes().empty());
+            SC_TEST_EXPECT(view.unmap());
+            SC_TEST_EXPECT(file.open(path.view(), FileOpen::ReadWrite));
+            SC_TEST_EXPECT(view.map(file));
+            if (view.isMapped())
+                SC_TEST_EXPECT(view.bytes()[4096] == 'z');
+            SC_TEST_EXPECT(view.unmap());
+            SC_TEST_EXPECT(file.close());
+            SC_TEST_EXPECT(fs.removeFile(name.view()));
+        }
         if (test_section("open"))
         {
             testOpen();

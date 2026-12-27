@@ -43,6 +43,8 @@ inline bool appendFileError(ResultErrorFormatter& formatter, FileError error)
     case FileError::WouldBlock: formatter.append("File operation would block"); break;
     case FileError::TimedOut: formatter.append("File operation timed out"); break;
     case FileError::OperationCancelled: formatter.append("File operation was cancelled"); break;
+    case FileError::MappingFailed: formatter.append("Failed to map file"); break;
+    case FileError::UnmappingFailed: formatter.append("Failed to unmap file"); break;
     case FileError::PipeDisconnected: formatter.append("Pipe is disconnected"); break;
     default: return false;
     }
@@ -92,6 +94,8 @@ inline bool appendFileErrorDetail(ResultErrorFormatter& formatter, FileErrorDeta
     case FileErrorDetail::AcceptNamedPipeConnection: formatter.append("accept named pipe connection"); break;
     case FileErrorDetail::WaitNamedPipeClient: formatter.append("wait for named pipe server"); break;
     case FileErrorDetail::ConnectNamedPipeClient: formatter.append("connect named pipe client"); break;
+    case FileErrorDetail::MapFile: formatter.append("map file"); break;
+    case FileErrorDetail::UnmapFile: formatter.append("unmap file"); break;
     case FileErrorDetail::DuplicateNamedPipeConnection: formatter.append("duplicate named pipe connection"); break;
     default: return false;
     }

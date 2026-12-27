@@ -43,6 +43,8 @@ enum class FileError : uint32_t
     TimedOut,
     OperationCancelled,
     PipeDisconnected,
+    MappingFailed,
+    UnmappingFailed,
 };
 
 /// @brief Stable logical operation or native backend stage retained for a File failure.
@@ -88,6 +90,8 @@ enum class FileErrorDetail : uint16_t
     WaitNamedPipeClient,
     ConnectNamedPipeClient,
     DuplicateNamedPipeConnection,
+    MapFile,
+    UnmapFile,
 };
 
 /// @brief Kind of scalar diagnostic context stored in ResultFile.

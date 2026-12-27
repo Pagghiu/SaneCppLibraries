@@ -55,3 +55,4 @@ Do not turn `File` into a recursive filesystem library, a subprocess library, an
 
 - [FILE-0001 - Represent named pipes as File pipe descriptors](file-0001-represent-named-pipes-as-file-pipe-descriptors.md)
 - [FILE-0002 - Use structured File result errors](file-0002-use-structured-result-errors.md)
+- [FILE-0003 - Own shared file views separately from descriptors](file-0003-own-shared-file-views.md)

@@ -82,6 +82,17 @@ SC::FileDescriptor::syncData focuses on file data where the platform distinguish
 durability primitive, not a transaction: applications still need their own ordering and recovery protocol when replacing
 structured state safely.
 
+# Shared file mappings
+
+Open a nonempty file for reading and writing and call `SC::FileMapping::map` with its descriptor.
+For a new file, set the length with `FileDescriptor::truncate` first. The descriptor can close once
+mapping succeeds. Each process can independently map the same local file.
+
+`bytes()` borrows the entire writable view. Coordinate readers and writers, for example by
+passing ownership through a pipe. Keep the file size fixed until every view is unmapped.
+Call `unmap()` to check for errors or let the destructor release the view. All borrowed spans
+expire when the view is released. Unmapping does not guarantee durable storage.
+
 # Pipes: descriptors for process communication
 
 SC::PipeDescriptor groups a read endpoint and a write endpoint. SC::PipeDescriptor::createPipe creates an anonymous pipe,

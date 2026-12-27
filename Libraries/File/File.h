@@ -290,6 +290,26 @@ struct SC_FILE_EXPORT FileDescriptor : public UniqueHandle<detail::FileDescripto
     struct Internal;
 };
 
+/// @brief Owns a shared read/write view of a nonempty file. The descriptor may close after map.
+/// @details Callers must synchronize access and keep the file size fixed while any view exists.
+struct SC_FILE_EXPORT FileMapping
+{
+    FileMapping()                              = default;
+    FileMapping(const FileMapping&)            = delete;
+    FileMapping& operator=(const FileMapping&) = delete;
+    ~FileMapping() { (void)unmap(); }
+
+    ResultFile map(const FileDescriptor& file);
+    ResultFile unmap();
+
+    bool isMapped() const { return not mapped.empty(); }
+    /// @brief Borrowed bytes valid until unmap or destruction.
+    Span<char> bytes() const { return mapped; }
+
+  private:
+    Span<char> mapped;
+};
+
 struct SC_FILE_EXPORT PipeOptions
 {
     bool readInheritable  = false; ///< Set to true to make the read side of the pipe visible to child processes

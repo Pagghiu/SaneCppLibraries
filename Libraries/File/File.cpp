@@ -509,8 +509,9 @@ SC::ResultFile SC::FileDescriptor::open(StringSpan filePath, FileOpen mode)
 
 #else
 //! [UniqueHandleDefinitionSnippet]
-#include <errno.h>      // errno
-#include <fcntl.h>      // fcntl
+#include <errno.h> // errno
+#include <fcntl.h> // fcntl
+#include <sys/mman.h>
 #include <sys/socket.h> // socket/connect/accept
 #include <sys/stat.h>   // fstat
 #include <sys/un.h>     // sockaddr_un
@@ -1882,3 +1883,49 @@ SC::ResultFile SC::NamedPipeClient::connect(StringSpan pipeName, PipeDescriptor&
 }
 
 #endif
+
+SC::ResultFile SC::FileMapping::map(const FileDescriptor& file)
+{
+    if (isMapped())
+        return {FileError::InvalidState, FileErrorDetail::MapFile};
+    FileDescriptor::Handle fd;
+    if (not file.get(fd, false))
+        return {FileError::InvalidHandle, FileErrorDetail::MapFile};
+    size_t length = 0;
+    SC_TRY(file.sizeInBytes(length));
+    if (length == 0)
+        return {FileError::InvalidState, FileErrorDetail::MapFile};
+#if SC_PLATFORM_WINDOWS
+    HANDLE mapping = ::CreateFileMappingW(fd, nullptr, PAGE_READWRITE, 0, 0, nullptr);
+    if (not mapping)
+        return ResultFile::withNativeError(FileError::MappingFailed, FileErrorDetail::MapFile, ::GetLastError());
+    void*       address = ::MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, length);
+    const DWORD error   = address ? ERROR_SUCCESS : ::GetLastError();
+    ::CloseHandle(mapping); // The view holds its own reference to the mapping.
+    if (not address)
+        return ResultFile::withNativeError(FileError::MappingFailed, FileErrorDetail::MapFile, error);
+#else
+    void* address = ::mmap(nullptr, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (address == MAP_FAILED)
+        return ResultFile::withNativeError(FileError::MappingFailed, FileErrorDetail::MapFile,
+                                           static_cast<uint32_t>(errno));
+#endif
+    mapped = {static_cast<char*>(address), length};
+    return ResultFile(true);
+}
+
+SC::ResultFile SC::FileMapping::unmap()
+{
+    if (not isMapped())
+        return ResultFile(true);
+#if SC_PLATFORM_WINDOWS
+    if (not ::UnmapViewOfFile(mapped.data()))
+        return ResultFile::withNativeError(FileError::UnmappingFailed, FileErrorDetail::UnmapFile, ::GetLastError());
+#else
+    if (::munmap(mapped.data(), mapped.sizeInBytes()) != 0)
+        return ResultFile::withNativeError(FileError::UnmappingFailed, FileErrorDetail::UnmapFile,
+                                           static_cast<uint32_t>(errno));
+#endif
+    mapped = {};
+    return ResultFile(true);
+}
