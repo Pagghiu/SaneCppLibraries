@@ -57,6 +57,8 @@ struct SC::AsyncRequestStreamsTest : public SC::TestCase
 
         for (int i = 0; i < numTestsToRun; ++i)
         {
+            if (test_section("cancel and reuse a borrowed write"))
+                cancelWrite();
             ZLibAPI zlib;
             if (not zlib.load())
             {
@@ -162,6 +164,7 @@ struct SC::AsyncRequestStreamsTest : public SC::TestCase
 
     void fileToFile();
     void failedReadWithoutAssignedBuffer();
+    void cancelWrite();
     void adapterPreconditions();
     void zlibAdapterPreconditions();
 
@@ -225,6 +228,37 @@ void SC::AsyncRequestStreamsTest::failedReadWithoutAssignedBuffer()
     SC_TEST_EXPECT(context.errors == 1);
     SC_TEST_EXPECT(context.identityMatches);
     SC_TEST_EXPECT(pool.getBuffer(AsyncBufferView::ID(0)) != nullptr);
+}
+
+void SC::AsyncRequestStreamsTest::cancelWrite()
+{
+    AsyncEventLoop loop;
+    SC_TEST_EXPECT(loop.create(options));
+    PipeDescriptor pipe;
+    PipeOptions    config;
+    config.blocking = false;
+    SC_TEST_EXPECT(pipe.createPipe(config));
+    SC_TEST_EXPECT(loop.associateExternallyCreatedFileDescriptor(pipe.writePipe));
+    AsyncBufferView  storage[1];
+    AsyncBuffersPool pool;
+    pool.setBuffers(storage);
+    AsyncWritableStream::Request requests[2];
+    WritableFileStream           stream;
+    stream.setWriteQueue(requests);
+    unsigned completions = 0;
+    for (unsigned attempt = 0; attempt < 2; ++attempt)
+    {
+        SC_TEST_EXPECT(stream.init(pool, loop, pipe.writePipe));
+        SC_TEST_EXPECT(stream.write(AsyncBufferView("payload"), [&](AsyncBufferView::ID) { ++completions; }));
+        if (attempt == 0)
+            stream.destroy();
+        else
+            stream.end();
+        SC_TEST_EXPECT(loop.run());
+        SC_TEST_EXPECT(completions == attempt);
+        SC_TEST_EXPECT(storage[0].getType() == AsyncBufferView::Type::Empty);
+    }
+    SC_TEST_EXPECT(loop.close());
 }
 
 void SC::AsyncRequestStreamsTest::adapterPreconditions()

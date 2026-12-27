@@ -169,14 +169,14 @@ struct AsyncRequestWritableStream : public AsyncWritableStream
     {
         if (eventLoop == nullptr)
             return Result::Error(AsyncStreamsResultCategory, AsyncStreamsError::AsyncEventLoopMissing);
-        bufferID = newBufferID;
         SC_ASYNC_STREAMS_ASSERT_RELEASE(not callback.isValid());
-        callback = move(cb);
-        SC_TRY(this->getBuffersPool().getReadableData(bufferID, request.buffer));
+        SC_TRY(this->getBuffersPool().getReadableData(newBufferID, request.buffer));
         request.callback.template bind<Self, &Self::afterWrite>(*this);
         const Result res = request.start(*eventLoop);
         if (res)
         {
+            bufferID = newBufferID;
+            callback = move(cb);
             this->getBuffersPool().refBuffer(bufferID);
         }
         return res;
@@ -209,6 +209,13 @@ struct AsyncRequestWritableStream : public AsyncWritableStream
 
     void finalizeWritableDestruction()
     {
+        // Cancellation bypasses afterWrite. Release the active view before eventClose allows reuse.
+        if (bufferID.isValid())
+        {
+            this->getBuffersPool().unrefBuffer(bufferID);
+            bufferID = {};
+            callback = {};
+        }
         if (autoCloseDescriptor)
         {
             SC_ASYNC_STREAMS_ASSERT_RELEASE(request.closeHandle());
