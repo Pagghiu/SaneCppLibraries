@@ -221,7 +221,7 @@ struct SC_PROCESS_EXPORT Process
     template <typename Out = StdOut, typename In = StdIn, typename Err = StdErr>
     ResultProcess launch(Span<const StringSpan> cmd, Out&& stdOut = Out(), In&& stdIn = In(), Err&& stdErr = Err())
     {
-        SC_TRY(formatArguments(cmd));
+        SC_TRY(prepareLaunch(cmd));
         GrowableBuffer<typename TypeTraits::RemoveReference<Out>::type> gbOut = {stdOut};
         GrowableBuffer<typename TypeTraits::RemoveReference<In>::type>  gbIn  = {stdIn};
         GrowableBuffer<typename TypeTraits::RemoveReference<Err>::type> gbErr = {stdErr};
@@ -284,6 +284,7 @@ struct SC_PROCESS_EXPORT Process
 
     ResultProcess launchWithStreams(const StdOut& stdOutput, const StdIn& stdInput, const StdErr& stdError);
 
+    ResultProcess prepareLaunch(Span<const StringSpan> cmd);
     ResultProcess formatArguments(Span<const StringSpan> cmd);
 
     StringPath currentDirectory;

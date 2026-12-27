@@ -101,6 +101,40 @@ struct SC::ProcessTest : public SC::TestCase
             SC_TEST_EXPECT(sigismember(&parentMask, SIGUSR1) == 1);
         }
 #endif
+        if (test_section("reuse after wait and failed preparation"))
+        {
+            native_char_t    storage[64];
+            Process          child({storage}, environmentArena.toSpan());
+            SmallString<255> first  = StringEncoding::Ascii;
+            SmallString<255> second = StringEncoding::Ascii;
+            SmallString<255> third  = StringEncoding::Ascii;
+#if SC_PLATFORM_WINDOWS
+            const StringSpan one[]      = {"cmd.exe", "/D", "/C", "echo", "%SC_REUSE%"};
+            const StringSpan two[]      = {"cmd.exe", "/D", "/C", "echo", "second value"};
+            const StringView firstLine  = "first\r\n";
+            const StringView secondLine = "\"second value\"\r\n";
+#else
+            const StringSpan one[]      = {"/bin/sh", "-c", "echo $SC_REUSE"};
+            const StringSpan two[]      = {"/bin/echo", "second value"};
+            const StringView firstLine  = "first\n";
+            const StringView secondLine = "second value\n";
+#endif
+            SC_TEST_EXPECT(child.setEnvironment("SC_REUSE", "first"));
+            SC_TEST_EXPECT(child.launch(one, first));
+            SC_TEST_EXPECT(child.launch(two).isError(ProcessError::ChildNotWaited));
+            SC_TEST_EXPECT(child.waitForExitSync());
+            SC_TEST_EXPECT(first.view() == firstLine);
+            SC_TEST_EXPECT(child.exec(two, second));
+            SC_TEST_EXPECT(second.view() == secondLine);
+            SC_TEST_EXPECT(
+                not child.launch({"tool", "01234567890123456789012345678901234567890123456789012345678901234"}));
+            SC_TEST_EXPECT(not child.launch({"sc-nonexistent-reuse-executable"}, Process::StdOut::Ignore()));
+            ProcessChain chain;
+            SC_TEST_EXPECT(chain.pipe(child, one));
+            SC_TEST_EXPECT(child.launch(two).isError(ProcessError::ProcessAlreadyInChain));
+            SC_TEST_EXPECT(chain.exec(third));
+            SC_TEST_EXPECT(third.view() == firstLine);
+        }
         if (test_section("Process error"))
         {
             processError();

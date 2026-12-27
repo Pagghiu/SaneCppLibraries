@@ -67,6 +67,7 @@ inline ResultErrorFormat formatProcessErrorWithDetails(ProcessError error, Proce
     case ProcessError::PathCapacityExceeded: formatter.append("Process path capacity exceeded"); break;
     case ProcessError::PathMustBeAbsolute: formatter.append("Process path must be absolute"); break;
     case ProcessError::InvalidPath: formatter.append("Process path is invalid"); break;
+    case ProcessError::ChildNotWaited: formatter.append("Wait for the previous child before relaunching"); break;
     case ProcessError::PathResolutionFailed: formatter.append("Failed to resolve process path"); break;
     default: return ResultErrorFormatter::failure(ResultErrorFormatStatus::UnknownError, output);
     }

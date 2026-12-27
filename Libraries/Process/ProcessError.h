@@ -27,6 +27,7 @@ enum class ProcessError : uint32_t
     PathMustBeAbsolute,
     InvalidPath,
     PathResolutionFailed,
+    ChildNotWaited,
 };
 
 /// @brief Stable diagnostic stages for Process failures.

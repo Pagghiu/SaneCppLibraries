@@ -109,10 +109,13 @@ struct SC::Process::Internal
 SC::ResultProcess SC::Process::waitForExitSync()
 {
     HANDLE hProcess = handle;
-    WaitForSingleObject(handle, INFINITE);
+    if (handle == ProcessDescriptor::Invalid or WaitForSingleObject(handle, INFINITE) != WAIT_OBJECT_0)
+        return ResultProcess(ProcessError::WaitFailed);
     DWORD processStatus;
     if (GetExitCodeProcess(hProcess, &processStatus))
     {
+        ::CloseHandle(hProcess);
+        handle            = ProcessDescriptor::Invalid;
         exitStatus.status = static_cast<int32_t>(processStatus);
         return ResultProcess(true);
     }
@@ -228,8 +231,11 @@ SC::ResultProcess SC::Process::launchImplementation()
 
     const wchar_t* const* environmentArray = nullptr;
 
-    StringsArena arena = {environment, environmentNumber, environmentByteOffset,
-                          Result::Error(ProcessResultCategory, ProcessError::EnvironmentCapacityExceeded)};
+    // Append inherited entries in the unused tail without making them permanent overrides.
+    auto         launchEnvironment = environment;
+    size_t       launchCount       = environmentNumber;
+    StringsArena arena             = {launchEnvironment, launchCount, environmentByteOffset,
+                                      Result::Error(ProcessResultCategory, ProcessError::EnvironmentCapacityExceeded)};
 
     ProcessEnvironment parentEnv;
     SC_TRY(environmentTable.writeTo(environmentArray, inheritEnv, arena, parentEnv));
@@ -245,7 +251,7 @@ SC::ResultProcess SC::Process::launchImplementation()
         SC_TRY(arena.appendAsSingleString({"\0"}));
 
         // const_cast is required by CreateProcessW signature unfortunately
-        wideEnv = const_cast<LPWSTR>(environment.view().getNullTerminatedNative());
+        wideEnv = const_cast<LPWSTR>(launchEnvironment.view().getNullTerminatedNative());
     }
     PROCESS_INFORMATION processInfo;
     ZeroMemory(&processInfo, sizeof(PROCESS_INFORMATION));

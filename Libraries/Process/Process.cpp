@@ -59,11 +59,30 @@ SC::ResultProcess SC::ProcessChain::internalLaunch(const Process::StdOut& stdOut
     return ResultProcess(true);
 }
 
+SC::ResultProcess SC::Process::prepareLaunch(Span<const StringSpan> cmd)
+{
+    if (parent != nullptr)
+        return ResultProcess(ProcessError::ProcessAlreadyInChain);
+    if (handle != ProcessDescriptor::Invalid)
+        return ResultProcess(ProcessError::ChildNotWaited);
+    if (cmd.empty())
+        return ResultProcess(ProcessError::InvalidPath);
+
+    // A failed launch may have already taken ownership of redirected streams.
+    SC_TRY(stdInFd.close());
+    SC_TRY(stdOutFd.close());
+    SC_TRY(stdErrFd.close());
+    command.length = 0;
+#if !SC_PLATFORM_WINDOWS
+    commandArgumentsNumber = 0;
+#endif
+    return formatArguments(cmd);
+}
+
 SC::ResultProcess SC::ProcessChain::pipe(Process& process, const Span<const StringSpan> cmd)
 {
     // TODO: Expose options to decide if to pipe also stderr
-    if (process.parent != nullptr)
-        return ResultProcess(ProcessError::ProcessAlreadyInChain);
+    SC_TRY(process.prepareLaunch(cmd));
 
     if (not processes.isEmpty())
     {
@@ -75,7 +94,6 @@ SC::ResultProcess SC::ProcessChain::pipe(Process& process, const Span<const Stri
         SC_TRY(processes.back->stdOutFd.assign(move(chainPipe.writePipe)));
         SC_TRY(process.stdInFd.assign(move(chainPipe.readPipe)));
     }
-    SC_TRY(process.formatArguments(Span<const StringSpan>(cmd)));
     process.parent = this;
     processes.queueBack(process);
     return ResultProcess(true);

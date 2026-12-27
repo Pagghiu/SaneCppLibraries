@@ -73,3 +73,4 @@ Inferred anti-inspirations: shell command concatenation, implicit environment al
 - [PROCESS-0002 - Model Process I/O and chains as explicit File/Pipe handoffs](process-0002-model-process-io-and-chains-as-explicit-file-pipe-handoffs.md)
 - [PROCESS-0003 - Keep ProcessFork as a caveated snapshot primitive](process-0003-keep-processfork-as-a-caveated-snapshot-primitive.md)
 - [PROCESS-0004 - Separate portable Process errors from backend details](process-0004-separate-portable-process-errors-from-backend-details.md)
+- [PROCESS-0006 - Reuse Process after a synchronous wait](process-0006-reuse-after-synchronous-wait.md)

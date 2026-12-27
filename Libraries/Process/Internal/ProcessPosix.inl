@@ -56,7 +56,14 @@ struct SC::Process::Internal
     }
 };
 
-SC::ResultProcess SC::Process::waitForExitSync() { return Internal::waitForPid(processID.pid, exitStatus.status); }
+SC::ResultProcess SC::Process::waitForExitSync()
+{
+    if (handle == ProcessDescriptor::Invalid)
+        return ResultProcess(ProcessError::WaitFailed);
+    SC_TRY(Internal::waitForPid(processID.pid, exitStatus.status));
+    handle = ProcessDescriptor::Invalid;
+    return ResultProcess(true);
+}
 
 SC::ResultProcess SC::Process::launchImplementation()
 {

@@ -49,6 +49,13 @@ and any descriptors used for redirection. Configure it, call `exec` for the simp
 later `waitForExitSync` when work must happen between those operations. SC::Result reports launch, pipe, and wait errors;
 after a successful wait, SC::Process::getExitStatus returns the child's own status code.
 
+After a successful `exec` or `waitForExitSync`, you can reuse the same SC::Process. Each launch
+starts with fresh arguments and redirections, including retries after argument formatting fails.
+The working directory, environment overrides, options and storage persist. A synchronous wait
+invalidates the native handle. Launching again before waiting returns `ProcessError::ChildNotWaited`.
+For a pipeline, wait for the whole chain before reusing a member.
+
+Use a separate SC::Process for each asynchronously reaped child.
 When an `AsyncProcessExit` request observes a launched child, its successful callback performs the POSIX wait and
 reap. Do not call `waitForExitSync` afterward. If the async request fails to start or is stopped before completion,
 the caller must still wait for the child. The process exit code from an async wait comes from the callback result;
