@@ -420,7 +420,8 @@ struct SC::AsyncEventLoop::Internal::KernelEventsIoURing
         SC_TRY(getNewSubmission(eventLoop, submission));
         struct sockaddr* sockAddr     = &async.acceptData->sockAddrHandle.reinterpret_as<struct sockaddr>();
         async.acceptData->sockAddrLen = sizeof(struct sockaddr);
-        AsyncLinuxIOUring::prepAccept(submission, async.handle, sockAddr, &async.acceptData->sockAddrLen, SOCK_CLOEXEC);
+        AsyncLinuxIOUring::prepAccept(submission, async.handle, sockAddr, &async.acceptData->sockAddrLen,
+                                      SOCK_CLOEXEC | SOCK_NONBLOCK);
         setRequestData(submission, async);
         return Result(true);
     }

@@ -6,6 +6,9 @@
 #include "Libraries/Socket/Socket.h"
 #include "Libraries/Strings/StringBuilder.h"
 #include <stdio.h>
+#if !SC_PLATFORM_WINDOWS
+#include <fcntl.h>
+#endif
 
 void SC::AsyncTest::createTCPSocketPair(AsyncEventLoop& eventLoop, SocketDescriptor& client,
                                         SocketDescriptor& serverSideClient)
@@ -77,6 +80,20 @@ void SC::AsyncTest::socketTCPAccept()
     SC_TEST_EXPECT(eventLoop.runOnce()); // second connect
     SC_TEST_EXPECT(context.acceptedClient[0].isValid());
     SC_TEST_EXPECT(context.acceptedClient[1].isValid());
+#if !SC_PLATFORM_WINDOWS
+    for (auto& accepted : context.acceptedClient)
+    {
+        if (not accepted.isValid())
+            continue;
+        SocketDescriptor::Handle handle;
+        SC_TEST_EXPECT(accepted.get(handle, Result(false)));
+        const int flags = ::fcntl(handle, F_GETFL);
+        SC_TEST_EXPECT(flags >= 0 and (flags & O_NONBLOCK) != 0);
+        bool inheritable = true;
+        SC_TEST_EXPECT(accepted.isInheritable(inheritable));
+        SC_TEST_EXPECT(not inheritable);
+    }
+#endif
     SC_TEST_EXPECT(client1.close());
     SC_TEST_EXPECT(client2.close());
     SC_TEST_EXPECT(context.acceptedClient[0].close());

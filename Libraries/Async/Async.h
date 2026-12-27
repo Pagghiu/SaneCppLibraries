@@ -596,7 +596,7 @@ struct SC_ASYNC_EXPORT AsyncSocketAcceptBase : public AsyncRequest
 } // namespace detail
 
 /// @brief Starts a socket accept operation, obtaining a new socket from a listening socket. @n
-/// The callback is called with a new socket connected to the given listening endpoint will be returned. @n
+/// The callback receives the connected socket. On POSIX it is non-blocking and close-on-exec. @n
 /// @ref library_socket library can be used to create a Socket but the socket should be created with
 /// SC::SocketFlags::NonBlocking and associated to the event loop with
 /// SC::AsyncEventLoop::associateExternallyCreatedSocket. @n

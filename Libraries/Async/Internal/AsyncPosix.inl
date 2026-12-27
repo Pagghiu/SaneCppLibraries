@@ -584,7 +584,11 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
         SC_TRY(serverSocket.assign(async.handle));
         auto detach = MakeDeferred([&] { serverSocket.detach(); });
         result.completionData.acceptedClient.detach();
-        return SocketServer(serverSocket).accept(async.addressFamily, result.completionData.acceptedClient);
+        auto& client = result.completionData.acceptedClient;
+        SC_TRY(SocketServer(serverSocket).accept(async.addressFamily, client));
+        // accept() need not inherit O_NONBLOCK. A blocking send stalls every other request.
+        SC_TRY(client.setBlocking(false));
+        return client.setInheritable(false);
     }
 
     //-------------------------------------------------------------------------------------------------------
