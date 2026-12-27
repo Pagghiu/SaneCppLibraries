@@ -29,7 +29,9 @@ namespace TestingWindowsDetail
 #include <sys/stat.h>
 #include <unistd.h>
 #if SC_PLATFORM_APPLE
+#if __has_include(<CoreFoundation/CoreFoundation.h>)
 #include <CoreFoundation/CoreFoundation.h>
+#endif
 #include <mach-o/dyld.h>
 #elif SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
 #if !SC_PLATFORM_OPENBSD
@@ -514,6 +516,7 @@ static StringSpan getApplicationRootDirectory(StringPath& applicationRootDirecto
     (void)applicationRootDirectory.resize(lastSeparator);
     return applicationRootDirectory.view();
 #elif SC_PLATFORM_APPLE
+#if __has_include(<CoreFoundation/CoreFoundation.h>)
     CFBundleRef mainBundle = CFBundleGetMainBundle();
     if (mainBundle != nullptr)
     {
@@ -530,6 +533,7 @@ static StringSpan getApplicationRootDirectory(StringPath& applicationRootDirecto
             CFRelease(bundleURL);
         }
     }
+#endif
     StringSpan executablePath = getExecutablePath(applicationRootDirectory);
     if (!executablePath.isEmpty())
     {
