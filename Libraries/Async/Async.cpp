@@ -2064,8 +2064,13 @@ struct SC::AsyncEventLoop::Internal::ActivateAsyncPhase
         AsyncTaskSequence* asyncTask = async.getTask();
         if (asyncTask)
         {
-            AsyncEventLoop* loop     = &eventLoop;
-            asyncTask->task.function = [&async, loop] { executeThreadPoolOperation(*loop, async); };
+            asyncTask->task.function = [&async, loop = &eventLoop]
+            {
+                AsyncTaskSequence& task = *async.getTask();
+                task.returnCode         = KernelEvents::executeOperation(async, task.completion.construct(async));
+                loop->internal.manualThreadPoolCompletions.push(async);
+                SC_ASYNC_ASSERT_RELEASE(loop->wakeUpFromExternalThread());
+            };
             return asyncTask->threadPool->queueTask(asyncTask->task);
         }
 
@@ -2075,15 +2080,6 @@ struct SC::AsyncEventLoop::Internal::ActivateAsyncPhase
             eventLoop.internal.scheduleManualCompletion(async);
         }
         return Result(true);
-    }
-
-    template <typename T>
-    static void executeThreadPoolOperation(AsyncEventLoop& eventLoop, T& async)
-    {
-        AsyncTaskSequence& task = *async.getTask();
-        task.returnCode         = KernelEvents::executeOperation(async, task.completion.construct(async));
-        eventLoop.internal.manualThreadPoolCompletions.push(async);
-        SC_ASYNC_ASSERT_RELEASE(eventLoop.wakeUpFromExternalThread());
     }
 };
 

@@ -391,11 +391,8 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
     static constexpr short SOCKET_INPUT_EVENTS_MASK  = EVFILT_READ;
     static constexpr short SOCKET_OUTPUT_EVENTS_MASK = EVFILT_WRITE;
 
-#if SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
+    // waitpid retrieves the status. The watcher only needs notification of exit.
     static constexpr unsigned int PROCESS_EXIT_FLAGS = NOTE_EXIT;
-#else
-    static constexpr unsigned int PROCESS_EXIT_FLAGS = NOTE_EXIT | NOTE_EXITSTATUS;
-#endif
 
     Result setEventWatcher(AsyncEventLoop& eventLoop, AsyncRequest& async, int fileDescriptor, short filter,
                            unsigned int options = 0, unsigned int flags = EV_ADD)
@@ -761,7 +758,12 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
             }
             else
             {
+#if defined(__FTLC__)
+                // posixTryWrite advances to the first non-empty suffix after each partial write.
+                return writeSingle(fd, static_cast<const char*>(vec->iov_base), vec->iov_len, totalBytesWritten);
+#else
                 return ::pwritev(fd, vec, remainingVectors, offset + static_cast<off_t>(totalBytesWritten));
+#endif
             }
         }
     };
@@ -1207,7 +1209,12 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
     //-------------------------------------------------------------------------------------------------------
     struct PosixSendFile
     {
-#if SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
+#if SC_PLATFORM_NETBSD || SC_PLATFORM_OPENBSD || defined(__FTLC__)
+#define SC_ASYNC_COPY_FILE_SEND 1
+#else
+#define SC_ASYNC_COPY_FILE_SEND 0
+#endif
+#if SC_ASYNC_COPY_FILE_SEND || SC_PLATFORM_FREEBSD
         static ssize_t sendFile(int outFd, int inFd, SC::int64_t& offset, size_t count, bool& notImplemented)
         {
             notImplemented = false;
@@ -1219,8 +1226,8 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
                 errno = EINVAL;
                 return -1;
             }
-#if SC_PLATFORM_NETBSD || SC_PLATFORM_OPENBSD
-            // NetBSD and OpenBSD have no sendfile. Keep storage bounded and re-read any unsent suffix by offset.
+#if SC_ASYNC_COPY_FILE_SEND
+            // No native sendfile. Keep storage bounded and re-read any unsent suffix by offset.
             char         buffer[4096];
             const size_t toRead = count < sizeof(buffer) ? count : sizeof(buffer);
             ssize_t      bytesRead;
@@ -1306,7 +1313,8 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
         }
 #endif
 
-        static constexpr bool usesZeroCopy() { return not(SC_PLATFORM_NETBSD or SC_PLATFORM_OPENBSD); }
+        static constexpr bool usesZeroCopy() { return not SC_ASYNC_COPY_FILE_SEND; }
+#undef SC_ASYNC_COPY_FILE_SEND
     };
 
     static Result teardownAsync(AsyncFileSend*, AsyncTeardown& teardown)

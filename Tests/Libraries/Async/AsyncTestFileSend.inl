@@ -255,7 +255,11 @@ void SC::AsyncTest::fileSend(bool useThreadPool, bool pastEOF, bool cancelFirst,
         SC_TEST_EXPECT(memcmp(ctx.receiveBuffer, testContent + rangeOffset, rangeLength) == 0);
     }
 
-#if SC_PLATFORM_NETBSD || SC_PLATFORM_OPENBSD
+#if defined(__FTLC__) && SC_PLATFORM_LINUX
+    const bool nativeSplice =
+        not useThreadPool and options.apiType == AsyncEventLoop::Options::ApiType::ForceUseIoUring;
+    SC_TEST_EXPECT(eofGuard.zeroCopy == (nativeSplice and ctx.bytesSent > 0));
+#elif SC_PLATFORM_NETBSD || SC_PLATFORM_OPENBSD || defined(__FTLC__)
     SC_TEST_EXPECT(not eofGuard.zeroCopy);
 #elif SC_PLATFORM_WINDOWS
     if (useThreadPool)
