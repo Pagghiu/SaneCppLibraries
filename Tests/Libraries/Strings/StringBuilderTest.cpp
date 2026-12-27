@@ -15,6 +15,24 @@ struct SC::StringBuilderTest : public SC::TestCase
     {
         // StringBuilder::format and StringBuilder::append (with format args) are tested in StringFormatTest
         using namespace SC;
+        if (test_section("fixed UTF-8 formatting"))
+        {
+            char       bytes[8] = {};
+            StringView text;
+            SC_TEST_EXPECT(StringBuilder::formatTo(bytes, text, "{}:{:.2}", size_t(12), 1.25));
+            SC_TEST_EXPECT(text == "12:1.25" and text.bytesWithoutTerminator() == bytes);
+            SC_TEST_EXPECT(text.isNullTerminated() and bytes[7] == 0);
+            SC_TEST_EXPECT(not StringBuilder::formatTo({bytes, 7}, text, "{}:{:.2}", size_t(12), 1.25));
+            SC_TEST_EXPECT(text.isEmpty() and bytes[0] == 0);
+            SC_TEST_EXPECT(StringBuilder::formatTo({bytes, 1}, text, ""));
+            SC_TEST_EXPECT(text.isEmpty() and text.isNullTerminated());
+            SC_TEST_EXPECT(not StringBuilder::formatTo({}, text, "x"));
+            SC_TEST_EXPECT(
+                StringBuilder::formatTo(bytes, text, "{}", StringView({"\xc3\xa9", 2}, true, StringEncoding::Utf8)));
+            SC_TEST_EXPECT(text.sizeInBytes() == 2 and bytes[2] == 0 and text.getEncoding() == StringEncoding::Utf8);
+            SC_TEST_EXPECT(not StringBuilder::formatTo(bytes, text, "{", 1));
+            SC_TEST_EXPECT(text.isEmpty() and bytes[0] == 0);
+        }
         if (test_section("append"))
         {
             appendTest();

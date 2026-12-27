@@ -27,3 +27,10 @@ A change preserves this decision when `Strings` dependency metadata stays free o
 - [StringBuilder](../../Libraries/Strings/StringBuilder.h)
 - [Path](../../Libraries/Strings/Path.h)
 - [InteropSTL tests](../../Tests/InteropSTL)
+
+## Fixed UTF-8 output
+
+StringBuilder::formatTo adapts caller storage through GrowableBuffer<Span<char>> and reserves
+one byte for the terminator. The returned StringView borrows the written bytes. A failed
+format exposes an empty view. SmallString can grow beyond inline capacity and StringPath
+uses platform-native encoding, so neither provides this particular contract.

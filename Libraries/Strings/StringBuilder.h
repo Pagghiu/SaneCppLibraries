@@ -37,6 +37,27 @@ struct SC_STRINGS_EXPORT StringBuilder
     [[nodiscard]] static bool format(T& buffer, StringView fmt, Types&&... args) { return StringBuilder::create(buffer).append(fmt, forward<Types>(args)...); }
     // clang-format on
 
+    /// @brief Format UTF-8 into caller storage including a trailing null. Inputs must not overlap storage.
+    /// @details The returned view borrows storage and excludes the terminator. On failure it is empty.
+    template <typename... Types>
+    [[nodiscard]] static bool formatTo(Span<char> storage, StringView& result, StringView fmt, Types&&... args)
+    {
+        result = {};
+        if (storage.empty())
+            return false;
+        Span<char>                 available(storage.data(), storage.sizeInBytes() - 1);
+        GrowableBuffer<Span<char>> buffer(available);
+        StringBuilder              builder(buffer, StringEncoding::Utf8, Clear);
+        if (not builder.append(fmt, forward<Types>(args)...))
+        {
+            storage[0] = 0;
+            return false;
+        }
+        storage[buffer.size()] = 0;
+        result                 = StringView({storage.data(), buffer.size()}, true, StringEncoding::Utf8);
+        return true;
+    }
+
     /// @brief Formats the given StringView against args, appending to destination contents
     template <typename... Types>
     [[nodiscard]] bool append(StringView fmt, Types&&... args)
