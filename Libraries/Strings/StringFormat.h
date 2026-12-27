@@ -70,6 +70,9 @@ struct SC_STRINGS_EXPORT StringFormatOutput
 /// to snprintf. @n
 /// `{` is escaped if found near to another `{`. In other words `format("{{")` will print a single `{`.
 ///
+/// For finite floats and doubles, `{:e}` and `{:.9e}` use scientific notation with a dot radix.
+/// Precision ranges from 0 to 17 digits after the dot and defaults to 6.
+///
 /// Example:
 /// @code{.cpp}
 /// String buffer(StringEncoding::Ascii);

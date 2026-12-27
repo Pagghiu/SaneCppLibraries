@@ -120,16 +120,59 @@ bool StringFormatterFor<bool>::format(StringFormatOutput& data, const StringSpan
     return data.append(value ? "true"_a8 : "false"_a8);
 }
 
+static bool formatFloatingPoint(StringFormatOutput& data, StringSpan specifier, double value)
+{
+    const char*  text = specifier.bytesWithoutTerminator();
+    const size_t size = specifier.sizeInBytes();
+    if (size == 0 or text[size - 1] != 'e')
+        return formatSprintf(data, "f", specifier, value);
+
+    // Accept e or .Ne. Never pass the format string itself to printf.
+    int precision = 6;
+    if (size > 1)
+    {
+        if (size < 3 or text[0] != '.')
+            return false;
+        precision = 0;
+        for (size_t idx = 1; idx + 1 < size; ++idx)
+        {
+            if (text[idx] < '0' or text[idx] > '9')
+                return false;
+            precision = precision * 10 + (text[idx] - '0');
+            if (precision > 17)
+                return false;
+        }
+    }
+
+    char      buffer[64];
+    const int length = ::snprintf(buffer, sizeof(buffer), "%.*e", precision, value);
+    if (length <= 0 or static_cast<size_t>(length) >= sizeof(buffer))
+        return false;
+    const size_t lead = buffer[0] == '-' ? 2 : 1;
+    if (buffer[lead - 1] < '0' or buffer[lead - 1] > '9')
+        return false;
+    // The locale radix can be multiple bytes. Keep the requested digits and exponent.
+    size_t exponent = lead;
+    while (exponent < static_cast<size_t>(length) and buffer[exponent] != 'e')
+        ++exponent;
+    if (exponent == static_cast<size_t>(length) or exponent < lead + static_cast<size_t>(precision))
+        return false;
+    const size_t fraction = exponent - static_cast<size_t>(precision);
+    SC_TRY(data.append(StringView({buffer, lead}, false, StringEncoding::Ascii)));
+    if (precision > 0)
+        SC_TRY(data.append("."));
+    return data.append(
+        StringView({buffer + fraction, static_cast<size_t>(length) - fraction}, true, StringEncoding::Ascii));
+}
+
 bool StringFormatterFor<float>::format(StringFormatOutput& data, const StringSpan specifier, const float value)
 {
-    constexpr char formatSpecifier[] = "f";
-    return formatSprintf(data, formatSpecifier, specifier, value);
+    return formatFloatingPoint(data, specifier, static_cast<double>(value));
 }
 
 bool StringFormatterFor<double>::format(StringFormatOutput& data, const StringSpan specifier, const double value)
 {
-    constexpr char formatSpecifier[] = "f";
-    return formatSprintf(data, formatSpecifier, specifier, value);
+    return formatFloatingPoint(data, specifier, value);
 }
 
 bool StringFormatterFor<char>::format(StringFormatOutput& data, const StringSpan specifier, const char value)

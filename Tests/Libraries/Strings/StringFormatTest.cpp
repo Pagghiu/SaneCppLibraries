@@ -16,6 +16,18 @@ struct SC::StringFormatTest : public SC::TestCase
     {
         // Using StringBuilder in tests as it's just a tiny wrapper on StringFormat
         using namespace SC;
+        if (test_section("scientific notation"))
+        {
+            String buffer(StringEncoding::Ascii);
+            SC_TEST_EXPECT(StringBuilder::format(buffer, "{:.9e}f", 0.125));
+            SC_TEST_EXPECT(buffer == "1.250000000e-01f");
+            SC_TEST_EXPECT(StringBuilder::format(buffer, "{:e}", -12.5f));
+            SC_TEST_EXPECT(buffer == "-1.250000e+01");
+            SC_TEST_EXPECT(StringBuilder::format(buffer, "{:.0e}", 1.0));
+            SC_TEST_EXPECT(buffer == "1e+00");
+            SC_TEST_EXPECT(not StringBuilder::format(buffer, "{:.18e}", 1.0));
+            SC_TEST_EXPECT(not StringBuilder::format(buffer, "{:.xe}", 1.0));
+        }
         if (test_section("edge_cases"))
         {
             String buffer(StringEncoding::Ascii);
