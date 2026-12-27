@@ -1,7 +1,12 @@
 // Copyright (c) Stefano Cristiano
 // SPDX-License-Identifier: MIT
 #include "Includes/SaneCppJson.h"
+#include "Libraries/Common/PlatformMacrosInstructionSet.h"
 #include "Libraries/Testing/Testing.h"
+#if SC_PLATFORM_NETBSD && SC_PLATFORM_ARM64
+#include <fenv.h>
+#endif
+#include <string.h>
 #if defined(SC_JSON_TEST_SUITE_ROOT)
 #include "JsonTestSuite/JsonTestSuite.h"
 #endif
@@ -842,6 +847,10 @@ struct SC::JsonTest : public SC::TestCase
             SC_TEST_EXPECT(doubleDocument.asDouble("[2]", doubleValue));
             SC_TEST_EXPECT(doubleValue > 9.999e-21 and doubleValue < 1.001e-20);
 
+#if SC_PLATFORM_NETBSD && SC_PLATFORM_ARM64
+            fenv_t original;
+            SC_TEST_EXPECT(::fegetenv(&original) == 0);
+#endif
             const double    roundTripValues[] = {0.0,
                                                  -0.0,
                                                  1.0,
@@ -851,6 +860,7 @@ struct SC::JsonTest : public SC::TestCase
                                                  9007199254740991.0,
                                                  2.2250738585072014e-308,
                                                  4.9406564584124654e-324,
+                                                 -4.9406564584124654e-324,
                                                  1.7976931348623157e308};
             char            roundTripOutput[512];
             JsonWriterStack roundTripWriterStack[2];
@@ -863,8 +873,14 @@ struct SC::JsonTest : public SC::TestCase
             SC_TEST_EXPECT(roundTripWriter.written() ==
                            "[0.0,0.0,1.0e0,-1.0e0,1.0000000000000001e-1,1.2345678901234567e0,"
                            "9.007199254740991e15,"
-                           "2.2250738585072014e-308,4.9406564584124654e-324,1.7976931348623157e308]");
+                           "2.2250738585072014e-308,4.9406564584124654e-324,"
+                           "-4.9406564584124654e-324,1.7976931348623157e308]");
 
+#if SC_PLATFORM_NETBSD && SC_PLATFORM_ARM64
+            fenv_t afterWrite;
+            SC_TEST_EXPECT(::fegetenv(&afterWrite) == 0);
+            SC_TEST_EXPECT(afterWrite.__fpcr == original.__fpcr);
+#endif
             JsonToken       roundTripTokens[16];
             JsonParserStack roundTripParserStack[2];
             JsonDocument    roundTripDocument;
@@ -876,9 +892,20 @@ struct SC::JsonTest : public SC::TestCase
                 SC_TEST_EXPECT(roundTripDocument.childAt(roundTripTokens[0], index, token));
                 double parsed = 0.0;
                 SC_TEST_EXPECT(roundTripDocument.asDouble(token, parsed));
-                SC_TEST_EXPECT(parsed == roundTripValues[index]);
+                // The writer normalizes signed zero. Compare all other values by representation
+                // because a flush-to-zero comparison can hide a lost subnormal.
+                const double negativeZero = -0.0;
+                const double expected     = ::memcmp(&roundTripValues[index], &negativeZero, sizeof(double)) == 0
+                                                ? 0.0
+                                                : roundTripValues[index];
+                SC_TEST_EXPECT(::memcmp(&parsed, &expected, sizeof(parsed)) == 0);
             }
 
+#if SC_PLATFORM_NETBSD && SC_PLATFORM_ARM64
+            fenv_t afterRead;
+            SC_TEST_EXPECT(::fegetenv(&afterRead) == 0);
+            SC_TEST_EXPECT(afterRead.__fpcr == original.__fpcr);
+#endif
             union DoubleBits
             {
                 uint64_t bits;

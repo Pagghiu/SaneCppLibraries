@@ -20,6 +20,11 @@ punctuation and the exponent itself; the reader converts a bounded integer-plus-
 separators therefore do not enter either conversion. Require emitted values to compare equal after parsing through
 `JsonDocument::asDouble`.
 
+On NetBSD ARM64 a thread may start in flush-to-zero mode. A subnormal can then compare equal to zero
+before formatting, and the runtime can parse its decimal representation as zero. Use the standard
+floating-point environment during conversion on that target and restore the caller's environment on
+exit. Verify subnormal round trips by comparing their stored bytes.
+
 The reader retains 768 significant digits, enough to represent every binary64 rounding midpoint exactly. A nonzero
 tail beyond that limit adds one digit to distinguish a value above the midpoint from an exact tie.
 

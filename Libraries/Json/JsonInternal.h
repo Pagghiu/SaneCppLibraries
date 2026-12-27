@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "../Common/CompilerMinMax.h"
+#include "../Common/PlatformMacrosInstructionSet.h"
 #include "JsonReader.h"
 #include "JsonWriter.h"
 
+#if SC_PLATFORM_NETBSD && SC_PLATFORM_ARM64
+#include <fenv.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -12,6 +16,23 @@ namespace SC
 {
 namespace
 {
+
+#if SC_PLATFORM_NETBSD && SC_PLATFORM_ARM64
+// NetBSD/arm64 can start with flush-to-zero enabled. Both comparisons and libc
+// conversions then lose subnormal values. Restore the caller's environment on every exit.
+struct JsonDoubleEnvironment
+{
+    fenv_t saved;
+
+    bool active = ::fegetenv(&saved) == 0 and ::fesetenv(FE_DFL_ENV) == 0;
+
+    ~JsonDoubleEnvironment()
+    {
+        if (active)
+            ::fesetenv(&saved);
+    }
+};
+#endif
 
 constexpr uint32_t MaxU32             = ~static_cast<uint32_t>(0);
 constexpr uint64_t MaxU64             = ~static_cast<uint64_t>(0);
@@ -1453,7 +1474,12 @@ inline ResultJson parseDoubleLexeme(StringSpan text, double& value)
     }
     convertedSize += appendUnsignedDecimal(converted + convertedSize, static_cast<uint64_t>(decimalExponent));
     converted[convertedSize] = '\0';
-    value                    = ::strtod(converted, nullptr);
+#if SC_PLATFORM_NETBSD && SC_PLATFORM_ARM64
+    JsonDoubleEnvironment environment;
+    if (not environment.active)
+        return ResultJson(ResultJson::InvalidNumber);
+#endif
+    value = ::strtod(converted, nullptr);
     if (negative)
         value = -value;
     return ResultJson(true);
@@ -1605,6 +1631,11 @@ inline ResultJson writerAppendExponent(Span<char> output, size_t& used, int64_t 
 
 inline ResultJson writerAppendDouble(Span<char> output, size_t& used, double value)
 {
+#if SC_PLATFORM_NETBSD && SC_PLATFORM_ARM64
+    JsonDoubleEnvironment environment;
+    if (not environment.active)
+        return ResultJson(ResultJson::InvalidNumber, used);
+#endif
     if (value != value or value > MaxDouble or value < -MaxDouble)
         return ResultJson(ResultJson::InvalidNumber, used);
 
