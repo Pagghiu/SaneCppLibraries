@@ -286,6 +286,14 @@ The test chain expires on 2036-01-01. Never deploy this public test key.
 
 ## Capacity and recovery
 
+For an optional longer run on Linux, use
+`python3 Support/Scripts/CheckPortablePem.py Release --backend openssl --endurance`.
+Allow about six minutes. This starts the server twice on the same port, with
+50,000 fresh authenticated connections per process, split equally between
+TLS 1.2 and 1.3. Each run includes the overload and abort cases below and
+samples descriptors and RSS every 5,000 connections. A slow host may exceed
+the 155-second listener deadline. This is separate from the default CI jobs.
+
 Run from the repository root, picking one command for the target platform:
 
 ```sh
