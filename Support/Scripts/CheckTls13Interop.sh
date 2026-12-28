@@ -53,6 +53,7 @@ run_tls_section()
     echo "$SECTION: $CHECKS checks passed ($CONFIGURATION)."
 }
 run_tls_section version-bounds "Linux providers explicit protocol versions" 14
+run_tls_section private-roots "Private CA verification matrix" 504
 run_tls_section tickets "GnuTLS drains TLS13 tickets before application data" 1
 run_tls_section key-update-core "Linux TLS13 KeyUpdate preserves fragmented application data" 4
 run_tls_section key-update-async "Linux TLS13 async KeyUpdate preserves bidirectional data" 16

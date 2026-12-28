@@ -9,15 +9,15 @@ or substitutes plaintext when setup fails.
 
 | Platform | Draft provider/role | Current validation baseline |
 | --- | --- | --- |
-| Windows | Schannel TLS 1.2 and explicit 1.3 client/server; CurrentUser software-KSP RSA server key, supplied DER chain | Windows 11 ARM64 user context and Windows Server 2022 and 2025 x64 CI |
+| Windows | Schannel TLS 1.2 and explicit 1.3 client/server; existing CurrentUser software-KSP RSA key. Optional app-local OpenSSL 3 with in-memory PEM | Windows 11 ARM64 user context; Windows Server x64 CI jobs |
 | macOS | Secure Transport TLS 1.2; separate Network.framework TLS 1.3 client/server; memory-only RSA PEM or PKCS#12 server identity | Apple Silicon, macOS 27.2.1 for both transports |
 | Linux | Runtime GnuTLS or OpenSSL 3 client/server; PEM identity; TLS 1.2/1.3 as implemented | Ubuntu 24 ARM64, GnuTLS 3.8.3 and OpenSSL 3.0.13 |
 
 These are tested configurations, not evidence for every OS release, distribution,
 execution identity or provider build. Linux still requires an installed accepted
 provider. The native Windows/macOS paths do not require external TLS libraries.
-The basic server example defaults to TLS 1.2 on all platforms. Its TLS 1.3-only
-profile is available on Linux and supported Windows and macOS configurations.
+The basic server defaults to TLS 1.2. Select TLS 1.3 alone or negotiate both
+versions on one port with `--tls-version=1.2-1.3` on all three platforms.
 The Apple transport requires Clang blocks and runtime symbols. The Draft covers the tested
 macOS configuration only. It does not promise support for macOS 15.
 
@@ -25,8 +25,10 @@ On Windows, set the connection minimum to TLS 1.3 to require that version.
 The handshake stays in Schannel. SC owns record ordering and uses BCrypt for protection. This mode has
 narrower validation than the default. See [Tls](@ref library_tls) for limits and tested configurations.
 
-Schannel clients use system trust; custom PEM roots are available on the supported
-macOS/Linux paths. Certificates, hostname, expiry and native trust-policy failures
+Native clients use system trust by default. OpenSSL uses its own default paths.
+Explicit PEM roots replace default anchors. Schannel accepts up to 16 and
+disables issuer downloads without requesting online revocation checks on
+this path. Network.framework accepts one. Hostname, expiry and trust-policy failures
 remain failures even when a custom root is supplied. Applications must not disable
 verification to work around provisioning or interoperability errors.
 

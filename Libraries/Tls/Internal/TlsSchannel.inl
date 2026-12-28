@@ -553,10 +553,14 @@ Result TlsConnectionPrivate::startSchannelBorrowedServer(const TlsServerOptions&
     forceCredentialFailure = (backend->activeConnections & SchannelCredentialAcquisitionFailureTestFlag) != 0;
     backend->activeConnections &= ~SchannelCredentialAcquisitionFailureTestFlag;
 #endif
+    // Keep TLS 1.3 visible to Schannel on a mixed listener so SSPI generates
+    // the TLS 1.2 downgrade sentinel in its authenticated ServerHello.
+    const auto maximum =
+        options.maximumVersion == TlsVersion::Unknown ? options.minimumVersion : options.maximumVersion;
     SC_TRY(checkTls(not forceCredentialFailure and
                         acquireSchannelCredentials(runtime.pSchannelAcquireCredentials, runtime.schannelRuntime, true,
-                                                   options.minimumVersion, options.minimumVersion, credentialFlags,
-                                                   certificate, *credentials, expiry) == SEC_E_OK,
+                                                   options.minimumVersion, maximum, credentialFlags, certificate,
+                                                   *credentials, expiry) == SEC_E_OK,
                     TlsError::ConnectionSchannelServerCredentialAcquisitionFailed));
     native.credentialsInitialized = true;
     native.server                 = true;
@@ -571,8 +575,7 @@ Result TlsConnectionPrivate::startSchannelBorrowedServer(const TlsServerOptions&
 #if defined(SC_TLS_SCHANNEL_MESSAGES)
     if (options.minimumVersion == TlsVersion::TLS12 and options.maximumVersion == TlsVersion::TLS13)
     {
-        // Preflight both modes before accepting any bytes. Neither credential
-        // permits a different version to be negotiated after selecting a mode.
+        // Message mode accepts only TLS 1.3. Stream mode checks its result below.
         if (acquireSchannelCredentials(runtime.pSchannelAcquireCredentials, runtime.schannelRuntime, true,
                                        TlsVersion::TLS13, TlsVersion::TLS13, credentialFlags, certificate,
                                        native.alternateCredentials, expiry) != SEC_E_OK)
@@ -792,6 +795,15 @@ Result TlsConnectionPrivate::advanceSchannelHandshake(bool postHandshake, bool& 
             state = TlsConnectionState::Error;
             return updateInfo;
         }
+#if defined(SC_TLS_SCHANNEL_MESSAGES)
+        auto& native = internal.get().schannel();
+        if (native.alternateInitialized and info.negotiatedVersion != TlsVersion::TLS12)
+        {
+            native.outputSize = 0;
+            state             = TlsConnectionState::Error;
+            return Result::Error(TlsResultCategory, TlsError::ConnectionSchannelControlVersionChanged);
+        }
+#endif
         SC_TRY(verifySchannelPeer());
         if (not postHandshake)
             state = TlsConnectionState::Connected;

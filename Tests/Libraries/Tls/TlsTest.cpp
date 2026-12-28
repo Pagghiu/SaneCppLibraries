@@ -5834,6 +5834,45 @@ struct SC::TlsTest : public SC::TestCase
         }
 
 #if defined(ISC_REQ_MESSAGES) and defined(ASC_REQ_MESSAGES)
+        if (test_section("Schannel mixed server signals TLS12 downgrade", Execute::OnlyExplicit))
+        {
+            runTlsTestSection(
+                [&]
+                {
+                    TlsBackendOptions options;
+                    options.requireServer = true;
+                    TlsBackend backend;
+                    SC_TEST_EXPECT(backend.init(options));
+                    TlsConnection client;
+                    TlsConnection server;
+                    SC_TEST_EXPECT(client.init(backend));
+                    SC_TEST_EXPECT(server.init(backend));
+                    static TlsTestBorrowedIdentity fixture;
+                    SC_TEST_EXPECT(fixture.load());
+                    TlsServerOptions listener;
+                    listener.schannelBorrowedIdentity = fixture.identity;
+                    listener.maximumVersion           = TlsVersion::TLS13;
+                    SC_TEST_EXPECT(server.startServer(listener));
+                    auto caller           = localhostClient(TlsVersion::TLS12, TlsVersion::TLS12);
+                    caller.caCertificates = fixture.rootCertificatePem;
+                    SC_TEST_EXPECT(client.startClient(caller));
+                    char wire[16384];
+                    SC_TEST_EXPECT(transferEncrypted(client, server, wire));
+                    size_t produced = 0;
+                    SC_TEST_EXPECT(server.produceEncrypted(wire, produced));
+                    // Record header, ServerHello header, legacy version, 32-byte random.
+                    SC_TEST_EXPECT(produced >= 43 and wire[0] == 22 and wire[5] == 2);
+                    SC_TEST_EXPECT(memcmp(wire + 35, "DOWNGRD\x01", 8) == 0);
+                    size_t consumed = 0;
+                    SC_TEST_EXPECT(client.consumeEncrypted({wire, produced}, consumed));
+                    SC_TEST_EXPECT(consumed == produced);
+                    SC_TEST_EXPECT(completeMemoryBIOHandshake(client, server, wire));
+                    SC_TEST_EXPECT(client.getInfo().negotiatedVersion == TlsVersion::TLS12);
+                    closeMemoryConnections(client, server);
+                    SC_TEST_EXPECT(backend.close());
+                });
+        }
+
         if (test_section("Schannel TLS13 orders fragmented KeyUpdate before application writes", Execute::OnlyExplicit))
         {
             runTlsTestSection(
@@ -6579,63 +6618,84 @@ struct SC::TlsTest : public SC::TestCase
                 {
                     if (provider == TlsBackendKind::SecureTransport and version == TlsVersion::TLS13)
                         continue;
-                    const auto peer = provider == TlsBackendKind::Schannel ? TlsBackendKind::OpenSSL3 : provider;
-                    for (auto scenario : scenarios)
+                    const auto checkPeer = [&](TlsBackendKind peer)
                     {
-                        withMemoryConnections(
-                            {provider, version}, {peer, version},
-                            [&](TlsConnection& client, TlsConnection& server, TlsBackend&, TlsBackend&)
-                            {
-                                auto options           = localhostClient(version, version);
-                                options.caCertificates = {PrivateTrustRoot, sizeof(PrivateTrustRoot) - 1};
-                                if (scenario == WrongName)
-                                    options.serverName = "not-localhost.invalid";
-                                if (scenario == WrongRoot)
-                                    options.caCertificates = ApiLocalhostIdentity.pemCertificateChain;
-                                if (scenario == Malformed)
+                        for (auto scenario : scenarios)
+                        {
+                            bool exercised = false;
+                            withMemoryConnections(
+                                {provider, version}, {peer, version},
+                                [&](TlsConnection& client, TlsConnection& server, TlsBackend& clientBackend,
+                                    TlsBackend&)
                                 {
-                                    char mixed[sizeof(PrivateTrustRoot)];
-                                    memcpy(mixed, PrivateTrustRoot, sizeof(mixed));
-                                    mixed[sizeof(mixed) - 1] = '!';
-                                    options.caCertificates   = mixed;
-                                    SC_TEST_EXPECT(not client.startClient(options));
-                                }
-                                else
-                                {
-                                    auto         identity = localhostServer(version, version);
-                                    char         chain[sizeof(PrivateTrustLeaf) + sizeof(PrivateTrustExpired) +
-                                               sizeof(PrivateTrustIssuer)];
-                                    const char*  leaf  = scenario == Expired ? PrivateTrustExpired : PrivateTrustLeaf;
-                                    const size_t size  = strlen(leaf);
-                                    const size_t extra = scenario == MissingIssuer ? 0 : sizeof(PrivateTrustIssuer) - 1;
-                                    memcpy(chain, leaf, size);
-                                    memcpy(chain + size, PrivateTrustIssuer, extra);
-                                    identity.certificate.pemCertificateChain = {chain, size + extra};
-                                    SC_TEST_EXPECT(server.startServer(identity));
-                                    SC_TEST_EXPECT(client.startClient(options));
-                                    char         encrypted[16384];
-                                    const Result result = completeMemoryBIOHandshake(client, server, encrypted);
-                                    if (scenario == Accepted)
+                                    exercised              = true;
+                                    auto options           = localhostClient(version, version);
+                                    options.caCertificates = {PrivateTrustRoot, sizeof(PrivateTrustRoot) - 1};
+                                    if (scenario == WrongName)
+                                        options.serverName = "not-localhost.invalid";
+                                    if (scenario == WrongRoot)
+                                        options.caCertificates = ApiLocalhostIdentity.pemCertificateChain;
+                                    if (scenario == Malformed)
                                     {
-                                        SC_TEST_EXPECT(result);
-                                        SC_TEST_EXPECT(client.getState() == TlsConnectionState::Connected);
+                                        char mixed[sizeof(PrivateTrustRoot)];
+                                        memcpy(mixed, PrivateTrustRoot, sizeof(mixed));
+                                        mixed[sizeof(mixed) - 1] = '!';
+                                        options.caCertificates   = mixed;
+                                        SC_TEST_EXPECT(not client.startClient(options));
                                     }
                                     else
                                     {
-                                        auto expected = TlsError::ConnectionSchannelPeerCertificateNotTrusted;
-                                        if (scenario == WrongName)
-                                            expected = TlsError::ConnectionSchannelPeerCertificateNameMismatch;
-                                        if (scenario == Expired)
-                                            expected = TlsError::ConnectionSchannelPeerCertificateExpired;
-                                        SC_TEST_EXPECT(not result);
-                                        if (provider == TlsBackendKind::Schannel)
-                                            SC_TEST_EXPECT(result.isError(TlsResultCategory, expected));
-                                        SC_TEST_EXPECT(client.getState() == TlsConnectionState::Error);
+                                        auto        identity = localhostServer(version, version);
+                                        char        chain[sizeof(PrivateTrustLeaf) + sizeof(PrivateTrustExpired) +
+                                                   sizeof(PrivateTrustIssuer)];
+                                        const char* leaf = scenario == Expired ? PrivateTrustExpired : PrivateTrustLeaf;
+                                        const size_t size = strlen(leaf);
+                                        const size_t extra =
+                                            scenario == MissingIssuer ? 0 : sizeof(PrivateTrustIssuer) - 1;
+                                        memcpy(chain, leaf, size);
+                                        memcpy(chain + size, PrivateTrustIssuer, extra);
+                                        identity.certificate.pemCertificateChain = {chain, size + extra};
+                                        SC_TEST_EXPECT(server.startServer(identity));
+                                        SC_TEST_EXPECT(client.startClient(options));
+                                        char         encrypted[16384];
+                                        const Result result = completeMemoryBIOHandshake(client, server, encrypted);
+                                        if (scenario == Accepted)
+                                        {
+                                            SC_TEST_EXPECT(result);
+                                            SC_TEST_EXPECT(client.getState() == TlsConnectionState::Connected);
+                                        }
+                                        else
+                                        {
+                                            auto expected = TlsError::ConnectionSchannelPeerCertificateNotTrusted;
+                                            if (scenario == WrongName)
+                                                expected = TlsError::ConnectionSchannelPeerCertificateNameMismatch;
+                                            if (scenario == Expired)
+                                                expected = TlsError::ConnectionSchannelPeerCertificateExpired;
+                                            SC_TEST_EXPECT(not result);
+                                            SC_TEST_EXPECT(client.getState() == TlsConnectionState::Error);
+                                            if (provider == TlsBackendKind::Schannel)
+                                            {
+                                                SC_TEST_EXPECT(result.isError(TlsResultCategory, expected));
+                                                size_t count = 0;
+                                                SC_TEST_EXPECT(client.produceEncrypted(encrypted, count) and
+                                                               count == 0);
+                                                (void)client.producePlaintext(encrypted, count);
+                                                SC_TEST_EXPECT(count == 0);
+                                                SC_TEST_EXPECT(client.close());
+                                                SC_TEST_EXPECT(client.init(clientBackend));
+                                                SC_TEST_EXPECT(client.getState() == TlsConnectionState::Idle);
+                                            }
+                                        }
                                     }
-                                }
-                                closeMemoryConnections(client, server);
-                            });
-                    }
+                                    closeMemoryConnections(client, server);
+                                });
+                            SC_TEST_EXPECT(exercised);
+                        }
+                    };
+                    checkPeer(provider == TlsBackendKind::Schannel ? TlsBackendKind::OpenSSL3 : provider);
+#if SC_PLATFORM_LINUX
+                    checkPeer(provider == TlsBackendKind::OpenSSL3 ? TlsBackendKind::GnuTLS : TlsBackendKind::OpenSSL3);
+#endif
                 }
         }
 

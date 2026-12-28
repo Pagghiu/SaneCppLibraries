@@ -263,6 +263,9 @@ jobs:
     - name: Verify the TLS 1.3 example and recovery after a TLS 1.2 request
       shell: pwsh
       run: ./Support/Scripts/CheckBasicHttpsTls13.ps1 -Curl "$env:SystemRoot\System32\curl.exe"
+    - name: Verify the mixed Schannel listener and TLS 1.2 downgrade signal
+      shell: pwsh
+      run: ./Support/Scripts/CheckBasicHttpsTls13.ps1 -Mixed -Curl "$env:SystemRoot\System32\curl.exe"
 
   core-arm64:
     runs-on: windows-11-vs2026-arm

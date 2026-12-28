@@ -311,6 +311,8 @@ jobs:
           exit 0
         fi
         sh Extra/Experimental/TlsNetworkFramework/CheckNetworkTls13.sh "${{ matrix.config }}" --smoke
+        ./SC.sh build compile SCTest "${{ matrix.config }}"
+        ./SC.sh build run SCTest "${{ matrix.config }}" -- --test TlsTest --test-section "Private CA verification matrix"
         if [ "${{ matrix.config }}" = Debug ]; then
           ./SC.sh build run SCTest Debug -- --test HttpsTest --test-section "prepared HTTPS identity restart"
         fi

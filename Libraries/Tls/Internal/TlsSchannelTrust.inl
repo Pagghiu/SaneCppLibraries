@@ -53,8 +53,23 @@ Result TlsConnectionPrivate::verifySchannelPeer()
         return Result(true);
 
     // Fail closed until both chain construction and SSL server policy succeed.
-    const auto previous    = state;
-    state                  = TlsConnectionState::Error;
+    // SSPI may already have queued Finished. A failed manual check must
+    // not expose that ordinary flight to a caller draining a fatal alert.
+    auto reject = MakeDeferred(
+        [&]
+        {
+            state = TlsConnectionState::Error;
+#if defined(SC_TLS_SCHANNEL_MESSAGES)
+            if (native.messages)
+            {
+                native.clearMessages();
+                return;
+            }
+#endif
+            native.outputOffset = native.outputSize = 0;
+            native.plaintextOffset = native.plaintextSize = 0;
+        });
+
     auto&      runtime     = backend->internal.get();
     const auto unavailable = TlsError::ConnectionSchannelTrustUnavailable;
     const auto untrusted   = TlsError::ConnectionSchannelPeerCertificateNotTrusted;
@@ -115,6 +130,6 @@ Result TlsConnectionPrivate::verifySchannelPeer()
     if (status.dwError == static_cast<DWORD>(CERT_E_EXPIRED))
         return Result::Error(TlsResultCategory, TlsError::ConnectionSchannelPeerCertificateExpired);
     SC_TRY(checkTls(status.dwError == 0 and chain->TrustStatus.dwErrorStatus == CERT_TRUST_NO_ERROR, untrusted));
-    state = previous;
+    reject.disarm();
     return Result(true);
 }

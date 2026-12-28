@@ -16,12 +16,20 @@ try {
     if ($LASTEXITCODE) { throw 'BasicHttpsServer configuration failed' }
     & .\SC.bat build compile BasicHttpsServer $Configuration
     if ($LASTEXITCODE) { throw 'BasicHttpsServer compilation failed' }
+    if ($Mixed) {
+        & .\SC.bat build compile SCTest $Configuration
+        if ($LASTEXITCODE) { throw 'SCTest compilation failed' }
+    }
 
     $evidence = (New-Item -ItemType Directory -Path (
         Join-Path $repositoryRoot "_Build\Validation\BasicHttpsTls13-$Configuration-$([guid]::NewGuid())")).FullName
     Write-Host "Evidence: $evidence"
     $status = @{ Failure = $null }
     Invoke-TlsWindowsTestFixture -IncludeChain -AllowBorrowedFixture -Run {
+        if ($Mixed) {
+            & .\SC.bat build run SCTest $Configuration -- --test TlsTest --test-section 'Schannel mixed server signals TLS12 downgrade'
+            if ($LASTEXITCODE) { $status.Failure = 'Schannel mixed server downgrade signalling failed'; return }
+        }
         $serverLog = Join-Path $evidence 'server.log'
         $startInfo = New-Object System.Diagnostics.ProcessStartInfo
         $startInfo.FileName = $env:ComSpec
