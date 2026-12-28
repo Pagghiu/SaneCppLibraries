@@ -33,6 +33,7 @@ struct SC_TLS_EXPORT TlsAsyncHandshakePump
     [[nodiscard]] Result startClient(const TlsClientOptions& clientOptions);
     [[nodiscard]] Result startServer(const TlsServerOptions& serverOptions);
 
+    /// True only after the handshake flight has drained to the encrypted writable.
     [[nodiscard]] bool isConnected() const;
 
     Function<void()>       onConnected;
@@ -62,8 +63,9 @@ struct SC_TLS_EXPORT TlsAsyncHandshakePump
     [[nodiscard]] Result drainEncrypted();
     [[nodiscard]] Result writePendingOutput();
 
-    void maybeEmitConnected();
-    void fail(Result result);
+    [[nodiscard]] bool providerConnected() const;
+    void               maybeEmitConnected();
+    void               fail(Result result);
 
     void onEncryptedData(AsyncBufferView::ID bufferID);
     void onEncryptedWritableError(Result result);

@@ -170,7 +170,9 @@ Result TlsAsyncHandshakePump::startReading()
     return Result(true);
 }
 
-bool TlsAsyncHandshakePump::isConnected() const
+bool TlsAsyncHandshakePump::isConnected() const { return connectedEmitted and alertError and providerConnected(); }
+
+bool TlsAsyncHandshakePump::providerConnected() const
 {
     if (connection == nullptr)
         return false;
@@ -241,8 +243,9 @@ Result TlsAsyncHandshakePump::drainEncrypted()
         AsyncBufferView::ID outputBufferID;
         Span<char>          outputData;
         auto&               pool = writable->getBuffersPool();
-        if (not pool.requestNewBuffer(0, outputBufferID, outputData))
-            break;
+        // No write is outstanding to wake us. Exhaustion cannot be treated
+        // as a completed drain, even if the provider has reached Connected.
+        SC_TRY(pool.requestNewBuffer(0, outputBufferID, outputData));
 
         size_t       produced       = 0;
         const Result producedResult = connection->produceEncrypted(outputData, produced);
@@ -269,8 +272,8 @@ Result TlsAsyncHandshakePump::drainEncrypted()
 
 void TlsAsyncHandshakePump::maybeEmitConnected()
 {
-    if (alertError and not connectedEmitted and isConnected() and not pendingOutputBufferID.isValid() and
-        not outputInFlight)
+    if (alertError and not connectedEmitted and not drainingEncrypted and providerConnected() and
+        not pendingOutputBufferID.isValid() and not outputInFlight)
     {
         connectedEmitted = true;
         if (onConnected.isValid())
@@ -362,7 +365,7 @@ void TlsAsyncHandshakePump::onEncryptedWritableDrain()
 void TlsAsyncHandshakePump::onEncryptedReadableEnd()
 {
     inputEnded = true;
-    if (not isConnected())
+    if (not providerConnected())
     {
         fail(Result::Error(TlsResultCategory, TlsError::AsyncHandshakePumpEncryptedStreamEndedDuringHandshake));
     }

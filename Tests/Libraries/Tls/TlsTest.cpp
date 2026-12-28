@@ -7269,6 +7269,48 @@ struct SC::TlsTest : public SC::TestCase
                 });
         }
 
+        if (test_section("OpenSSL3 handshake final output needs a buffer"))
+        {
+            withMemoryConnections(
+                {TlsBackendKind::OpenSSL3}, {TlsBackendKind::OpenSSL3},
+                [&](TlsConnection& client, TlsConnection& server, TlsBackend&, TlsBackend&)
+                {
+                    TlsTestEncryptedStreams streams{false};
+                    SC_TEST_EXPECT(streams.init());
+                    TlsAsyncHandshakePump  pump;
+                    TlsHandshakePumpEvents events;
+                    pump.onConnected.bind<TlsHandshakePumpEvents, &TlsHandshakePumpEvents::onConnected>(events);
+                    pump.onError.bind<TlsHandshakePumpEvents, &TlsHandshakePumpEvents::onError>(events);
+                    SC_TEST_EXPECT(pump.init(client, streams.input, streams.output));
+                    SC_TEST_EXPECT(server.startServer(localhostServer(TlsVersion::TLS13, TlsVersion::TLS13)));
+                    SC_TEST_EXPECT(pump.startClient(localhostClient(TlsVersion::TLS13, TlsVersion::TLS13)));
+                    size_t consumed = 0;
+                    SC_TEST_EXPECT(server.consumeEncrypted(streams.output.pending(), consumed));
+                    SC_TEST_EXPECT(consumed == streams.output.pending().sizeInBytes());
+                    streams.output.markPendingDelivered();
+                    char   flight[4096];
+                    size_t produced = 0;
+                    SC_TEST_EXPECT(server.produceEncrypted(flight, produced) and produced > 0);
+
+                    // The encrypted input event holds the twelfth and last buffer.
+                    AsyncBufferView::ID reserved[11];
+                    Span<char>          bytes;
+                    for (auto& id : reserved)
+                        SC_TEST_EXPECT(streams.buffers.pool.requestNewBuffer(1, id, bytes));
+                    SC_TEST_EXPECT(streams.input.emitEncrypted({flight, produced}));
+                    for (auto id : reserved)
+                        streams.buffers.pool.unrefBuffer(id);
+                    SC_TEST_EXPECT(client.getState() == TlsConnectionState::Connected);
+                    SC_TEST_EXPECT(events.connected == 0 and not pump.isConnected());
+                    SC_TEST_EXPECT(
+                        events.errors == 1 and
+                        events.lastError.isError(AsyncStreamsResultCategory, AsyncStreamsError::NoReusableBuffer));
+                    SC_TEST_EXPECT(streams.output.pending().empty());
+                    SC_TEST_EXPECT(pump.close());
+                    closeMemoryConnections(client, server);
+                });
+        }
+
         if (test_section("OpenSSL3 async handshake pump"))
         {
             withMemoryConnections(
