@@ -1007,7 +1007,9 @@ void SC::AsyncStreamsTest::pipelineBackpressureSyncSource()
     writable.setWriteQueue(writeRequests);
     SC_TEST_EXPECT(writable.init(pool));
 
-    AsyncPipeline pipeline = {&readable, {}, {&writable}};
+    AsyncPipeline pipeline;
+    pipeline.source   = &readable;
+    pipeline.sinks[0] = &writable;
     (void)readable.eventError.addListener([this](Result res) { SC_TEST_EXPECT(res); });
     (void)writable.eventError.addListener([this](Result res) { SC_TEST_EXPECT(res); });
     (void)pipeline.eventError.addListener([this](Result res) { SC_TEST_EXPECT(res); });
@@ -1123,7 +1125,9 @@ void SC::AsyncStreamsTest::pipelineBackpressureAsyncSource()
     writable.eventLoop = &loop;
     SC_TEST_EXPECT(writable.init(pool));
 
-    AsyncPipeline pipeline = {&readable, {}, {&writable}};
+    AsyncPipeline pipeline;
+    pipeline.source   = &readable;
+    pipeline.sinks[0] = &writable;
     (void)readable.eventError.addListener([this](Result res) { SC_TEST_EXPECT(res); });
     (void)writable.eventError.addListener([this](Result res) { SC_TEST_EXPECT(res); });
     (void)pipeline.eventError.addListener([this](Result res) { SC_TEST_EXPECT(res); });
