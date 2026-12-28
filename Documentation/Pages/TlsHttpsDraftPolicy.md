@@ -1,8 +1,9 @@
-@page tls_https_draft_policy TLS And HTTPS Draft Policy
+@page tls_https_draft_policy TLS And HTTPS Support Policy
 
-The Draft provides authenticated TLS channels and HTTP/1.1 HTTPS clients and servers.
-It is an experimental API, not a commitment to browser-equivalent policy or a
-production support SLA. Runtime provider discovery never weakens verification
+**Tls is MVP** for authenticated channels on the configurations below.
+**Https remains Draft** for HTTP/1.1 clients and servers. Neither status
+implies browser-equivalent policy or a production support SLA.
+Runtime provider discovery never weakens verification
 or substitutes plaintext when setup fails.
 
 # Supported scope
@@ -20,7 +21,7 @@ ASCII DNS names from the URL. Use a DNS name even for local tests: verified
 IP literals and Unicode hostnames are outside this API. A successful start
 does not imply a verified peer or a complete response.
 
-| Platform | Draft provider/role | Current validation baseline |
+| Platform | Provider and role | Current validation baseline |
 | --- | --- | --- |
 | Windows | Schannel TLS 1.2 and explicit 1.3 client/server; existing CurrentUser software-KSP RSA key. Optional app-local OpenSSL 3 with in-memory PEM | Windows 11 ARM64 user context; Windows Server x64 CI jobs |
 | macOS | Secure Transport TLS 1.2; separate Network.framework TLS 1.3 client/server; memory-only RSA PEM or PKCS#12 server identity | Apple Silicon, macOS 27.2.1 for both transports |
@@ -31,7 +32,7 @@ execution identity or provider build. Linux still requires an installed accepted
 provider. The native Windows/macOS paths do not require external TLS libraries.
 BasicHttpsServer defaults to negotiating TLS 1.2 and 1.3 on one port,
 preferring 1.3. Use `--tls-version=1.2` or `--tls-version=1.3` to pin a version.
-The Apple transport requires Clang blocks and runtime symbols. The Draft covers the tested
+The Apple transport requires Clang blocks and runtime symbols. Support covers the tested
 macOS configuration only. It does not promise support for macOS 15.
 
 On Windows, set the connection minimum to TLS 1.3 to require that version.
@@ -60,7 +61,7 @@ server import requires memory-only support and must not fall back to persistent
 keychain import.
 
 Full-session TLS close and lossless write-half-close are different capabilities.
-The native Draft paths support terminal session close; they reject unsupported
+The native paths support terminal session close; they reject unsupported
 lossless half-close. A local close is not proof that the peer sent its closing alert.
 
 # Updates and maintenance
@@ -111,4 +112,4 @@ Ordinary non-sensitive bugs can use the normal issue process.
 - Exhaustive fault/fuzz/performance matrices and wider OS/provider support claims.
 
 Deferral never permits ignoring an actual security defect in supported behavior.
-Failing essential checks must be fixed or stop the Draft readiness decision.
+If an essential check fails, fix the failure or withdraw the affected support claim.

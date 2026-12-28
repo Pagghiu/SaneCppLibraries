@@ -57,7 +57,7 @@ Library                                                                         
 [Testing](https://pagghiu.github.io/SaneCppLibraries/library_testing.html)                                      | 🟨 Simple testing framework used by all of the other libraries            | [Download](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppTesting.h)                 
 [Threading](https://pagghiu.github.io/SaneCppLibraries/library_threading.html)                                  | 🟩 Atomic, thread, mutex, semaphore, barrier, rw-lock, condition          | [Download](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppThreading.h)               
 [Time](https://pagghiu.github.io/SaneCppLibraries/library_time.html)                                            | 🟨 Time handling (relative, absolute, high resolution)                    | [Download](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppTime.h)                    
-[Tls](https://pagghiu.github.io/SaneCppLibraries/library_tls.html)                                              | 🟥 TLS channels and asynchronous byte streams                             | [Source](Libraries/Tls)
+[Tls](https://pagghiu.github.io/SaneCppLibraries/library_tls.html)                                              | 🟨 TLS channels and asynchronous byte streams                             | [Source](Libraries/Tls)
 
 Each library is color-coded to signal its status:  
 🟥 Draft (incomplete, WIP, works on basic test cases)  

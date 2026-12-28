@@ -1,6 +1,6 @@
 @page library_tls Tls
 
-@brief 🟥 Add TLS to caller-owned asynchronous byte streams
+@brief 🟨 Add TLS to caller-owned asynchronous byte streams
 
 [TOC]
 
@@ -12,7 +12,7 @@ For example, a custom client can connect a socket, wrap its streams in TLS, veri
 then read and write its own protocol bytes. Your application still decides how messages are framed and when the
 connection should finish. Tls handles the handshake and TLS records.
 
-The API is 🟥 **Draft**. Windows and macOS use OS TLS APIs; Linux uses an installed runtime provider.
+The API is 🟨 **MVP**. Windows and macOS use OS TLS APIs; Linux uses an installed runtime provider.
 No provider headers or TLS link flags are required by consumers. Platform capabilities and limits appear later.
 
 # How it works
@@ -450,14 +450,14 @@ buffer of at least 24 bytes and a writable queue slot. Keep your transport deadl
 
 Secure Transport remains limited to TLS 1.2.
 
-The macOS Draft covers Apple Silicon on macOS 27.2.1 only.
+The macOS MVP covers Apple Silicon on macOS 27.2.1 only.
 Linux validation includes Ubuntu 24 ARM64 with GnuTLS 3.8.3 and OpenSSL 3.0.13.
-See [the Draft policy](@ref tls_https_draft_policy) for tested scope and explicitly deferred work.
+See [the support policy](@ref tls_https_draft_policy) for tested scope and explicitly deferred work.
 
 Schannel accepts one borrowed CNG identity; Secure Transport accepts one RSA PEM or PKCS#12 identity. Neither native adapter
 implements server ALPN. Explicit Secure Transport server initialization fails when the memory-only import API is
 missing; it never falls back to a persistent keychain import. The implementation also has an explicit OpenSSL 3
-compatibility path on macOS, but requiring those dylibs is outside the native-only Draft support claim.
+compatibility path on macOS, but requiring those dylibs is outside the native-only MVP support claim.
 
 `Auto` tries providers in platform preference order. If every eligible runtime provider fails to load, `init()` returns
 the preferred provider's concrete loading or capability error. It returns the generic `no usable TLS backend` error
@@ -617,7 +617,7 @@ operations, rate limiting, or broader interoperability matters more than owning 
 
 The following material is intentionally outside this getting-started guide:
 
-- [Draft support, updates and security reporting](@ref tls_https_draft_policy)
+- [Support, updates and security reporting](@ref tls_https_draft_policy)
 - `Architecture/Tls/tls-architecture.md`
 - `Architecture/Tls/tls-0001-runtime-load-providers-and-report-usable-capabilities.md`
 - `Architecture/Tls/tls-0002-keep-core-as-byte-pump-with-async-adapters.md`
