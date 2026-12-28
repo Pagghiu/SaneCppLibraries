@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from CheckPortablePem import BUILD, ROOT, FIXTURES, fixture
 
 
-def exercise(context, command, root, trusted):
+def exercise(context, command, root, *, trusted=True, short_body=False):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -34,18 +34,35 @@ def exercise(context, command, root, trusted):
                                 if not data:
                                     break
                                 request += data
-                            if trusted and request.startswith(b"GET /test HTTP/1.1\r\n"):
-                                peer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 12\r\n\r\nSC-verified!")
+                            if trusted:
+                                if not request.startswith(b"GET /test HTTP/1.1\r\n"):
+                                    raise RuntimeError("Expected HTTP/1.1 request")
+                                length = 13 if short_body else 12
+                                peer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n"
+                                             b"Content-Length: %d\r\n\r\nSC-verified!" % length)
+                                if short_body:
+                                    # Send close_notify. A reciprocal alert is not required for this check.
+                                    peer.setblocking(False)
+                                    try:
+                                        peer.unwrap().close()
+                                    except ssl.SSLWantReadError:
+                                        pass
                     except (ssl.SSLError, ConnectionResetError):
                         if trusted:
                             raise
                 code = client.wait(timeout=20)
                 log.seek(0)
                 output = log.read()
-                if trusted:
+                if b"Request timed out" in output:
+                    raise RuntimeError("Client reached its deadline")
+                if short_body:
+                    if (not code or b"HTTP status: 200" not in output or b"SC-verified!" not in output
+                            or b"HTTP response was incomplete at disconnect" not in output):
+                        raise RuntimeError("Expected failure after delivery of a short HTTP body")
+                elif trusted:
                     if code or output.count(b"SC-verified!") != 1 or b"HTTP status: 200" not in output:
                         raise RuntimeError("Missing authenticated response")
-                elif not code or request or b"HTTP status:" in output or b"Request timed out" in output:
+                elif not code or request or b"HTTP status:" in output:
                     raise RuntimeError("Untrusted request did not fail closed")
             except Exception:
                 client.wait(timeout=20)
@@ -87,11 +104,12 @@ def main():
             chain = root = Path(tmp) / "localhost.pem"
             chain.write_bytes(fixture("HttpsTestAppleCertificate"))
         context.load_cert_chain(chain, key)
-        exercise(context, command, root, True)
+        exercise(context, command, root)
+        exercise(context, command, root, short_body=True)
         unrelated = Path(tmp) / "unrelated.pem"
         unrelated.write_bytes(fixture("HttpsTestWrongHostCertificate"))
-        exercise(context, command, unrelated, False)
-    print(target, "verified response and untrusted rejection passed")
+        exercise(context, command, unrelated, trusted=False)
+    print(target, "verified response, short body and untrusted rejection passed")
 
 
 if __name__ == "__main__":
