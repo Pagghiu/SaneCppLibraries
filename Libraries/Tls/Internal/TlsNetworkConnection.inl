@@ -504,6 +504,15 @@ Result TlsNetworkConnection::startNativeConnection()
               event.type   = TlsNetworkEventType::ConnectionState;
               event.object = self->nativeConnection;
               event.state  = nativeState;
+              // Network.framework can report rejected trust as waiting, not failed.
+              // Only TLS-domain errors are terminal here; connectivity can recover.
+              constexpr int32_t tlsDomain = 3; // nw_error_domain_tls
+              if (nativeState == 1 and error != nullptr and
+                  tlsNetworkConnectionFunction<int32_t (*)(TlsNetworkObject)>(self->runtime->errorDomain)(error) ==
+                      tlsDomain)
+              {
+                  event.state = 4;
+              }
               if (nativeState == 3)
               {
                   self->copyMetadata(event);

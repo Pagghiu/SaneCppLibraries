@@ -88,6 +88,8 @@ Result TlsNetworkRuntime::init()
                         TlsNetworkError::NetworkRuntimeNetworkFrameworkMetadataSymbolsMissing);
     SC_TLS_NETWORK_LOAD(errorCode, networkLibrary, "nw_error_get_error_code",
                         TlsNetworkError::NetworkRuntimeNetworkFrameworkErrorSymbolsMissing);
+    SC_TLS_NETWORK_LOAD(errorDomain, networkLibrary, "nw_error_get_error_domain",
+                        TlsNetworkError::NetworkRuntimeNetworkFrameworkErrorSymbolsMissing);
     SC_TLS_NETWORK_LOAD(networkRetain, networkLibrary, "nw_retain",
                         TlsNetworkError::NetworkRuntimeNetworkFrameworkOwnershipSymbolsMissing);
     SC_TLS_NETWORK_LOAD(networkRelease, networkLibrary, "nw_release",
