@@ -20,6 +20,24 @@ struct HttpParserTest : public TestCase
 {
     HttpParserTest(SC::TestReport& report) : TestCase(report, "HttpParserTest")
     {
+        if (test_section("connection tokens"))
+        {
+            auto check = [&](StringView wire, bool persistent)
+            {
+                HttpParser parser;
+                for (char byte : wire.toCharSpan())
+                {
+                    Span<const char> parsed;
+                    size_t           consumed = 0;
+                    SC_TEST_EXPECT(parser.parse({&byte, 1}, consumed, parsed));
+                    SC_TEST_EXPECT(consumed == 1);
+                }
+                SC_TEST_EXPECT(parser.connectionKeepAlive == persistent);
+            };
+            check("GET / HTTP/1.1\r\nConnection: closer, disclose\r\n\r\n", true);
+            check("GET / HTTP/1.1\r\nConnection: upgrade,\tCLOSE , keep-alive\r\n\r\n", false);
+            check("GET / HTTP/1.1\r\nConnection: upgrade\r\nconnection: close\r\n\r\n", false);
+        }
         if (test_section("request GET"))
         {
             HttpParser parser;

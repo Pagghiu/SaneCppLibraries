@@ -286,10 +286,8 @@ SC::Result SC::HttpParser::parse(Span<const char> data, size_t& readBytes, Span<
                     SC_CO_RETURN(topLevelCoroutine, Result(true));
                 } while (state == State::Parsing);
             }
-            else if (matchesHeader(HeaderType::Connection) and not parsedConnection)
+            else if (matchesHeader(HeaderType::Connection))
             {
-                parsedConnection = true;
-
                 globalStart += globalLength;
                 tokenStart   = globalStart;
                 tokenLength  = 0;
@@ -750,57 +748,41 @@ bool SC::HttpParser::parseNumberValue(char currentChar)
 
 bool SC::HttpParser::parseConnectionValue(char currentChar)
 {
-    // Matches "close" to set connectionKeepAlive = false
-    // Any other value (like "keep-alive") keeps the default true
-    static constexpr char closeStr[] = "close";
-
+    static constexpr char closeToken[] = "close";
+    constexpr size_t      length       = sizeof(closeToken) - 1;
     SC_CO_BEGIN(nestedParserCoroutine);
-    // Skip leading spaces
-    while (currentChar == ' ')
+    while (currentChar == ' ' or currentChar == '\t')
     {
         tokenLength--;
         tokenStart++;
         SC_CO_RETURN(nestedParserCoroutine, true);
     }
-    // Reset matchIndex to track matching "close"
-    matchIndex = 0;
     while (true)
     {
-        if (currentChar == '\r')
+        if (currentChar == ',' or currentChar == '\r')
         {
-            tokenLength--;
-            SC_CO_RETURN(nestedParserCoroutine, true);
-            if (currentChar != '\n')
-            {
-                return false;
-            }
-            tokenLength--;
-            // Check if we matched "close" (5 characters)
-            if (matchIndex == 5)
-            {
+            if (matchIndex == length)
                 connectionKeepAlive = false;
+            matchIndex = 0;
+            if (currentChar == '\r')
+            {
+                tokenLength--;
+                SC_CO_RETURN(nestedParserCoroutine, true);
+                if (currentChar != '\n')
+                    return false;
+                tokenLength--;
+                state = State::Result;
+                break;
             }
-            state = State::Result;
-            break;
         }
-        // Track if current char matches "close"
-        if (matchIndex < 5)
+        else if ((currentChar == ' ' or currentChar == '\t') and (matchIndex == 0 or matchIndex == length))
         {
-            char c = currentChar;
-            // Case insensitive comparison
-            if (c >= 'A' and c <= 'Z')
-            {
-                c = static_cast<char>(c + ('a' - 'A'));
-            }
-            if (c == closeStr[matchIndex])
-            {
-                matchIndex++;
-            }
-            else
-            {
-                matchIndex = 6; // Mismatch, mark as not matching
-            }
+            // Optional whitespace around a list member.
         }
+        else if (matchIndex < length and scHttpToLowerAscii(currentChar) == closeToken[matchIndex])
+            matchIndex++;
+        else
+            matchIndex = length + 1; // Ignore the rest of this member.
         SC_CO_RETURN(nestedParserCoroutine, true);
     }
     SC_CO_FINISH(nestedParserCoroutine);

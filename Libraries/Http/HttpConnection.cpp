@@ -982,20 +982,34 @@ Result HttpOutgoingMessage::addHeader(StringSpan headerName, StringSpan headerVa
 
     if (HttpStringIterator::equalsIgnoreCase(headerName, StringSpan("Connection")))
     {
-        if (HttpStringIterator::equalsIgnoreCase(headerValue, StringSpan("keep-alive")))
+        bool         closeRequested     = false;
+        bool         keepAliveRequested = false;
+        const char*  data               = headerValue.bytesWithoutTerminator();
+        const size_t size               = headerValue.sizeInBytes();
+        for (size_t start = 0; start < size;)
         {
-            if (forceDisableKeepAlive)
-            {
-                return Result::Error(HttpResultCategory, HttpError::KeepAliveDisabled);
-            }
+            while (start < size and (data[start] == ' ' or data[start] == '\t'))
+                start++;
+            size_t end = start;
+            while (end < size and data[end] != ',')
+                end++;
+            size_t trimmed = end;
+            while (trimmed > start and (data[trimmed - 1] == ' ' or data[trimmed - 1] == '\t'))
+                trimmed--;
+            StringSpan token({data + start, trimmed - start}, false, StringEncoding::Ascii);
+            closeRequested |= HttpStringIterator::equalsIgnoreCase(token, "close");
+            keepAliveRequested |= HttpStringIterator::equalsIgnoreCase(token, "keep-alive");
+            start = end + 1;
+        }
+        if (forceDisableKeepAlive and not closeRequested)
+            return Result::Error(HttpResultCategory, HttpError::KeepAliveDisabled);
+        SC_TRY(responseHeaders.appendHeader(headerName, headerValue, HttpError::HeaderOutputTooSmall));
+        if (closeRequested)
+            forceDisableKeepAlive = true;
+        else if (keepAliveRequested)
             keepAlive = true;
-        }
-        else if (HttpStringIterator::equalsIgnoreCase(headerValue, StringSpan("close")) ||
-                 HttpStringIterator::equalsIgnoreCase(headerValue, StringSpan("Closed")))
-        {
-            keepAlive = false;
-        }
         connectionHeaderAdded = true;
+        return Result(true);
     }
     else if (HttpStringIterator::equalsIgnoreCase(headerName, StringSpan("Host")))
     {

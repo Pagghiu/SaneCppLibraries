@@ -100,7 +100,8 @@ void SC::HttpKeepAliveTest::runRequestClose(uint16_t port, bool overrideResponse
              receive,
              checkReclaimed,
              overrideResponse,
-             pipeline ? StringView("GET /first HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+             pipeline ? StringView("GET /first HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\nConnection: "
+                                   "Upgrade,\tClOsE \r\n\r\n"
                                    "GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n")
                       : StringView("GET /first HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")};
 
@@ -270,8 +271,9 @@ void SC::HttpKeepAliveTest::runScenario(uint16_t port, int requests, bool defaul
         int requests;
         int responseOverride;
 
-        bool defaultKeepAlive;
-        bool terminal;
+        uint32_t maxRequests;
+        bool     defaultKeepAlive;
+        bool     terminal;
 
         int accepted        = 0;
         int serverRequests  = 0;
@@ -283,8 +285,8 @@ void SC::HttpKeepAliveTest::runScenario(uint16_t port, int requests, bool defaul
 
         bool finished = false;
         bool timedOut = false;
-    } ctx = {loop,         server,   client,           collector,        url,
-             deferredStep, requests, responseOverride, defaultKeepAlive, terminal};
+    } ctx = {loop,     server,           client,      collector,        url,     deferredStep,
+             requests, responseOverride, maxRequests, defaultKeepAlive, terminal};
 
     SC_TEST_EXPECT(server.setTransportSetup({[&ctx](HttpAsyncServerTransportSetup& setup) -> Result
                                              {
@@ -310,7 +312,9 @@ void SC::HttpKeepAliveTest::runScenario(uint16_t port, int requests, bool defaul
         ctx.serverRequests++;
 
         HttpResponse& response = connection.response;
-        SC_TEST_EXPECT(response.getKeepAlive() == ctx.defaultKeepAlive);
+        SC_TEST_EXPECT(
+            response.getKeepAlive() ==
+            (ctx.defaultKeepAlive and (ctx.maxRequests == 0 or connection.requestCount + 1 < ctx.maxRequests)));
         if (ctx.responseOverride >= 0)
         {
             response.setKeepAlive(ctx.responseOverride != 0);
@@ -347,7 +351,8 @@ void SC::HttpKeepAliveTest::runScenario(uint16_t port, int requests, bool defaul
                              {
                                  SC_TEST_EXPECT(completed.getParser().statusCode == 200);
                                  const bool expectedKeepAlive =
-                                     ctx.responseOverride < 0 ? ctx.defaultKeepAlive : ctx.responseOverride != 0;
+                                     (ctx.responseOverride < 0 ? ctx.defaultKeepAlive : ctx.responseOverride != 0) and
+                                     not(ctx.terminal and ctx.clientResponses + 1 == ctx.requests);
                                  SC_TEST_EXPECT(completed.getKeepAlive() == expectedKeepAlive);
                                  SC_TEST_EXPECT(StringView(ctx.collector.view()) == "OK");
                                  ctx.clientResponses++;

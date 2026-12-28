@@ -93,7 +93,6 @@ struct SC_HTTP_EXPORT HttpParser
     int    nestedParserCoroutine  = 0;
     bool   parsedContentLength    = false;
     bool   parsedTransferEncoding = false;
-    bool   parsedConnection       = false;
     size_t matchIndex             = 0;
 
     static constexpr size_t numMatches = static_cast<size_t>(HeaderType::TransferEncoding) + 1;

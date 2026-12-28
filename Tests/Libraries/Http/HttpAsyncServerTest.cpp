@@ -240,6 +240,9 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
             SC_TEST_EXPECT(not response.addContentLength(1));
             SC_TEST_EXPECT(not response.addHeader("Transfer-Encoding", "chunked"));
             SC_TEST_EXPECT(not response.setChunkedTransferEncoding());
+            SC_TEST_EXPECT(response.addHeader("Connection", "upgrade, CLOSE"));
+            response.setKeepAlive(true);
+            SC_TEST_EXPECT(not response.getKeepAlive());
         }
         if (test_section("request body retirement"))
         {
@@ -694,7 +697,7 @@ void SC::HttpAsyncServerTest::httpAsyncServerTest()
         }
         serverContext.numRequests++;
         SC_TEST_EXPECT(response.startResponse(200));
-        SC_TEST_EXPECT(response.addHeader("Connection", "Closed"));
+        SC_TEST_EXPECT(response.addHeader("Connection", "close"));
         SC_TEST_EXPECT(response.addHeader("Content-Type", "text/html"));
         SC_TEST_EXPECT(response.addHeader("Server", "SC"));
         SC_TEST_EXPECT(response.addHeader("Date", "Mon, 27 Aug 2023 16:37:00 GMT"));

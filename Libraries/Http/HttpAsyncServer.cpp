@@ -393,7 +393,8 @@ void HttpAsyncServer::onStreamReceive(HttpConnection& client, AsyncBufferView::I
         client.response.reset();
         client.response.setKeepAlive(defaultKeepAlive);
         // A request close policy is mandatory, unlike the overridable server default.
-        if (not client.request.getKeepAlive())
+        if (not client.request.getKeepAlive() or
+            (maxRequestsPerConnection != 0 and client.requestCount + 1 >= maxRequestsPerConnection))
         {
             client.response.forceDisableKeepAlive = true;
         }
