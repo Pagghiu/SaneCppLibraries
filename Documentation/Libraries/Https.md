@@ -74,19 +74,29 @@ instructions and other identity formats.
 
 # Make an HTTPS request
 
-Initialize socket networking and an `AsyncEventLoop` named `loop`. With `SaneCppHttps.h`, the same client
-selects the native transport for TLS 1.3, including Network.framework on macOS:
+Run [BasicHttpsClient](../../Examples/BasicHttpsClient/BasicHttpsClient.cpp) from the repository root.
+Use `SC.bat` on Windows. The example prints the HTTP status to stderr and streams the body to stdout.
+
+~~~sh
+./SC.sh build compile BasicHttpsClient Debug
+./SC.sh build run BasicHttpsClient Debug -- https://example.com/
+~~~
+
+For a private server, append the path to its PEM root after the URL. The example
+accepts a file smaller than 16 KiB and keeps it alive through close. To test
+locally without installing a root or contacting a public site, run
+`python3 Support/Scripts/CheckBasicHttpsClient.py Debug` with TLS 1.3-capable Python.
+After generating the single-file libraries, add `--standalone` to exercise
+both the TLS handshake pump and the HTTPS client from the generated headers.
+
+The client uses the native transport for TLS 1.3, including Network.framework
+on macOS. Inside the example's `Download` object, after creating the loop:
 
 @code{.cpp}
-static SC::HttpAsyncClientConnection<4, 6, 8 * 1024, 8 * 1024> storage;
-static SC::HttpsClient client;
 auto options = SC::HttpsClient::forVersion(SC::TlsVersion::TLS13);
 SC_TRY(client.init(loop, storage, options));
-
-client.onResponse = [](SC::HttpAsyncClientResponse& response)
-{
-    // Attach a consumer to response.getReadableStream().
-};
+client.onResponse.bind<Download, &Download::onResponse>(*this);
+client.onError.bind<Download, &Download::finish>(*this);
 SC_TRY(client.get("https://example.com/"));
 SC_TRY(loop.run());
 SC_TRY(client.stop());
@@ -100,10 +110,9 @@ Keep the storage and any CA buffers alive through close. To mix HTTP and HTTPS o
 an existing `HttpAsyncClient`, attach `HttpsClientTransport` instead.
 
 `get()` starts the asynchronous request; `loop.run()` drives connection setup, TLS and HTTP callbacks.
-The response callback is where you attach a body consumer, using the same stream API as a plain HTTP client.
-The abbreviated callback above is an insertion point for that consumer, not a complete response-body example.
-See [Http](@ref library_http) for body-stream handling. In a real application also install `client.onError` to
-handle asynchronous failures; a successful `get()` does not mean the request has completed.
+`Download::onResponse` installs data and end listeners on the [Http](@ref library_http) body stream.
+`onData` reads each chunk from the buffer pool during the callback. `onEnd` marks the response complete.
+An error or deadline stops the request without marking the body complete.
 
 Certificate and hostname verification are enabled by default. Https derives SNI and the verification identity from the
 URL; callers cannot silently authenticate a different host.
@@ -216,6 +225,17 @@ options first. Another switch while old peers remain returns
 `ServerPreviousIdentityBusy`. This check counts SC slots only. Neither preflight
 nor slot drain verifies every native handle release. A named Windows key remains
 application-owned; do not delete it based on this check alone.
+
+For example, after discarding all other references to `previous`, check on a
+later loop iteration. Do not block the loop waiting for old peers to finish.
+
+~~~cpp
+if (retirementPending and not server.hasPreviousIdentityPeers())
+{
+    SC_TRY(previous.close());
+    retirementPending = false; // The old PEM buffers can now be reused.
+}
+~~~
 
 This works on socket listeners. Network.framework (including the default
 macOS example) and servers with SNI tables return `ServerRotationUnsupported`.
