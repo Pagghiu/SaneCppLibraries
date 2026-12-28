@@ -418,9 +418,9 @@ These are measured ARM64 Debug sizes in bytes, excluding identities and provider
 
 | Platform | HTTP slot (example) | Additional HTTPS slot | Entire `HttpsServer<4>` without HTTP slots |
 | --- | ---: | ---: | ---: |
-| Windows (Schannel) | 24,000 | 88,408 | 354,856 |
-| macOS | 23,920 | 39,256 | 157,912 |
-| Linux (GnuTLS or OpenSSL 3) | 23,920 | 39,256 | 158,032 |
+| Windows (Schannel) | 24,000 | 88,112 | 353,672 |
+| macOS | 23,920 | 39,152 | 157,496 |
+| Linux (GnuTLS or OpenSSL 3) | 23,920 | 38,856 | 156,432 |
 
 For four slots, add four HTTP slots to the last column. Do not add the
 HTTPS slots again. The example also reserves 64 KiB of identity input and
@@ -429,7 +429,15 @@ It prints the sizes for your build at startup. See the
 [capacity and recovery check](../../Examples/BasicHttpsServer/README.md#capacity-and-recovery)
 for measured process memory and connection reuse.
 
-If you only serve TLS 1.3, fix the protocol in the server type:
+If you always negotiate both versions, fix the range in the server type:
+
+@code{.cpp}
+static SC::HttpsNegotiatingServer<4> server;
+auto options = server.forNegotiation();
+SC_TRY(options.tls.setIdentity(credentials));
+@endcode
+
+For TLS 1.3 only:
 
 @code{.cpp}
 static SC::HttpsServer<4, SC::TlsVersion::TLS13> server;
@@ -437,9 +445,9 @@ auto options = server.forVersion(SC::TlsVersion::TLS13);
 SC_TRY(options.tls.setIdentity(credentials));
 @endcode
 
-On macOS this uses Network.framework exclusively: 7,432 bytes per TLS slot
-plus shared state, or 36,136 bytes for four slots instead of 157,912.
-On Windows and Linux this enforces TLS 1.3 with the usual socket storage.
+On macOS both compact types use Network.framework exclusively: 7,432 bytes per TLS slot
+plus shared state, or 36,136 bytes for four slots instead of 157,496.
+On Windows and Linux they enforce the selected range with the usual socket storage.
 Use the original `HttpsServer<4>` if you select TLS 1.2 or 1.3 at runtime,
 or need an explicit OpenSSL backend on macOS.
 The OS and provider can allocate additional memory per connection.

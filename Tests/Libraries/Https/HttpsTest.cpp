@@ -1971,9 +1971,13 @@ static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backe
 {
     using namespace SC;
     using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
-    static Connection     slots[4];
-    static HttpsServer<4> server;
-    AsyncEventLoop        loop;
+    static Connection slots[4];
+#if SC_PLATFORM_APPLE
+    static HttpsServer<4, TlsVersion::TLS12> server;
+#else
+    static HttpsNegotiatingServer<4> server;
+#endif
+    AsyncEventLoop loop;
     SC_TRY(createHttpsTestEventLoop(loop));
     TlsServerCredentials first, second, invalid;
     auto                 options = server.forNegotiation(backend);
@@ -1987,6 +1991,11 @@ static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backe
     SC_TRY(second.provision({HttpsTestWrongHostCertificate, sizeof(HttpsTestWrongHostCertificate) - 1}, otherKey));
     SC_TRY(invalid.provision(leaf, otherKey));
     SC_TRY(Result::Explicit(not server.replaceIdentity(second)));
+    const auto wrongPolicy = server.forVersion(TlsVersion::TLS13);
+    server.onRequest       = [](HttpConnection&) {};
+    server.onError         = [](Result) {};
+    SC_TRY(Result::Explicit(server.start(loop, slots, "127.0.0.1", port, wrongPolicy)
+                                .isError(HttpsResultCategory, HttpsError::ServerInvalidConfiguration)));
     Result status   = Result(true);
     int    requests = 0;
     auto   handle   = [&](HttpConnection& peer) -> Result

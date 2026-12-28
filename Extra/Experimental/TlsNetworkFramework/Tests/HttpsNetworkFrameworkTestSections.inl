@@ -259,7 +259,11 @@ if (test_section("Network framework TLS13 server rejects TLS12 and recovers", Ex
 
 if (test_section("fixed TLS13 server reuses concurrent connections", Execute::OnlyExplicit))
 {
-    SC_TEST_EXPECT(runFixedHttpsServer(report.mapPort(9073)));
+    using Fixed = HttpsServer<2, TlsVersion::TLS13>;
+    using Mixed = HttpsNegotiatingServer<2>;
+    static_assert(sizeof(Mixed) == sizeof(Fixed), "Negotiation should not reserve socket storage");
+    SC_TEST_EXPECT(runFixedHttpsServer<Fixed>(report.mapPort(9073), Fixed::forVersion(TlsVersion::TLS13)));
+    SC_TEST_EXPECT(runFixedHttpsServer<Mixed>(report.mapPort(9076), Mixed::forNegotiation()));
 }
 if (test_section("Network framework HTTPS connection stress", Execute::OnlyExplicit))
 {

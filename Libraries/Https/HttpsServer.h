@@ -10,12 +10,13 @@ namespace SC
 /// Fixed-capacity HTTP/1.1 listener. Keep this object, the HTTP slots and identity
 /// inputs at stable addresses until close succeeds. Use one event-loop thread.
 /// Fix the version at compile time to omit unused transport storage on macOS.
-template <size_t Capacity, TlsVersion FixedVersion = TlsVersion::Unknown>
+template <size_t Capacity, TlsVersion Minimum = TlsVersion::Unknown, TlsVersion Maximum = Minimum>
 struct HttpsServer
 {
     static_assert(Capacity > 0, "An HTTPS server requires at least one connection");
-    static_assert(FixedVersion == TlsVersion::Unknown or FixedVersion == TlsVersion::TLS12 or
-                      FixedVersion == TlsVersion::TLS13,
+    static_assert((Minimum == TlsVersion::Unknown and Maximum == Minimum) or
+                      (Minimum == TlsVersion::TLS12 and (Maximum == Minimum or Maximum == TlsVersion::TLS13)) or
+                      (Minimum == TlsVersion::TLS13 and Maximum == Minimum),
                   "Unsupported fixed TLS version");
 
     HttpsServer() = default;
@@ -64,7 +65,7 @@ struct HttpsServer
             return Result::Error(HttpsResultCategory, HttpsError::ServerTransportAlreadyAttached);
         if (port == 0 or not onRequest.isValid() or not onError.isValid())
             return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
-        if (not matchesVersion(options, FixedVersion))
+        if (not matchesVersion(options))
             return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)
         if (networkOnly and options.backend.backend != TlsBackendKind::NetworkFramework)
@@ -197,11 +198,11 @@ struct HttpsServer
         return Result(true);
     }
 
-    static bool matchesVersion(const HttpsServerOptions& options, TlsVersion required)
+    static bool matchesVersion(const HttpsServerOptions& options)
     {
-        return required == TlsVersion::Unknown or
-               (options.tls.minimumVersion == required and options.tls.maximumVersion == required and
-                options.backend.minimumVersion == required);
+        return Minimum == TlsVersion::Unknown or
+               (options.tls.minimumVersion == Minimum and options.tls.maximumVersion == Maximum and
+                options.backend.minimumVersion == Minimum);
     }
 
     void announce()
@@ -212,7 +213,7 @@ struct HttpsServer
     }
 
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)
-    static constexpr bool networkOnly = FixedVersion == TlsVersion::TLS13;
+    static constexpr bool networkOnly = Maximum == TlsVersion::TLS13;
 #else
     static constexpr bool networkOnly = false;
 #endif
@@ -326,4 +327,8 @@ struct HttpsServer
     bool started = false;
     bool ready   = false;
 };
+
+/// Fixed negotiation range. Uses only Network.framework storage on Apple with blocks.
+template <size_t Capacity>
+using HttpsNegotiatingServer = HttpsServer<Capacity, TlsVersion::TLS12, TlsVersion::TLS13>;
 } // namespace SC

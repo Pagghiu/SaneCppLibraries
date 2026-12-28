@@ -419,10 +419,11 @@ struct SC_TLS_EXPORT TlsBackend
     struct Internal;
     struct InternalDefinition
     {
-        static constexpr int Windows = 137 * sizeof(void*);
-        static constexpr int Apple   = Windows;
-        static constexpr int Linux   = Windows;
-        static constexpr int Default = Windows;
+        // Shared loader, OpenSSL and GnuTLS symbols plus native symbols only where compiled.
+        static constexpr int Default = 87 * sizeof(void*);
+        static constexpr int Windows = Default + 13 * sizeof(void*);
+        static constexpr int Apple   = Default + 37 * sizeof(void*);
+        static constexpr int Linux   = Default;
 
         static constexpr size_t Alignment = alignof(void*);
 

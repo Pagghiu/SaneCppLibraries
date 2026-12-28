@@ -25,7 +25,7 @@ function request(version, agent = false, path = '/network') {
         }, response => {
             const socket = response.socket;
             assert.equal(socket.authorized, true);
-            assert.equal(socket.getProtocol(), 'TLSv1.3');
+            assert.equal(socket.getProtocol(), version);
             assert.equal(socket.alpnProtocol, 'http/1.1');
             assert.equal(response.httpVersion, '1.1');
             assert.equal(response.statusCode, 200);
@@ -47,9 +47,10 @@ function rejectTls12() {
         (error.code === 'EPROTO' && /SSL alert number 70\b/.test(error.message)));
 }
 
-if (process.argv[3] === 'fixed') {
+if (process.argv[3] === 'fixed' || process.argv[3] === 'mixed') {
     const agents = [0, 1].map(() => new Agent({keepAlive: true, maxSockets: 1}));
-    const round = () => Promise.all(agents.map(agent => request('TLSv1.3', agent)));
+    const round = () => Promise.all(agents.map((agent, index) =>
+        request(index === 0 && process.argv[3] === 'mixed' ? 'TLSv1.2' : 'TLSv1.3', agent)));
     try {
         const first = await round();
         assert.notEqual(first[0].socket, first[1].socket);

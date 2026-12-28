@@ -247,7 +247,8 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
     return SC::Result(true);
 }
 
-static SC::Result runFixedHttpsServer(SC::uint16_t port)
+template <typename Server>
+static SC::Result runFixedHttpsServer(SC::uint16_t port, SC::HttpsServerOptions options)
 {
     using namespace SC;
     ProcessEnvironment environment;
@@ -265,8 +266,7 @@ static SC::Result runFixedHttpsServer(SC::uint16_t port)
     AsyncEventLoop loop;
     SC_TRY(createHttpsTestEventLoop(loop));
     HttpAsyncConnection<4, 6, 8192, 8192> slots[2];
-    HttpsServer<2, TlsVersion::TLS13>     server;
-    auto                                  options = server.forVersion(TlsVersion::TLS13);
+    Server                                server;
     SC_TRY(options.tls.setIdentity(identity));
     Result   status(true);
     unsigned requests = 0;
@@ -296,8 +296,9 @@ static SC::Result runFixedHttpsServer(SC::uint16_t port)
         {
             Process    process;
             StringSpan certificate = ApiLocalhostPkcs12Certificate;
-            peer = process.exec({"/usr/bin/env", "node", script, portString.view(), "fixed"}, Process::StdOut(),
-                                certificate);
+            StringSpan mode        = options.tls.minimumVersion == TlsVersion::TLS12 ? "mixed" : "fixed";
+            peer =
+                process.exec({"/usr/bin/env", "node", script, portString.view(), mode}, Process::StdOut(), certificate);
             if (peer)
                 peer = Result::Explicit(process.getExitStatus() == 0);
             (void)done.wakeUp(loop);

@@ -93,6 +93,7 @@ struct TlsProviderRuntime
 
     const TlsConnectionVTable* connectionVTable = nullptr;
 
+#if SC_PLATFORM_WINDOWS
     void* pSchannelAcquireCredentials    = nullptr;
     void* pSchannelFreeCredentials       = nullptr;
     void* pSchannelInitializeContext     = nullptr;
@@ -107,6 +108,7 @@ struct TlsProviderRuntime
     void* pSchannelCloseCertificateStore = nullptr;
     void* pSchannelFreeCNGObject         = nullptr;
 
+#elif SC_PLATFORM_APPLE
     void* pSecureTransportCreateContext         = nullptr;
     void* pSecureTransportSetIOFuncs            = nullptr;
     void* pSecureTransportSetConnection         = nullptr;
@@ -150,6 +152,7 @@ struct TlsProviderRuntime
     const void* pSecurityImportToMemoryOnly     = nullptr;
     const void* pSecurityImportIdentity         = nullptr;
     const void* pSecurityImportCertificateChain = nullptr;
+#endif
 
     void* pTLSClientMethod             = nullptr;
     void* pTLSServerMethod             = nullptr;
