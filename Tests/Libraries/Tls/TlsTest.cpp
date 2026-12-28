@@ -5876,6 +5876,8 @@ struct SC::TlsTest : public SC::TestCase
 
         if (test_section("Schannel TLS13 orders fragmented KeyUpdate before application writes", Execute::OnlyExplicit))
         {
+            static TlsTestBorrowedIdentity fixture;
+            SC_TEST_EXPECT(fixture.loadLeaf());
             runTlsTestSection(
                 [&]
                 {
@@ -5889,8 +5891,6 @@ struct SC::TlsTest : public SC::TestCase
                     TlsConnection server;
                     SC_TEST_EXPECT(client.init(backend));
                     SC_TEST_EXPECT(server.init(backend));
-                    static TlsTestBorrowedIdentity fixture;
-                    SC_TEST_EXPECT(fixture.loadLeaf());
                     TlsServerOptions listener;
                     listener.schannelBorrowedIdentity = fixture.identity;
                     listener.minimumVersion           = TlsVersion::TLS13;
@@ -6079,6 +6079,25 @@ struct SC::TlsTest : public SC::TestCase
                     SC_TEST_EXPECT(sent[0] == 21 and sent[5] == 2 and sent[6] == 22 and events.errors == 1);
                     SC_TEST_EXPECT(transport.close());
                     SC_TEST_EXPECT(client.close());
+                    SC_TEST_EXPECT(backend.close());
+                });
+            // These checks create their own peers. Release the large record-test
+            // stack frame first, particularly on Windows ARM64.
+            runTlsTestSection(
+                [&]
+                {
+                    TlsBackendOptions options;
+                    options.requireServer  = true;
+                    options.minimumVersion = TlsVersion::TLS13;
+                    TlsBackend backend;
+                    SC_TEST_EXPECT(backend.init(options));
+                    TlsServerOptions listener;
+                    listener.schannelBorrowedIdentity = fixture.identity;
+                    listener.minimumVersion           = TlsVersion::TLS13;
+                    TlsClientOptions caller;
+                    caller.serverName     = "localhost";
+                    caller.verifyMode     = TlsVerifyMode::InsecureNoVerify;
+                    caller.minimumVersion = TlsVersion::TLS13;
                     SC_TEST_EXPECT(checkSchannel13Handoff(backend, listener, caller));
                     SC_TEST_EXPECT(checkSchannel13Rejections(backend, listener, caller));
                     SC_TEST_EXPECT(backend.close());
