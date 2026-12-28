@@ -82,7 +82,7 @@ void SC::GlobalsTest::fixedThreadLocal()
     Thread t1, t2;
     bool   res[2] = {false, false};
 
-    auto threadLocalTest = [&](Thread& thread)
+    static const auto threadLocalTest = []()
     {
         alignas(uint64_t) char stackMemory[48 + sizeof(BufferTL) + sizeof(SmallBufferTL<10>)] = {0};
         // Every new thread can initialize its set of globals too if different from defaults
@@ -90,15 +90,12 @@ void SC::GlobalsTest::fixedThreadLocal()
         FixedAllocator fixedAllocator = {stackMemory, sizeof(stackMemory)};
         Globals        fixedGlobals   = {fixedAllocator};
         Globals::push(Globals::ThreadLocal, fixedGlobals);
-        bool tRes = testBuffer<BufferTL, SmallBufferTL<10>>(Globals::ThreadLocal);
-        if (&thread == &t1)
-            res[0] = tRes;
-        else
-            res[1] = tRes;
+        const bool passed = testBuffer<BufferTL, SmallBufferTL<10>>(Globals::ThreadLocal);
         Globals::pop(Globals::ThreadLocal);
+        return passed;
     };
-    SC_TEST_EXPECT(t1.start(threadLocalTest));
-    SC_TEST_EXPECT(t2.start(threadLocalTest));
+    SC_TEST_EXPECT(t1.start([&](Thread& thread) { res[0] = &thread == &t1 and threadLocalTest(); }));
+    SC_TEST_EXPECT(t2.start([&](Thread& thread) { res[1] = &thread == &t2 and threadLocalTest(); }));
     SC_TEST_EXPECT(t1.join());
     SC_TEST_EXPECT(t2.join());
     SC_TEST_EXPECT(res[0]);
