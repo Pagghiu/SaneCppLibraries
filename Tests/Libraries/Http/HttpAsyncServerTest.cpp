@@ -166,6 +166,57 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
 {
     HttpAsyncServerTest(SC::TestReport& report) : TestCase(report, "HttpAsyncServerTest")
     {
+        if (test_section("fragmented response headers"))
+        {
+            AsyncEventLoop loop;
+            SC_TEST_EXPECT(loop.create());
+            auto check = [&](StringView wire, StringSpan expected, bool eof)
+            {
+                for (size_t split = 1; split < wire.sizeInBytes(); split++)
+                {
+                    ClientConnection       storage;
+                    HttpAsyncClient        client;
+                    ManualRequestStream    input;
+                    RecordedWritableStream output;
+                    ResponseCollector      collector;
+                    unsigned               ends   = 0;
+                    unsigned               errors = 0;
+                    SC_TEST_EXPECT(input.init(storage.buffersPool));
+                    SC_TEST_EXPECT(output.init(storage.buffersPool));
+                    SC_TEST_EXPECT(client.init(storage));
+                    SC_TEST_EXPECT(
+                        client.setExternalConnector({[&input, &output](HttpAsyncClientExternalConnection& setup)
+                                                     {
+                                                         setup.connection->setTransportStreams(input, output);
+                                                         setup.complete(Result(true));
+                                                         return Result(true);
+                                                     }}));
+                    client.onError    = [&errors](Result) { errors++; };
+                    client.onResponse = [&collector, &ends](HttpAsyncClientResponse& response)
+                    { collector.attach(response, {[&ends](HttpAsyncClientResponse&) { ends++; }}); };
+                    SC_TEST_EXPECT(client.get(loop, "http://example.test/"));
+                    while (output.flushOne()) {}
+                    const char* data = wire.bytesWithoutTerminator();
+                    SC_TEST_EXPECT(input.deliver(StringView({data, split}, false, StringEncoding::Ascii)));
+                    SC_TEST_EXPECT(input.deliver(
+                        StringView({data + split, wire.sizeInBytes() - split}, false, StringEncoding::Ascii)));
+                    if (eof)
+                        input.pushEnd();
+                    SC_TEST_EXPECT(errors == 0);
+                    SC_TEST_EXPECT(ends == 1);
+                    SC_TEST_EXPECT(collector.view() == expected);
+                    collector.detach();
+                    SC_TEST_EXPECT(client.close());
+                    input.destroy();
+                    output.destroy();
+                }
+            };
+            check("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc", "abc", false);
+            check("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", "abc", false);
+            check("HTTP/1.1 204 No Content\r\n\r\n", "", false);
+            check("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc", "abc", true);
+            SC_TEST_EXPECT(loop.close());
+        }
         if (test_section("transport hook ownership"))
         {
             HttpAsyncServer server;

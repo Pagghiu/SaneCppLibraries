@@ -54,14 +54,7 @@ bool HttpParsedHeaders::findParserToken(HttpParser::Token token, StringSpan& val
     return false;
 }
 
-size_t HttpParsedHeaders::getHeadersLength() const
-{
-    if (headersEndReceived)
-    {
-        return readHeaders.sizeInBytes();
-    }
-    return 0;
-}
+size_t HttpParsedHeaders::getHeadersLength() const { return readHeaders.sizeInBytes(); }
 
 Result HttpParsedHeaders::scanHeadersEnd(Span<const char> readData, size_t& bytesToCopy, bool& foundHeadersEnd)
 {

@@ -1044,8 +1044,9 @@ void HttpAsyncClient::onResponseData(AsyncBufferView::ID bufferID)
         return;
     }
 
-    Result parseRes = response.writeHeaders(static_cast<uint32_t>(connection->getHeaderMemory().sizeInBytes()),
-                                            readData, connection->getReadableTransportStream(), bufferID);
+    const size_t previousHeaderBytes = response.getHeadersLength();
+    Result       parseRes = response.writeHeaders(static_cast<uint32_t>(connection->getHeaderMemory().sizeInBytes()),
+                                                  readData, connection->getReadableTransportStream(), bufferID);
     if (not parseRes)
     {
         fail(parseRes);
@@ -1093,8 +1094,9 @@ void HttpAsyncClient::onResponseData(AsyncBufferView::ID bufferID)
         return;
     }
 
-    const size_t bufferedBodyBytes = readData.sizeInBytes() - response.getHeadersLength();
-    (void)(bufferedBodyBytes);
+    // Child views are relative to the current read, even when headers span multiple reads.
+    const size_t bodyOffset        = response.getHeadersLength() - previousHeaderBytes;
+    const size_t bufferedBodyBytes = readData.sizeInBytes() - bodyOffset;
 
     if (not responseDelivered and onResponse.isValid())
     {
@@ -1118,16 +1120,15 @@ void HttpAsyncClient::onResponseData(AsyncBufferView::ID bufferID)
     if (bufferedBodyBytes > 0 and not responseMustNotHaveBody())
     {
         AsyncBufferView::ID bufferedBodyID;
-        Result              childView = connection->buffersPool.createChildView(bufferID, response.getHeadersLength(),
-                                                                                bufferedBodyBytes, bufferedBodyID);
+        Result              childView =
+            connection->buffersPool.createChildView(bufferID, bodyOffset, bufferedBodyBytes, bufferedBodyID);
         if (not childView)
         {
             fail(childView);
             return;
         }
-        Result processBuffered =
-            response.processBodyData(connection->getReadableTransportStream(), bufferedBodyID,
-                                     {readData.data() + response.getHeadersLength(), bufferedBodyBytes}, false);
+        Result processBuffered = response.processBodyData(connection->getReadableTransportStream(), bufferedBodyID,
+                                                          {readData.data() + bodyOffset, bufferedBodyBytes}, false);
         connection->buffersPool.unrefBuffer(bufferedBodyID);
         if (not processBuffered)
         {
