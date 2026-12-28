@@ -364,6 +364,11 @@ void HttpConnectionBase::reset()
 void HttpIncomingMessage::resetIncoming(HttpParser::Type type, Span<char> memory)
 {
     bodyStream.destroy();
+    // Subscriptions belong to one message, even when the connection slot is reused.
+    bodyStream.eventData  = {};
+    bodyStream.eventEnd   = {};
+    bodyStream.eventError = {};
+    bodyStream.eventClose = {};
     headerMemory          = memory;
     readableStream        = &bodyStream;
     bodyBytesRemaining    = 0;

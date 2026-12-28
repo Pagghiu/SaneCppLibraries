@@ -111,9 +111,10 @@ struct ManualRequestStream : SC::AsyncReadableStream
         SC::Span<char>          storage;
         SC_TRY(getBuffersPool().requestNewBuffer(data.sizeInBytes(), bufferID, storage));
         ::memcpy(storage.data(), data.bytesWithoutTerminator(), data.sizeInBytes());
-        (void)push(bufferID, data.sizeInBytes());
+        const bool pushed = push(bufferID, data.sizeInBytes());
         getBuffersPool().unrefBuffer(bufferID);
-        reactivate(false);
+        if (pushed)
+            reactivate(false);
         return SC::Result(true);
     }
 
@@ -224,6 +225,8 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
             check("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n", "", false, true);
             check("HTTP/1.1 100 Continue\r\n\r\n", "", false, true);
             check("HTTP/1.1 103 Early Hints\r\n\r\n", "", false, true);
+            check("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabc", "abc", true, true);
+            check("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n", "abc", true, true);
             SC_TEST_EXPECT(loop.close());
             char                   headers[256];
             ProbeHttpResponse      response;
@@ -237,6 +240,63 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
             SC_TEST_EXPECT(not response.addContentLength(1));
             SC_TEST_EXPECT(not response.addHeader("Transfer-Encoding", "chunked"));
             SC_TEST_EXPECT(not response.setChunkedTransferEncoding());
+        }
+        if (test_section("request body retirement"))
+        {
+            AsyncEventLoop loop;
+            SC_TEST_EXPECT(loop.create());
+            using Connection = HttpAsyncConnection<3, 3, 1024, 1024>;
+            Connection      storage[1];
+            HttpAsyncServer server;
+            SC_TEST_EXPECT(server.init(Span<Connection>(storage)));
+            SC_TEST_EXPECT(server.startExternal(loop));
+            struct Events
+            {
+                unsigned ends     = 0;
+                unsigned failures = 0;
+                void     ended() { ends++; }
+                void     failed(Result) { failures++; }
+            };
+            auto check = [&](StringView wire, bool empty, bool early)
+            {
+                ManualRequestStream    input;
+                RecordedWritableStream output;
+                Events                 events;
+                SC_TEST_EXPECT(input.init(storage[0].buffersPool));
+                SC_TEST_EXPECT(output.init(storage[0].buffersPool));
+                server.onRequest = [&events, early](HttpConnection& connection)
+                {
+                    auto& body = connection.request.getReadableStream();
+                    SC_ASSERT_RELEASE((body.eventEnd.addListener<Events, &Events::ended>(events)));
+                    SC_ASSERT_RELEASE((body.eventError.addListener<Events, &Events::failed>(events)));
+                    if (early)
+                        SC_ASSERT_RELEASE(connection.response.sendBody(200, "done"));
+                };
+                SC_TEST_EXPECT(server.acceptExternalConnection(storage[0], input, output));
+                SC_TEST_EXPECT(input.deliver(wire));
+                if (empty)
+                {
+                    SC_TEST_EXPECT(events.ends == 1);
+                    SC_TEST_EXPECT(storage[0].response.sendBody(200, "ok"));
+                }
+                if (empty or early)
+                {
+                    while (output.flushOne()) {}
+                }
+                else
+                    input.pushEnd();
+                SC_TEST_EXPECT(events.ends == (empty ? 1u : 0u));
+                SC_TEST_EXPECT(events.failures == (empty ? 0u : 1u));
+                SC_TEST_EXPECT(server.getConnections().getNumActiveConnections() == 0);
+            };
+            check("POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nab", false, false);
+            check("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nab", false, false);
+            check("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n", false, false);
+            check("POST / HTTP/1.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", true, false);
+            check("POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\n", false, true);
+            SC_TEST_EXPECT(server.stop());
+            SC_TEST_EXPECT(server.close());
+            SC_TEST_EXPECT(loop.close());
         }
         if (test_section("transport hook ownership"))
         {

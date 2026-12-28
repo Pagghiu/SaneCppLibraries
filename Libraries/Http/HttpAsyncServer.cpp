@@ -231,6 +231,19 @@ struct HttpAsyncServer::EventEndListener
     }
 };
 
+struct HttpAsyncServer::EventErrorListener
+{
+    HttpAsyncServer& pself;
+    HttpConnection&  client;
+
+    void operator()(Result error)
+    {
+        if (pself.onError.isValid())
+            pself.onError(error);
+        pself.closeAsync(client);
+    }
+};
+
 struct HttpAsyncServer::EventCloseListener
 {
     HttpAsyncServer& pself;
@@ -297,6 +310,8 @@ Result HttpAsyncServer::beginHttpConnection(HttpConnection& client)
         (void)client.getReadableTransportStream().eventData.removeListener(dataListener);
         return Result::Error(HttpResultCategory, HttpError::ServerEndListenerUnavailable);
     }
+    if (not client.getReadableTransportStream().eventError.addListener(EventErrorListener{*this, client}))
+        return Result::Error(HttpResultCategory, HttpError::ServerErrorListenerUnavailable);
     if (client.getReadableTransportStream().canStart())
     {
         SC_TRY(client.getReadableTransportStream().start());
@@ -386,8 +401,6 @@ void HttpAsyncServer::onStreamReceive(HttpConnection& client, AsyncBufferView::I
         // Both with and without body we should stop listening to data events
         SC_HTTP_ASSERT_RELEASE(
             client.getReadableTransportStream().eventData.removeListener(EventDataListener{*this, client}));
-        SC_HTTP_ASSERT_RELEASE(
-            client.getReadableTransportStream().eventEnd.removeListener(EventEndListener{*this, client}));
         Result prepareBody =
             client.request.prepareBodyStream(client.buffersPool,
                                              {[&client]() -> Result
@@ -409,8 +422,7 @@ void HttpAsyncServer::onStreamReceive(HttpConnection& client, AsyncBufferView::I
             return;
         }
 
-        if (client.request.getBodyFramingKind() == HttpBodyFramingKind::Chunked or
-            client.request.getBodyFramingKind() == HttpBodyFramingKind::ContentLength)
+        if (not client.request.isBodyComplete())
         {
             const bool addedBodyData =
                 client.getReadableTransportStream().eventData.addListener(EventBodyDataListener{*this, client});
@@ -421,6 +433,8 @@ void HttpAsyncServer::onStreamReceive(HttpConnection& client, AsyncBufferView::I
 
         if (client.isWebSocketUpgraded())
         {
+            (void)client.getReadableTransportStream().eventEnd.removeListener(EventEndListener{*this, client});
+            (void)client.getReadableTransportStream().eventError.removeListener(EventErrorListener{*this, client});
             EventCloseListener closeListener{*this, client};
             if (not client.getReadableTransportStream().eventClose.addListener(closeListener))
             {
@@ -442,8 +456,9 @@ void HttpAsyncServer::onStreamReceive(HttpConnection& client, AsyncBufferView::I
                 // Determine if we should keep the connection alive
                 const bool underMaxRequests =
                     (pself.maxRequestsPerConnection == 0) or (client.requestCount + 1 < pself.maxRequestsPerConnection);
-                const bool shouldKeepAlive = client.request.getKeepAlive() and client.response.getKeepAlive() and
-                                             underMaxRequests and not client.getReadableTransportStream().isEnded();
+                const bool shouldKeepAlive = client.request.isBodyComplete() and client.request.getKeepAlive() and
+                                             client.response.getKeepAlive() and underMaxRequests and
+                                             not client.getReadableTransportStream().isEnded();
 
                 if (shouldKeepAlive and pself.state == State::Started) // We may get some after-writes after server stop
                 {
@@ -477,14 +492,10 @@ void HttpAsyncServer::onStreamReceive(HttpConnection& client, AsyncBufferView::I
                         }
                     }
 
-                    // Resume reading in any case to avoid deadlocking
-                    client.getReadableTransportStream().resumeReading();
-
                     // Re-register for next request headers
                     EventDataListener dataListener{pself, client};
                     SC_HTTP_ASSERT_RELEASE(client.getReadableTransportStream().eventData.addListener(dataListener));
-                    EventEndListener endListener{pself, client};
-                    SC_HTTP_ASSERT_RELEASE(client.getReadableTransportStream().eventEnd.addListener(endListener));
+                    client.getReadableTransportStream().resumeReading();
                 }
                 else
                 {
@@ -498,8 +509,13 @@ void HttpAsyncServer::onStreamReceive(HttpConnection& client, AsyncBufferView::I
         {
             client.getReadableTransportStream().pause();
         }
-        else if (client.request.getBodyFramingKind() == HttpBodyFramingKind::Chunked or
-                 client.request.getBodyFramingKind() == HttpBodyFramingKind::ContentLength)
+        else if (client.request.isBodyComplete())
+        {
+            client.getReadableTransportStream().pause();
+            SC_HTTP_TRUST_RESULT(client.request.startBodyStream());
+            client.request.finishBodyStream();
+        }
+        else
         {
             SC_HTTP_TRUST_RESULT(client.request.startBodyStream());
         }
@@ -576,12 +592,19 @@ void HttpAsyncServer::closeAsync(HttpConnection& client)
         return;
     }
     client.requestCount = 0;
+    if (client.request.hasReceivedHeaders() and not client.request.isBodyComplete() and
+        not client.request.getReadableStream().hasBeenDestroyed())
+    {
+        client.request.failBodyStream(Result::Error(HttpResultCategory, HttpError::ServerRequestIncomplete));
+        client.request.abortBodyStream();
+    }
 
     // These events may or may not be registered depending on when the close request arrives
     EventDataListener dataListener{*this, client};
     (void)client.getReadableTransportStream().eventData.removeListener(dataListener);
     EventBodyDataListener bodyDataListener{*this, client};
     (void)client.getReadableTransportStream().eventData.removeListener(bodyDataListener);
+    (void)client.getReadableTransportStream().eventError.removeListener(EventErrorListener{*this, client});
     EventEndListener endListener{*this, client};
     (void)client.getReadableTransportStream().eventEnd.removeListener(endListener);
     EventCloseListener closeListener{*this, client};

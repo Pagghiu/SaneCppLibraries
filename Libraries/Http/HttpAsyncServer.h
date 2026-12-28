@@ -227,6 +227,7 @@ struct SC_HTTP_EXPORT HttpAsyncServer
     struct EventDataListener;
     struct EventBodyDataListener;
     struct EventEndListener;
+    struct EventErrorListener;
     struct EventCloseListener;
 };
 } // namespace SC

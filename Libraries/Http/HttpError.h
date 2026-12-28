@@ -220,6 +220,8 @@ enum class HttpError : uint32_t
     TransportHooksAlreadyConfigured,
     TransportOwnerMismatch,
     TransportMutationRequiresQuiescence,
+    ServerRequestIncomplete = 215,
+    ServerErrorListenerUnavailable,
 };
 
 /// @brief Stable category assigned to Http-owned errors.

@@ -171,6 +171,10 @@ inline ResultErrorFormat formatHttpError(HttpError error, Span<char> output)
     case HttpError::ServerDataListenerUnavailable:
         formatter.append("HTTP server readable data listener is unavailable");
         break;
+    case HttpError::ServerRequestIncomplete: formatter.append("HTTP request body was incomplete at disconnect"); break;
+    case HttpError::ServerErrorListenerUnavailable:
+        formatter.append("HTTP server cannot register stream error listener");
+        break;
     case HttpError::ServerEndListenerUnavailable:
         formatter.append("HTTP server readable end listener is unavailable");
         break;
