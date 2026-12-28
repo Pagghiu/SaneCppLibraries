@@ -50,7 +50,8 @@ verification to work around provisioning or interoperability errors.
 SC owns fixed wrapper/connection state and its native references, not persisted
 private keys or system trust. Providers can allocate internally. Applications keep
 borrowed buffers, Windows key access and asynchronous storage alive through
-teardown, and check setup and close results.
+teardown, and check setup and close results. These results cover SC-reported
+errors, not verified OS handle release. Rotation tracks SC borrowers only.
 
 Windows operators provision and rotate keys outside SC. Use a new key name before
 retiring an old key with live borrowers. SC does not install global certificates,

@@ -213,7 +213,9 @@ it does not establish that clients will trust the new certificate.
 After a successful switch, wait for `server.hasPreviousIdentityPeers()` to
 be false before retiring the old inputs. Discard any other copies of the old
 options first. Another switch while old peers remain returns
-`ServerPreviousIdentityBusy`. A named Windows key remains application-owned.
+`ServerPreviousIdentityBusy`. This check counts SC slots only. Neither preflight
+nor slot drain verifies every native handle release. A named Windows key remains
+application-owned; do not delete it based on this check alone.
 
 This works on socket listeners. Network.framework (including the default
 macOS example) and servers with SNI tables return `ServerRotationUnsupported`.
@@ -409,7 +411,7 @@ For human-readable diagnostics, explicitly include `Libraries/Https/HttpsErrorFo
 `SC::formatHttpsError(result, diagnosticBuffer)`. It formats HTTPS-owned errors only; use the corresponding Tls or Http
 formatter for those categories. All formatters write to caller-provided storage without allocation.
 
-Client and server adapter `close()` operations finish all local teardown and return the first provider cleanup failure.
+Client and server adapter `close()` operations attempt local teardown and return the first error reported by SC components.
 Failures raised inside Http's transport-close callback are retained until the explicit Https adapter `close()` call.
 
 The portable server embeds the TLS slots. The example uses static storage to avoid large stack frames.

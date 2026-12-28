@@ -125,6 +125,7 @@ struct HttpsServer
         return storage.socket.adapter.replaceIdentity(identity);
     }
 
+    /// Tracks SC slots only, not OS handle release or permission to delete a key.
     [[nodiscard]] bool hasPreviousIdentityPeers() const
     {
 #if SC_PLATFORM_APPLE && defined(__BLOCKS__)

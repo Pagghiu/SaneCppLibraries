@@ -12,10 +12,16 @@ No TLS key provisioning, automatic retirement or file watching is implied.
 
 An accepted peer adopts the current default at transport setup, not when
 its handshake completes. Mark all active slots as previous at commit and
-clear each mark only after successful teardown. Allow one previous generation;
+clear each mark only after successful SC slot teardown. Allow one previous generation;
 another rotation returns ServerPreviousIdentityBusy until it drains. This
 avoids generation counters, allocation and ambiguous retirement. Callers must
 also account for aliases, staged options and any other users of old inputs.
+
+Preflight and slot close propagate errors reported by SC components. They
+cannot attest to native resource release: Schannel cleanup, for example,
+attempts native releases without reporting each return code. The mark tracks
+SC input lifetime, not authorization to retire a persisted key. Repeated close
+cannot establish that a previous native release succeeded.
 Staged low-level options remain independent. The facade discards its staging
 copy immediately after init.
 

@@ -21,7 +21,7 @@ else:
     from CheckPortablePem import BUILD, fixture
 
 
-def connect(port, new=False, pause=False):
+def connect(port, new=False, pause=False, legacy=False):
     if os.name == "nt":
         name = "localhost"
         context = ssl.create_default_context(cafile=os.environ["SC_TLS_BORROWED_ROOT_PEM"])
@@ -32,7 +32,7 @@ def connect(port, new=False, pause=False):
         expected = ssl.PEM_cert_to_DER_cert(leaf)
         context = ssl.create_default_context(cadata=leaf)
     context.minimum_version = context.maximum_version = (
-        ssl.TLSVersion.TLSv1_2 if sys.platform == "darwin" else ssl.TLSVersion.TLSv1_3)
+        ssl.TLSVersion.TLSv1_2 if legacy or sys.platform == "darwin" else ssl.TLSVersion.TLSv1_3)
     tcp = socket.create_connection(("127.0.0.1", port), timeout=2)
     peer = context.wrap_socket(tcp, server_hostname=name, do_handshake_on_connect=not pause,
                                suppress_ragged_eofs=False)
@@ -64,14 +64,18 @@ def exercise(port):
     with connect(port) as established, connect(port, pause=True) as pending:
         with connect(port) as first:
             request(first)  # Reject mismatched pair.
-        with connect(port) as second:
-            request(second)  # Original identity survived. Switch to api.localhost.
-        with connect(port, new=True) as fresh:
-            request(fresh)
-        pending.do_handshake()
-        request(pending)
-        # Keep the established peer until the other previous peer has closed.
-        request(established)
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as stalled:
+            stalled.sendall(b"\x16")
+            with connect(port, legacy=True) as second:
+                request(second)  # Switch while three peers still borrow the original.
+            pending.do_handshake()
+            with connect(port, new=True, legacy=True) as fresh:
+                request(fresh)
+            request(pending)
+            request(established)
+            # The last old peer must retire even without a complete ClientHello.
+            if stalled.recv(1):
+                raise RuntimeError("Unexpected reply to partial handshake")
     with connect(port, new=True) as current:
         request(current)
     with connect(port) as restored:

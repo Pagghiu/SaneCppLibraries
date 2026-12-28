@@ -2005,9 +2005,11 @@ static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backe
     SC_TRY(invalid.provision(leaf, otherKey));
 #endif
     SC_TRY(Result::Explicit(not server.replaceIdentity(second)));
-    const auto wrongPolicy = server.forVersion(TlsVersion::TLS13);
-    server.onRequest       = [](HttpConnection&) {};
-    server.onError         = [](Result) {};
+    options.handshakeTimeout = TimeMs{2000};
+    int        expired       = 0;
+    const auto wrongPolicy   = server.forVersion(TlsVersion::TLS13);
+    server.onRequest         = [](HttpConnection&) {};
+    server.onError           = [](Result) {};
     SC_TRY(Result::Explicit(server.start(loop, slots, "127.0.0.1", port, wrongPolicy)
                                 .isError(HttpsResultCategory, HttpsError::ServerInvalidConfiguration)));
     Result status   = Result(true);
@@ -2038,11 +2040,17 @@ static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backe
         if (status)
             status = handle(peer);
     };
-    server.onError = [&](Result error)
+    auto handleError = [&](Result error)
     {
+        if (error.isError(HttpsResultCategory, HttpsError::ServerTransportTLSHandshakeTimedOut) and requests == 5)
+        {
+            ++expired;
+            return;
+        }
         if (status)
             status = error;
     };
+    server.onError = [&handleError](Result error) { handleError(error); };
     AsyncLoopTimeout timeout;
     timeout.callback = [&](AsyncLoopTimeout::Result&)
     {
@@ -2058,7 +2066,7 @@ static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backe
     SC_TRY(server.close());
     SC_TRY(loop.close());
     SC_TRY(status);
-    SC_TRY(Result::Explicit(requests == 7 and not server.hasPreviousIdentityPeers()));
+    SC_TRY(Result::Explicit(requests == 7 and expired == 1 and not server.hasPreviousIdentityPeers()));
 #if SC_PLATFORM_WINDOWS
     return Result(true);
 #else
