@@ -158,6 +158,40 @@ struct SC::HttpAsyncClientTest : public SC::TestCase
             SC_TEST_EXPECT(client.clearTransportSetup());
             SC_TEST_EXPECT(loop.close());
         }
+        if (test_section("retired external connector callbacks"))
+        {
+            AsyncEventLoop loop;
+            SC_TEST_EXPECT(loop.create());
+            ClientConnection       storage;
+            HttpAsyncClient        client;
+            unsigned               errors = 0;
+            unsigned               closes = 0;
+            Function<void(Result)> ready;
+            Function<void(Result)> failed;
+            SC_TEST_EXPECT(client.init(storage));
+            SC_TEST_EXPECT(client.setExternalConnector({[&ready, &failed](HttpAsyncClientExternalConnection& setup)
+                                                        {
+                                                            ready  = setup.complete;
+                                                            failed = setup.fail;
+                                                            return Result(true);
+                                                        }}));
+            SC_TEST_EXPECT(client.setTransportClose({[&closes] { closes++; }}));
+            client.onError = [&errors](Result) { errors++; };
+            SC_TEST_EXPECT(client.get(loop, "http://example.test/first"));
+            auto oldReady   = ready;
+            auto oldFailure = failed;
+            SC_TEST_EXPECT(client.close());
+            SC_TEST_EXPECT(client.get(loop, "http://example.test/second"));
+            oldReady(fixtureError(HttpAsyncClientFixtureError::TerminalTransportFailure));
+            oldFailure(fixtureError(HttpAsyncClientFixtureError::TerminalTransportFailure));
+            SC_TEST_EXPECT(errors == 0);
+            SC_TEST_EXPECT(closes == 1);
+            ready(fixtureError(HttpAsyncClientFixtureError::TerminalTransportFailure));
+            SC_TEST_EXPECT(errors == 1);
+            SC_TEST_EXPECT(client.close());
+            SC_TEST_EXPECT(closes == 2);
+            SC_TEST_EXPECT(loop.close());
+        }
         if (test_section("cancel pending connection"))
         {
             AsyncEventLoop loop;

@@ -433,6 +433,8 @@ struct SC_HTTP_EXPORT HttpAsyncClient
     const void* transportOwner = nullptr;
 
     uint32_t transportCallbackDepth = 0;
+    uint64_t transportGeneration    = 0;
+    bool     transportActive        = false;
 
     State state = State::Idle;
 

@@ -315,7 +315,11 @@ Result HttpAsyncClient::closeConnectionForReconnect()
 
     if (transportShutdown.isValid())
     {
-        Function<void(Result)> complete = {[this](Result result) { onReconnectTransportShutdown(result); }};
+        Function<void(Result)> complete = {[this, generation = transportGeneration](Result result)
+                                           {
+                                               if (generation == transportGeneration)
+                                                   onReconnectTransportShutdown(result);
+                                           }};
         transportCallbackDepth++;
         Result shutdown = transportShutdown(move(complete));
         transportCallbackDepth--;
@@ -545,14 +549,23 @@ void HttpAsyncClient::onReconnectSocketWritableClosed()
 
 Result HttpAsyncClient::beginExternalConnection()
 {
-    state = State::Connecting;
+    state           = State::Connecting;
+    transportActive = true;
 
     HttpAsyncClientExternalConnection externalConnection;
     externalConnection.connection = connection;
     externalConnection.eventLoop  = eventLoop;
     externalConnection.url        = &currentURL;
-    externalConnection.complete   = {[this](Result result) { completeTransportSetup(result); }};
-    externalConnection.fail       = {[this](Result result) { fail(result); }};
+    externalConnection.complete   = {[this, generation = transportGeneration](Result result)
+                                     {
+                                       if (generation == transportGeneration)
+                                           completeTransportSetup(result);
+                                   }};
+    externalConnection.fail       = {[this, generation = transportGeneration](Result result)
+                                     {
+                                   if (generation == transportGeneration)
+                                       fail(result);
+                               }};
 
     transportCallbackDepth++;
     Result result = externalConnector(externalConnection);
@@ -578,7 +591,8 @@ Result HttpAsyncClient::beginSocketConnection()
     SC_TRY(remoteAddress.fromAddressPort({ipAddress, true, StringEncoding::Ascii}, currentURL.port));
     SC_TRY(eventLoop->createAsyncTCPSocket(remoteAddress.getAddressFamily(), connection->socket));
 
-    state = State::Connecting;
+    state           = State::Connecting;
+    transportActive = true;
     return connectAsync.start(*eventLoop, connection->socket, remoteAddress);
 }
 
@@ -612,8 +626,16 @@ void HttpAsyncClient::onConnected(AsyncSocketConnect::Result& result)
         setup.connection = connection;
         setup.eventLoop  = eventLoop;
         setup.url        = &currentURL;
-        setup.complete   = {[this](Result setupResult) { completeTransportSetup(setupResult); }};
-        setup.fail       = {[this](Result transportError) { fail(transportError); }};
+        setup.complete   = {[this, generation = transportGeneration](Result setupResult)
+                            {
+                              if (generation == transportGeneration)
+                                  completeTransportSetup(setupResult);
+                          }};
+        setup.fail       = {[this, generation = transportGeneration](Result transportError)
+                            {
+                          if (generation == transportGeneration)
+                              fail(transportError);
+                      }};
 
         Result nativeSocket = connection->socket.get(setup.nativeSocket,
                                                      Result::Error(HttpResultCategory, HttpError::ClientSocketInvalid));
@@ -665,7 +687,7 @@ Result HttpAsyncClient::rememberConnectedOrigin()
 
 void HttpAsyncClient::completeTransportSetup(Result result)
 {
-    if (state != State::Connecting or connection == nullptr)
+    if (state != State::Connecting or connection == nullptr or reconnectPending)
     {
         return;
     }
@@ -686,10 +708,11 @@ void HttpAsyncClient::completeTransportSetup(Result result)
             *this);
     const bool addedPipelineError =
         connection->pipeline.eventError.addListener<HttpAsyncClient, &HttpAsyncClient::onPipelineError>(*this);
-    SC_HTTP_ASSERT_RELEASE(addedReadableError);
-    SC_HTTP_ASSERT_RELEASE(addedWritableError);
-    SC_HTTP_ASSERT_RELEASE(addedReadableEnd);
-    SC_HTTP_ASSERT_RELEASE(addedPipelineError);
+    if (not addedReadableError or not addedWritableError or not addedReadableEnd or not addedPipelineError)
+    {
+        fail(Result::Error(HttpResultCategory, HttpError::ClientResponseListenerUnavailable));
+        return;
+    }
 
     Result origin = rememberConnectedOrigin();
     if (not origin)
@@ -1165,7 +1188,11 @@ void HttpAsyncClient::onResponseData(AsyncBufferView::ID bufferID)
 
     const bool addedBodyData = connection->getReadableTransportStream()
                                    .eventData.addListener<HttpAsyncClient, &HttpAsyncClient::onResponseBodyData>(*this);
-    SC_HTTP_ASSERT_RELEASE(addedBodyData);
+    if (not addedBodyData)
+    {
+        fail(Result::Error(HttpResultCategory, HttpError::ClientResponseListenerUnavailable));
+        return;
+    }
     state = State::StreamingResponse;
 }
 
@@ -1261,7 +1288,10 @@ void HttpAsyncClient::closeConnection(bool preserveReconnectListeners)
         .eventEnd.removeListener<HttpAsyncClient, &HttpAsyncClient::onReadableEnd>(*this);
     (void)connection->pipeline.eventError.removeListener<HttpAsyncClient, &HttpAsyncClient::onPipelineError>(*this);
     (void)connection->pipeline.unpipe();
-    if (transportClose.isValid())
+    const bool notifyClose = transportActive;
+    transportActive        = false;
+    transportGeneration++;
+    if (notifyClose and transportClose.isValid())
     {
         transportCallbackDepth++;
         transportClose();

@@ -364,6 +364,105 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
             output.destroy();
             SC_TEST_EXPECT(loop.close());
         }
+        if (test_section("cancel delayed transport setup"))
+        {
+            AsyncEventLoop loop;
+            SC_TEST_EXPECT(loop.create());
+            using Connection = HttpAsyncConnection<3, 3, 1024, 1024>;
+            Connection             storage[1];
+            HttpAsyncServer        server;
+            unsigned               errors = 0;
+            unsigned               closes = 0;
+            Function<void(Result)> ready;
+            Function<void(Result)> failed;
+            SC_TEST_EXPECT(server.init(Span<Connection>(storage)));
+            SC_TEST_EXPECT(server.setTransportSetup({[&ready, &failed](HttpAsyncServerTransportSetup& setup)
+                                                     {
+                                                         ready  = setup.complete;
+                                                         failed = setup.fail;
+                                                         return Result(true);
+                                                     }}));
+            SC_TEST_EXPECT(server.setTransportClose({[&closes](HttpConnection&) { closes++; }}));
+            server.onError = [&errors](Result) { errors++; };
+            SC_TEST_EXPECT(server.startExternal(loop));
+            ManualRequestStream    first;
+            RecordedWritableStream firstOutput;
+            SC_TEST_EXPECT(first.init(storage[0].buffersPool));
+            SC_TEST_EXPECT(firstOutput.init(storage[0].buffersPool));
+            SC_TEST_EXPECT(server.acceptExternalConnection(storage[0], first, firstOutput));
+            auto oldReady   = ready;
+            auto oldFailure = failed;
+            failed(Result::Error(HttpResultCategory, HttpError::ServerNotStarted));
+            SC_TEST_EXPECT(errors == 1);
+            SC_TEST_EXPECT(closes == 1);
+            ManualRequestStream    second;
+            RecordedWritableStream secondOutput;
+            SC_TEST_EXPECT(second.init(storage[0].buffersPool));
+            SC_TEST_EXPECT(secondOutput.init(storage[0].buffersPool));
+            SC_TEST_EXPECT(server.acceptExternalConnection(storage[0], second, secondOutput));
+            oldReady(Result(true));
+            SC_TEST_EXPECT(second.canStart());
+            oldFailure(Result::Error(HttpResultCategory, HttpError::ServerNotStarted));
+            SC_TEST_EXPECT(errors == 1);
+            SC_TEST_EXPECT(closes == 1);
+            SC_TEST_EXPECT(server.stop());
+            ready(Result(true));
+            failed(Result::Error(HttpResultCategory, HttpError::ServerNotStarted));
+            SC_TEST_EXPECT(server.close());
+            SC_TEST_EXPECT(errors == 1);
+            SC_TEST_EXPECT(closes == 2);
+            SC_TEST_EXPECT(loop.close());
+        }
+        if (test_section("stop during transport shutdown"))
+        {
+            struct DelayedInput : ManualRequestStream
+            {
+                bool   closing = false;
+                Result asyncDestroyReadable() override
+                {
+                    closing = true;
+                    return Result(true);
+                }
+                Result retire() { return finishedDestroyingReadable(); }
+            } input;
+            AsyncEventLoop loop;
+            SC_TEST_EXPECT(loop.create());
+            using Connection = HttpAsyncConnection<3, 3, 1024, 1024>;
+            Connection             storage[1];
+            HttpAsyncServer        server;
+            unsigned               closes = 0;
+            Function<void(Result)> shutdown;
+            RecordedWritableStream output;
+            SC_TEST_EXPECT(server.init(Span<Connection>(storage)));
+            SC_TEST_EXPECT(server.claimTransport(&storage));
+            SC_TEST_EXPECT(server.setTransportShutdown({[&shutdown](HttpConnection&, Function<void(Result)> complete)
+                                                        {
+                                                            shutdown = move(complete);
+                                                            return Result(true);
+                                                        }},
+                                                       &storage));
+            SC_TEST_EXPECT(server.setTransportClose({[&closes](HttpConnection&) { closes++; }}, &storage));
+            server.onRequest = [](HttpConnection& connection)
+            { SC_ASSERT_RELEASE(connection.response.sendEmpty(200)); };
+            SC_TEST_EXPECT(server.startExternal(loop));
+            SC_TEST_EXPECT(input.init(storage[0].buffersPool));
+            SC_TEST_EXPECT(output.init(storage[0].buffersPool));
+            SC_TEST_EXPECT(server.acceptExternalConnection(storage[0], input, output));
+            SC_TEST_EXPECT(input.deliver("GET / HTTP/1.1\r\nConnection: close\r\n\r\n"));
+            while (output.flushOne()) {}
+            SC_TEST_EXPECT(shutdown.isValid());
+            SC_TEST_EXPECT(server.stop());
+            SC_TEST_EXPECT(input.closing);
+            SC_TEST_EXPECT(server.getConnections().getNumActiveConnections() == 1);
+            SC_TEST_EXPECT(not server.releaseTransport(&storage));
+            shutdown(Result(true));
+            SC_TEST_EXPECT(closes == 1);
+            SC_TEST_EXPECT(input.retire());
+            SC_TEST_EXPECT(server.getConnections().getNumActiveConnections() == 0);
+            SC_TEST_EXPECT(server.close());
+            SC_TEST_EXPECT(server.releaseTransport(&storage));
+            SC_TEST_EXPECT(loop.close());
+        }
         if (test_section("transport hook ownership"))
         {
             HttpAsyncServer server;

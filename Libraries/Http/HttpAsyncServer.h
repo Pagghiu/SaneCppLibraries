@@ -190,7 +190,16 @@ struct SC_HTTP_EXPORT HttpAsyncServer
 
     const void* transportOwner = nullptr;
 
-    uint32_t transportCallbackDepth = 0;
+    uint32_t transportCallbackDepth  = 0;
+    uint32_t nextTransportGeneration = 0;
+
+    // Keep callbacks within Function storage without retaining a pointer to a retired connection.
+    struct TransportKey
+    {
+        uint32_t index;
+        uint32_t generation;
+    };
+    HttpConnection* findTransport(TransportKey key);
 
     enum class State
     {

@@ -258,6 +258,8 @@ struct HttpAsyncServer::EventCloseListener
 
 void HttpAsyncServer::onNewClient(AsyncSocketAccept::Result& result)
 {
+    if (state != State::Started)
+        return;
     SocketDescriptor acceptedClient;
     Result           accepted = result.moveTo(acceptedClient);
     if (not accepted)
@@ -323,8 +325,20 @@ Result HttpAsyncServer::beginHttpConnection(HttpConnection& client)
     return Result(true);
 }
 
+HttpConnection* HttpAsyncServer::findTransport(TransportKey key)
+{
+    if (state != State::Started or key.index >= connections.getNumTotalConnections())
+        return nullptr;
+    HttpConnection& client = connections.getConnectionAt(key.index);
+    if (client.transportGeneration != key.generation or
+        (client.state != HttpConnection::State::SettingUp and client.state != HttpConnection::State::Active))
+        return nullptr;
+    return &client;
+}
+
 Result HttpAsyncServer::beginTransportConnection(HttpConnection& client)
 {
+    client.transportGeneration = ++nextTransportGeneration;
     if (not transportSetup.isValid())
     {
         return beginHttpConnection(client);
@@ -333,14 +347,23 @@ Result HttpAsyncServer::beginTransportConnection(HttpConnection& client)
     HttpAsyncServerTransportSetup setup;
     setup.connection = &client;
     setup.eventLoop  = eventLoop;
-    setup.complete   = {[this, &client](Result result) { onTransportSetupComplete(client, result); }};
-    setup.fail       = {[this, &client](Result result)
-                        {
-                      if (onError.isValid())
+    client.state     = HttpConnection::State::SettingUp;
+    const TransportKey key{static_cast<uint32_t>(client.getConnectionID().getIndex()), client.transportGeneration};
+    setup.complete = {[this, key](Result result)
                       {
-                          onError(result);
+                          HttpConnection* slot = findTransport(key);
+                          if (slot != nullptr and slot->state == HttpConnection::State::SettingUp)
+                              onTransportSetupComplete(*slot, result);
+                      }};
+    setup.fail     = {[this, key](Result result)
+                      {
+                      if (HttpConnection* slot = findTransport(key))
+                      {
+                          if (onError.isValid())
+                              onError(result);
+                          if (findTransport(key) != nullptr)
+                              closeAsync(*slot);
                       }
-                      closeAsync(client);
                   }};
     transportCallbackDepth++;
     Result result = transportSetup(setup);
@@ -360,6 +383,7 @@ void HttpAsyncServer::onTransportSetupComplete(HttpConnection& client, Result re
         return;
     }
 
+    client.state = HttpConnection::State::Active;
     Result setup = beginHttpConnection(client);
     if (not setup)
     {
@@ -431,6 +455,8 @@ void HttpAsyncServer::onStreamReceive(HttpConnection& client, AsyncBufferView::I
         }
 
         onRequest(client);
+        if (client.state != HttpConnection::State::Active)
+            return;
 
         if (client.isWebSocketUpgraded())
         {
@@ -566,13 +592,16 @@ void HttpAsyncServer::shutdownTransport(HttpConnection& client)
         return;
     }
 
-    Function<void(Result)> complete = {[this, &client](Result result)
+    const TransportKey     key{static_cast<uint32_t>(client.getConnectionID().getIndex()), client.transportGeneration};
+    Function<void(Result)> complete = {[this, key](Result result)
                                        {
-                                           if (not result and onError.isValid())
+                                           if (HttpConnection* slot = findTransport(key))
                                            {
-                                               onError(result);
+                                               if (not result and onError.isValid())
+                                                   onError(result);
+                                               if (findTransport(key) != nullptr)
+                                                   closeAsync(*slot);
                                            }
-                                           closeAsync(client);
                                        }};
     transportCallbackDepth++;
     Result shutdown = transportShutdown(client, move(complete));
@@ -589,10 +618,9 @@ void HttpAsyncServer::shutdownTransport(HttpConnection& client)
 
 void HttpAsyncServer::closeAsync(HttpConnection& client)
 {
-    if (client.state == HttpConnection::State::Inactive)
-    {
+    if (client.state == HttpConnection::State::Inactive or client.state == HttpConnection::State::Closing)
         return;
-    }
+    client.state        = HttpConnection::State::Closing;
     client.requestCount = 0;
     if (client.request.hasReceivedHeaders() and not client.request.isBodyComplete() and
         not client.request.getReadableStream().hasBeenDestroyed())

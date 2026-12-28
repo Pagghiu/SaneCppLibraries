@@ -528,10 +528,14 @@ struct SC_HTTP_EXPORT HttpConnection : public HttpConnectionBase
     enum class State
     {
         Inactive,
+        SettingUp,
+        Closing,
         Active
     };
     friend struct HttpConnectionsPool;
     friend struct HttpAsyncServer;
+
+    uint32_t transportGeneration = 0;
 
     State state = State::Inactive;
     ID    connectionID;
