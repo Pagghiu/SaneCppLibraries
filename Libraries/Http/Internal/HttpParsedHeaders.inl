@@ -145,8 +145,8 @@ Result HttpParsedHeaders::unshiftPendingBody(Span<const char> readData, AsyncRea
     const size_t        bodyLength = readData.sizeInBytes() - bodyOffset;
     AsyncBufferView::ID childID;
     SC_TRY(stream.getBuffersPool().createChildView(bufferID, bodyOffset, bodyLength, childID));
-    SC_TRY(stream.unshift(childID));
+    Result queued = stream.unshift(childID);
     stream.getBuffersPool().unrefBuffer(childID);
-    return Result(true);
+    return queued;
 }
 } // namespace SC

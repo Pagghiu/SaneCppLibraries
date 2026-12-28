@@ -74,8 +74,14 @@ Result HttpAsyncClient::init(HttpConnectionBase& storage)
 
 Result HttpAsyncClient::close()
 {
+    if (state == State::Closing)
+        return Result(true);
+    if (not connectAsync.isFree() and not connectAsync.isCancelling())
+        SC_TRY(connectAsync.stop(*eventLoop));
+    state = State::Closing;
     detachResponseDecompression();
-    response.failBodyStream(Result::Error(HttpResultCategory, HttpError::ClientClosed));
+    if (currentRequest != nullptr and responseDelivered)
+        response.failBodyStream(Result::Error(HttpResultCategory, HttpError::ClientClosed));
     response.abortBodyStream();
     closeConnection();
     state             = State::Idle;
@@ -192,12 +198,9 @@ Result HttpAsyncClient::startRequest(AsyncEventLoop& loop, const RequestPreset& 
     if (webSocketUpgraded)
         return Result::Error(HttpResultCategory, HttpError::ClientConnectionUpgraded);
 
-    if (state != State::Idle and response.isBodyComplete() and not responseFinalized)
-    {
-        finalizeResponse(false);
-    }
-
-    if (state != State::Idle)
+    if (state != State::Idle or currentRequest != nullptr or not connectAsync.isFree() or
+        (not hasOpenConnection and (not connection->readableSocketStream.request.isFree() or
+                                    not connection->writableSocketStream.request.isFree())))
         return Result::Error(HttpResultCategory, HttpError::ClientRequestInProgress);
     eventLoop = &loop;
     return startPreparedRequest(preset);
@@ -208,11 +211,20 @@ Result HttpAsyncClient::startPreparedRequest(const RequestPreset& preset)
     currentPreset     = preset;
     currentRequest    = &request;
     responseDelivered = false;
-    responseFinalized = false;
 
-    SC_TRY(prepareRequest(currentPreset));
-    SC_TRY(ensureConnected());
-    return Result(true);
+    Result prepared = prepareRequest(currentPreset);
+    if (not prepared)
+    {
+        response.abortBodyStream();
+        currentRequest = nullptr;
+        return prepared;
+    }
+    Result connected = ensureConnected();
+    if (not connected and currentRequest != nullptr)
+    {
+        (void)close();
+    }
+    return connected;
 }
 
 Result HttpAsyncClient::detachWebSocketTransport(HttpWebSocketTransportView& transport)
@@ -572,6 +584,8 @@ Result HttpAsyncClient::beginSocketConnection()
 
 void HttpAsyncClient::onConnected(AsyncSocketConnect::Result& result)
 {
+    if (state != State::Connecting)
+        return;
     if (not result.isValid())
     {
         fail(result.isValid());
@@ -757,6 +771,8 @@ Result HttpAsyncClient::beginRequestSend()
     if (onPrepareRequest.isValid())
     {
         onPrepareRequest(request);
+        if (currentRequest == nullptr)
+            return Result(true);
     }
 
     SC_TRY(validateActiveRequest());
@@ -1102,6 +1118,8 @@ void HttpAsyncClient::onResponseData(AsyncBufferView::ID bufferID)
     {
         responseDelivered = true;
         onResponse(response);
+        if (currentRequest == nullptr)
+            return;
     }
 
     Result startBodyStream = startResponseStreams();
@@ -1130,6 +1148,8 @@ void HttpAsyncClient::onResponseData(AsyncBufferView::ID bufferID)
         Result processBuffered = response.processBodyData(connection->getReadableTransportStream(), bufferedBodyID,
                                                           {readData.data() + bodyOffset, bufferedBodyBytes}, false);
         connection->buffersPool.unrefBuffer(bufferedBodyID);
+        if (currentRequest == nullptr)
+            return;
         if (not processBuffered)
         {
             fail(processBuffered);
@@ -1160,6 +1180,8 @@ void HttpAsyncClient::onResponseBodyData(AsyncBufferView::ID bufferID)
     }
 
     Result process = response.processBodyData(connection->getReadableTransportStream(), bufferID, readData, false);
+    if (currentRequest == nullptr)
+        return;
     if (not process)
     {
         fail(process);
@@ -1175,15 +1197,10 @@ void HttpAsyncClient::onResponseBodyData(AsyncBufferView::ID bufferID)
     }
 }
 
-void HttpAsyncClient::finishResponse() { finalizeResponse(true); }
-
-void HttpAsyncClient::finalizeResponse(bool shouldFinishBodyStream)
+void HttpAsyncClient::finishResponse()
 {
-    if (responseFinalized)
-    {
+    if (currentRequest == nullptr)
         return;
-    }
-    responseFinalized = true;
 
     requestCount++;
 
@@ -1191,14 +1208,12 @@ void HttpAsyncClient::finalizeResponse(bool shouldFinishBodyStream)
     {
         state          = State::Idle;
         currentRequest = nullptr;
-        if (shouldFinishBodyStream)
-        {
-            response.finishBodyStream();
-        }
+        response.finishBodyStream();
         return;
     }
 
-    const bool keepAlive = currentRequest != nullptr and currentRequest->getKeepAlive() and response.getKeepAlive() and
+    const bool keepAlive = currentRequest->getKeepAlive() and response.getKeepAlive() and
+                           not connection->getWritableTransportStream().isStillWriting() and
                            response.getParser().statusCode != 101 and
                            response.getBodyFramingKind() != HttpBodyFramingKind::CloseDelimited;
 
@@ -1217,15 +1232,11 @@ void HttpAsyncClient::finalizeResponse(bool shouldFinishBodyStream)
     state          = State::Idle;
     currentRequest = nullptr;
 
-    if (shouldFinishBodyStream)
-    {
-        response.finishBodyStream();
-    }
-
-    if (not keepAlive and state == State::Idle and currentRequest == nullptr)
+    if (not keepAlive)
     {
         closeConnection();
     }
+    response.finishBodyStream();
 }
 
 void HttpAsyncClient::closeConnection(bool preserveReconnectListeners)
@@ -1272,8 +1283,12 @@ void HttpAsyncClient::closeConnection(bool preserveReconnectListeners)
 
 void HttpAsyncClient::fail(Result error)
 {
+    if (state == State::Closing)
+        return;
+    state = State::Closing;
     detachResponseDecompression();
-    response.failBodyStream(error);
+    if (currentRequest != nullptr and responseDelivered)
+        response.failBodyStream(error);
     response.abortBodyStream();
     closeConnection();
     state          = State::Idle;
@@ -1298,7 +1313,6 @@ void HttpAsyncClient::onReadableEnd()
     if (state == State::StreamingResponse and response.getBodyFramingKind() == HttpBodyFramingKind::CloseDelimited and
         response.hasReceivedHeaders())
     {
-        response.finishBodyStream();
         finishResponse();
     }
     else if (response.isBodyComplete() and response.hasReceivedHeaders())

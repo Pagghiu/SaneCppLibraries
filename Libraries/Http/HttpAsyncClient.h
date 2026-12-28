@@ -356,6 +356,7 @@ struct SC_HTTP_EXPORT HttpAsyncClient
     enum class State : uint8_t
     {
         Idle,
+        Closing,
         Connecting,
         Sending,
         WaitingResponse,
@@ -380,7 +381,6 @@ struct SC_HTTP_EXPORT HttpAsyncClient
     void                 completeTransportSetup(Result result);
     [[nodiscard]] Result rememberConnectedOrigin();
 
-    void finalizeResponse(bool finishBodyStream);
     void closeConnection(bool preserveReconnectListeners = false);
     void finishResponse();
     void fail(Result error);
@@ -448,7 +448,6 @@ struct SC_HTTP_EXPORT HttpAsyncClient
 
     bool hasOpenConnection = false;
     bool responseDelivered = false;
-    bool responseFinalized = false;
     bool webSocketUpgraded = false;
 
     uint8_t reconnectClosuresPending = 0;

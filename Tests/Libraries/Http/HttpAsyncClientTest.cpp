@@ -146,8 +146,8 @@ struct SC::HttpAsyncClientTest : public SC::TestCase
                            fixtureError(HttpAsyncClientFixtureError::PreflightRejected));
             SC_TEST_EXPECT(calls == 1);
             SC_TEST_EXPECT(callbackRelease.isError(HttpResultCategory, HttpError::TransportMutationRequiresQuiescence));
-            SC_TEST_EXPECT(client.close());
             SC_TEST_EXPECT(client.releaseTransport(&firstOwner));
+            SC_TEST_EXPECT(client.close());
             SC_TEST_EXPECT(client.claimTransport(&replacementOwner));
             SC_TEST_EXPECT(not client.releaseTransport(&firstOwner));
             SC_TEST_EXPECT(client.setTransportSetup({}, &replacementOwner));
@@ -156,6 +156,28 @@ struct SC::HttpAsyncClientTest : public SC::TestCase
             SC_TEST_EXPECT(client.claimTransport(&firstOwner)
                                .isError(HttpResultCategory, HttpError::TransportHooksAlreadyConfigured));
             SC_TEST_EXPECT(client.clearTransportSetup());
+            SC_TEST_EXPECT(loop.close());
+        }
+        if (test_section("cancel pending connection"))
+        {
+            AsyncEventLoop loop;
+            SC_TEST_EXPECT(loop.create());
+            ClientConnection storage;
+            HttpAsyncClient  client;
+            unsigned         errors = 0;
+            SC_TEST_EXPECT(client.init(storage));
+            SC_TEST_EXPECT(client.claimTransport(&storage));
+            client.onError = [&errors](Result) { errors++; };
+            String url     = StringEncoding::Ascii;
+            SC_TEST_EXPECT(StringBuilder::format(url, "http://127.0.0.1:{}/", report.mapPort(26145)));
+            SC_TEST_EXPECT(client.get(loop, url.view()));
+            SC_TEST_EXPECT(
+                client.get(loop, url.view()).isError(HttpResultCategory, HttpError::ClientRequestInProgress));
+            SC_TEST_EXPECT(client.close());
+            SC_TEST_EXPECT(client.close());
+            SC_TEST_EXPECT(loop.run());
+            SC_TEST_EXPECT(errors == 0);
+            SC_TEST_EXPECT(client.releaseTransport(&storage));
             SC_TEST_EXPECT(loop.close());
         }
         if (test_section("collector completion lifetime"))

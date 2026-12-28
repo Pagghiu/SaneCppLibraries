@@ -548,12 +548,13 @@ void HttpAsyncServer::onRequestBodyData(HttpConnection& client, AsyncBufferView:
         return;
     }
 
-    if (client.request.isBodyComplete())
+    if (client.state == HttpConnection::State::Active and client.request.isBodyComplete())
     {
         const bool removed =
             client.getReadableTransportStream().eventData.removeListener(EventBodyDataListener{*this, client});
         (void)(removed);
         client.getReadableTransportStream().pause();
+        client.request.finishBodyStream();
     }
 }
 

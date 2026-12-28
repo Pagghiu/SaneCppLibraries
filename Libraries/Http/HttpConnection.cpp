@@ -575,9 +575,11 @@ Result HttpIncomingMessage::processBodyData(AsyncReadableStream& sourceStream, A
 
         const uint64_t remainingBeforePush = bodyBytesRemaining;
         const bool     shouldContinue      = pushBodyData(bufferID, readData.sizeInBytes());
-        if (not bodyStream.hasBeenDestroyed())
+        if (bodyStream.hasBeenDestroyed())
+            return Result(true);
+        if (shouldContinue)
         {
-            bodyStream.reactivate(shouldContinue);
+            bodyStream.reactivate(true);
         }
         if (bodyFramingKind == HttpBodyFramingKind::ContentLength)
         {
@@ -590,10 +592,6 @@ Result HttpIncomingMessage::processBodyData(AsyncReadableStream& sourceStream, A
                 if (bodyBytesRemaining + readData.sizeInBytes() != remainingBeforePush)
                     return Result::Error(HttpResultCategory, HttpError::BodyStreamConsumptionMismatch);
             }
-        }
-        if (bodyFramingKind == HttpBodyFramingKind::ContentLength and bodyBytesRemaining == 0)
-        {
-            finishBodyStream();
         }
         if (not shouldContinue)
         {
@@ -673,9 +671,11 @@ Result HttpIncomingMessage::processBodyData(AsyncReadableStream& sourceStream, A
             SC_TRY(sourceStream.getBuffersPool().createChildView(bufferID, rawOffset, toEmit, childID));
             const bool shouldContinue = pushBodyData(childID, toEmit);
             sourceStream.getBuffersPool().unrefBuffer(childID);
-            if (not bodyStream.hasBeenDestroyed())
+            if (bodyStream.hasBeenDestroyed())
+                return Result(true);
+            if (shouldContinue)
             {
-                bodyStream.reactivate(shouldContinue);
+                bodyStream.reactivate(true);
             }
             chunkedBytesRemaining -= toEmit;
             rawOffset += toEmit;
@@ -690,8 +690,9 @@ Result HttpIncomingMessage::processBodyData(AsyncReadableStream& sourceStream, A
                     AsyncBufferView::ID pendingID;
                     SC_TRY(sourceStream.getBuffersPool().createChildView(
                         bufferID, rawOffset, readData.sizeInBytes() - rawOffset, pendingID));
-                    SC_TRY(sourceStream.unshift(pendingID));
+                    Result queued = sourceStream.unshift(pendingID);
                     sourceStream.getBuffersPool().unrefBuffer(pendingID);
+                    SC_TRY(queued);
                 }
                 sourceStream.pause();
                 return Result(true);
@@ -733,15 +734,15 @@ Result HttpIncomingMessage::processBodyData(AsyncReadableStream& sourceStream, A
                     AsyncBufferView::ID pendingID;
                     SC_TRY(sourceStream.getBuffersPool().createChildView(
                         bufferID, rawOffset, readData.sizeInBytes() - rawOffset, pendingID));
-                    SC_TRY(sourceStream.unshift(pendingID));
+                    Result queued = sourceStream.unshift(pendingID);
                     sourceStream.getBuffersPool().unrefBuffer(pendingID);
+                    SC_TRY(queued);
                 }
                 else
                 {
                     return Result::Error(HttpResultCategory, HttpError::PipelinedBodyUnsupported);
                 }
             }
-            finishBodyStream();
             return Result(true);
         case ChunkedState::Finished:
             if (allowTrailingData)
@@ -749,8 +750,9 @@ Result HttpIncomingMessage::processBodyData(AsyncReadableStream& sourceStream, A
                 AsyncBufferView::ID pendingID;
                 SC_TRY(sourceStream.getBuffersPool().createChildView(bufferID, rawOffset,
                                                                      readData.sizeInBytes() - rawOffset, pendingID));
-                SC_TRY(sourceStream.unshift(pendingID));
+                Result queued = sourceStream.unshift(pendingID);
                 sourceStream.getBuffersPool().unrefBuffer(pendingID);
+                SC_TRY(queued);
                 return Result(true);
             }
             return Result::Error(HttpResultCategory, HttpError::PipelinedBodyUnsupported);
