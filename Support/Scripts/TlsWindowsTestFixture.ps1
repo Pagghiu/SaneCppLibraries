@@ -26,6 +26,7 @@ function Invoke-TlsWindowsTestFixture {
     param(
         [Parameter(Mandatory)][scriptblock]$Run,
         [switch]$IncludeChain,
+        [switch]$IncludeRenewal,
         [switch]$AllowBorrowedFixture,
         [string]$OutputDirectory
     )
@@ -36,6 +37,10 @@ function Invoke-TlsWindowsTestFixture {
         SC_TLS_BORROWED_INTERMEDIATE_DER = 'intermediate.der'
         SC_TLS_BORROWED_WRONG_DER = 'wrong-leaf.der'
         SC_TLS_BORROWED_ROOT_PEM = 'root.pem'
+    }
+    if ($IncludeRenewal) {
+        if (-not $IncludeChain) { throw 'Renewal requires a chain fixture' }
+        $files.SC_TLS_RENEWED_LEAF_DER = 'renewed.der'
     }
     $environment = @{}
     foreach ($variable in @($nameVariable) + @($files.Keys)) {
@@ -84,6 +89,11 @@ function Invoke-TlsWindowsTestFixture {
             $intermediate = $intermediateRequest.Create($root.SubjectName, $rootSigner, $notBefore, $notAfter, [byte[]]@(1))
             $intermediateSigner = [X509SignatureGenerator]::CreateForRSA($intermediateKey, $padding)
             $leaf = $request.Create($intermediate.SubjectName, $intermediateSigner, $notBefore, $notAfter, [byte[]]@(1))
+            if ($IncludeRenewal) {
+                $renewed = $request.Create($intermediate.SubjectName, $intermediateSigner, $notBefore, $notAfter, [byte[]]@(3))
+                try { [IO.File]::WriteAllBytes((Join-Path $directory 'renewed.der'), $renewed.RawData) }
+                finally { $renewed.Dispose() }
+            }
             $wrongKey = [RSACng]::new(2048)
             $wrongLeaf = (New-TlsTestLeafRequest $wrongKey).Create($intermediate.SubjectName, $intermediateSigner,
                 $notBefore, $notAfter, [byte[]]@(2))

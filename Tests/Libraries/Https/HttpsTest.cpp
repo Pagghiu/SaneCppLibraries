@@ -1966,7 +1966,6 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVers
     return Result::Explicit(context.ready == (required == TlsVersion::Unknown ? 3 : 2));
 }
 
-#if SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
 static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backend)
 {
     using namespace SC;
@@ -1979,8 +1978,22 @@ static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backe
 #endif
     AsyncEventLoop loop;
     SC_TRY(createHttpsTestEventLoop(loop));
+    auto options = server.forNegotiation(backend);
+#if SC_PLATFORM_WINDOWS
+    static TlsTestBorrowedIdentity fixture;
+    static char                    renewed[16384];
+    SC_TRY(Result::Explicit(fixture.load()));
+    TlsServerIdentity first;
+    first.certificate   = fixture.identity.leafCertificateDer;
+    first.intermediates = fixture.identity.intermediateCertificatesDer;
+    first.keyName       = fixture.identity.keyName;
+    SC_TRY(options.tls.setIdentity(first));
+    auto second = first;
+    SC_TRY(Result::Explicit(fixture.certificate("SC_TLS_RENEWED_LEAF_DER", renewed, second.certificate)));
+    auto invalid        = first;
+    invalid.certificate = fixture.wrongLeafDer;
+#else
     TlsServerCredentials first, second, invalid;
-    auto                 options = server.forNegotiation(backend);
 #if SC_PLATFORM_APPLE
     options = server.forVersion(TlsVersion::TLS12);
 #endif
@@ -1990,6 +2003,7 @@ static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backe
     SC_TRY(options.setPemIdentity(first, leaf, key));
     SC_TRY(second.provision({HttpsTestWrongHostCertificate, sizeof(HttpsTestWrongHostCertificate) - 1}, otherKey));
     SC_TRY(invalid.provision(leaf, otherKey));
+#endif
     SC_TRY(Result::Explicit(not server.replaceIdentity(second)));
     const auto wrongPolicy = server.forVersion(TlsVersion::TLS13);
     server.onRequest       = [](HttpConnection&) {};
@@ -2045,12 +2059,17 @@ static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backe
     SC_TRY(loop.close());
     SC_TRY(status);
     SC_TRY(Result::Explicit(requests == 7 and not server.hasPreviousIdentityPeers()));
+#if SC_PLATFORM_WINDOWS
+    return Result(true);
+#else
     options = {};
     SC_TRY(invalid.close());
     SC_TRY(second.close());
     return first.close();
+#endif
 }
 
+#if SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
 static SC::Result checkPreparedHttpsRestart(SC::uint16_t port)
 {
     using namespace SC;
@@ -2152,6 +2171,7 @@ struct SC::HttpsTest : public SC::TestCase
         {
             SC_TEST_EXPECT(checkPreparedHttpsRestart(report.mapPort(9074)));
         }
+#endif
         if (test_section("live HTTPS identity rotation", Execute::OnlyExplicit))
         {
             SC_TEST_EXPECT(serveHttpsRotation(report.mapPort(9075), TlsBackendKind::Auto));
@@ -2161,7 +2181,6 @@ struct SC::HttpsTest : public SC::TestCase
         {
             SC_TEST_EXPECT(serveHttpsRotation(report.mapPort(9075), TlsBackendKind::OpenSSL3));
         }
-#endif
 #endif
 #endif
 #if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)

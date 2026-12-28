@@ -29,6 +29,8 @@ Qualification: CheckHttpsRotation.py checks rollback, two distinct verified
 leaves, an outstanding handshake, an established peer, busy rejection and
 rotation back on Linux GnuTLS/OpenSSL and macOS Secure Transport. Use an
 OpenSSL-backed Python (the system LibreSSL build may reject these fixture
-anchors). Windows lifecycle checks cover native borrowed-key preflight,
-missing keys, mismatched leaf with chain fixtures and valid replacement.
-They do not establish rollover between two live Schannel key generations.
+anchors). Windows lifecycle checks cover missing keys, mismatched leaves
+and valid replacement. With Invoke-TlsWindowsTestFixture -IncludeChain
+-IncludeRenewal, the rotation driver checks the exact Schannel leaf before,
+during and after a renewal on the same borrowed key. This verifies certificate
+renewal, not rollover between two distinct persisted keys.

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # Copyright (c) Stefano Cristiano
 # SPDX-License-Identifier: MIT
-"""Exercise in-place rotation on Linux socket providers and macOS Secure Transport."""
+"""Exercise socket identity rotation. On Windows run inside the IncludeRenewal fixture."""
 import argparse
 import http.client
+import os
 from pathlib import Path
 import select
 import socket
@@ -13,16 +14,23 @@ import sys
 import tempfile
 import time
 
-from CheckPortablePem import BUILD, fixture
+if os.name == "nt":
+    # The embedded Python distribution does not search the script directory.
+    BUILD = str(Path(__file__).resolve().parents[2] / "SC.bat")
+else:
+    from CheckPortablePem import BUILD, fixture
 
 
 def connect(port, new=False, pause=False):
-    name = "api.localhost" if new else "localhost"
-    leaf = fixture("HttpsTestWrongHostCertificate" if new else "HttpsTestAppleCertificate").decode()
-    with tempfile.NamedTemporaryFile() as ca:
-        ca.write(leaf.encode())
-        ca.flush()
-        context = ssl.create_default_context(cafile=ca.name)
+    if os.name == "nt":
+        name = "localhost"
+        context = ssl.create_default_context(cafile=os.environ["SC_TLS_BORROWED_ROOT_PEM"])
+        expected = Path(os.environ["SC_TLS_RENEWED_LEAF_DER" if new else "SC_TLS_BORROWED_LEAF_DER"]).read_bytes()
+    else:
+        name = "api.localhost" if new else "localhost"
+        leaf = fixture("HttpsTestWrongHostCertificate" if new else "HttpsTestAppleCertificate").decode()
+        expected = ssl.PEM_cert_to_DER_cert(leaf)
+        context = ssl.create_default_context(cadata=leaf)
     context.minimum_version = context.maximum_version = (
         ssl.TLSVersion.TLSv1_2 if sys.platform == "darwin" else ssl.TLSVersion.TLSv1_3)
     tcp = socket.create_connection(("127.0.0.1", port), timeout=2)
@@ -38,10 +46,13 @@ def connect(port, new=False, pause=False):
         else:
             raise RuntimeError("Handshake did not pause")
         peer.settimeout(2)
+    peer.expected_leaf = expected
     return peer
 
 
 def request(peer):
+    if peer.getpeercert(binary_form=True) != peer.expected_leaf:
+        raise RuntimeError("Incorrect certificate generation")
     peer.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
     with http.client.HTTPResponse(peer) as response:
         response.begin()
