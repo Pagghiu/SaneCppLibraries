@@ -41,16 +41,18 @@ struct BasicHttpsServerExample
     StringView provider   = "auto";
     StringView tlsVersion = "1.2";
 
-    using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
-    Connection connections[4];
+    using Connection                 = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
+    static constexpr size_t Capacity = 4;
+
+    Connection connections[Capacity];
 
     char                 identityMemory[64 * 1024];
     Span<const char>     intermediates[1];
     TlsServerCredentials credentials;
 
-    AsyncEventLoop   loop;
-    HttpsServer<4>   server;
-    AsyncLoopTimeout lifetime;
+    AsyncEventLoop        loop;
+    HttpsServer<Capacity> server;
+    AsyncLoopTimeout      lifetime;
 
     Result stopResult = Result(true);
     size_t requests   = 0;
@@ -195,8 +197,9 @@ struct BasicHttpsServerExample
     {
         announced = true;
         console.print("Storage bytes: HTTP slot {}, HTTPS slot {}, server {}, credentials {}\n", sizeof(Connection),
-                      sizeof(HttpsServer<4>) - sizeof(HttpsServer<3>), sizeof(server), sizeof(credentials));
-        console.print("Listening: https://{}:{} ({} seconds, 4 connection slots)\n", address, port, seconds);
+                      sizeof(HttpsServer<2>) - sizeof(HttpsServer<1>), sizeof(server), sizeof(credentials));
+        console.print("Listening: https://{}:{} ({} seconds, {} connection slots)\n", address, port, seconds,
+                      sizeof(connections) / sizeof(Connection));
         console.flush();
     }
 
