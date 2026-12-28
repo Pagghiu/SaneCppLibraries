@@ -24,22 +24,24 @@ struct HttpsServer
     HttpsServer& operator=(const HttpsServer&) = delete;
     ~HttpsServer() { (void)close(); }
 
-    /// Select one exact version with native Windows/Apple providers. Does not change TlsBackend Auto.
-    static HttpsServerOptions forVersion(TlsVersion version)
+    using Options = HttpsServerOptions;
+
+    /// Auto selects the native HTTPS transport. An explicit provider is never substituted.
+    static Options forVersion(TlsVersion version, TlsBackendKind provider = TlsBackendKind::Auto)
     {
         HttpsServerOptions options;
         options.backend.minimumVersion = version;
         options.tls.minimumVersion     = version;
         options.tls.maximumVersion     = version;
-        options.backend.backend        = httpsBackendForVersion(version);
+        options.backend.backend        = httpsBackendForVersion(version, provider);
         return options;
     }
 
     /// Negotiate TLS 1.2 or 1.3 on one listener. Use the transport capable of
     /// the upper bound even when a peer only supports the lower bound.
-    static HttpsServerOptions forNegotiation()
+    static Options forNegotiation(TlsBackendKind provider = TlsBackendKind::Auto)
     {
-        auto options = forVersion(TlsVersion::TLS13);
+        auto options = forVersion(TlsVersion::TLS13, provider);
 
         options.backend.minimumVersion = TlsVersion::TLS12;
         options.tls.minimumVersion     = TlsVersion::TLS12;

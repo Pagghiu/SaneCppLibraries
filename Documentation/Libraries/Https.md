@@ -121,16 +121,14 @@ with the same code on all three platforms:
 @code{.cpp}
 static SC::TlsServerCredentials credentials;
 auto options = SC::HttpsServer<4>::forNegotiation();
-SC::TlsProvisionOptions provision;
-provision.name        = "MyApplication.Server.v1";
-provision.persistence = SC::TlsPersistence::ExistingOnly;
+auto provision = SC::TlsProvisionOptions::existingKey("MyApplication.Server.v1");
 SC_TRY(options.setPemIdentity(credentials, certificatePem, privateKeyPem, provision));
 @endcode
 
 Schannel checks an existing CurrentUser key with that name. It never creates
 one. Linux and macOS use the PEM bytes in memory. For memory-only operation
-omit the fourth argument; on Windows select `options.backend.backend = SC::TlsBackendKind::OpenSSL3`
-first and supply the runtime DLLs.
+omit the fourth argument. On Windows supply the runtime DLLs and select
+`server.forNegotiation(SC::TlsBackendKind::OpenSSL3)` when creating the options.
 
 Keep the credentials and both buffers stable through shutdown and discard
 all option copies before closing or reusing the credentials. Stop on any
@@ -340,8 +338,6 @@ Set options before starting the request that should use them:
 
 @code{.cpp}
 SC::HttpsClientOptions options;
-options.backend.backend = SC::TlsBackendKind::Auto;
-options.tls.verifyMode   = SC::TlsVerifyMode::VerifyPeer;
 options.tls.caCertificates = privateCaPem;
 options.handshakeTimeout   = SC::TimeMs{10000};
 

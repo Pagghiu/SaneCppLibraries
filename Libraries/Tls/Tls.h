@@ -247,6 +247,15 @@ struct SC_TLS_EXPORT TlsProvisionBinding
 
 struct SC_TLS_EXPORT TlsProvisionOptions
 {
+    /// Require a matching application key on Schannel. Memory providers still use PEM.
+    static TlsProvisionOptions existingKey(StringSpan name)
+    {
+        TlsProvisionOptions options;
+        options.name        = name;
+        options.persistence = TlsPersistence::ExistingOnly;
+        return options;
+    }
+
     /// Trusted application name for named policies only. Use 1-255 ASCII letters,
     /// digits, dots, underscores or hyphens, starting with a letter or digit.
     StringSpan     name;

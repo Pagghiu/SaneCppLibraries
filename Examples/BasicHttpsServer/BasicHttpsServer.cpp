@@ -79,22 +79,23 @@ struct BasicHttpsServerExample
     {
         if (handshakeMs <= 0)
             return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
-        if (tlsVersion == "1.2")
-            options = HttpsServer<4>::forVersion(TlsVersion::TLS12);
-        else if (tlsVersion == "1.3")
-            options = HttpsServer<4>::forVersion(TlsVersion::TLS13);
-        else if (tlsVersion == "1.2-1.3")
-            options = HttpsServer<4>::forNegotiation();
-        else
-            return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
-
-        options.handshakeTimeout = {handshakeMs};
+        auto backend = TlsBackendKind::Auto;
         if (provider == "gnutls")
-            options.backend.backend = TlsBackendKind::GnuTLS;
+            backend = TlsBackendKind::GnuTLS;
         else if (provider == "openssl")
-            options.backend.backend = TlsBackendKind::OpenSSL3;
+            backend = TlsBackendKind::OpenSSL3;
         else if (provider != "auto")
             return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
+
+        if (tlsVersion == "1.2")
+            options = server.forVersion(TlsVersion::TLS12, backend);
+        else if (tlsVersion == "1.3")
+            options = server.forVersion(TlsVersion::TLS13, backend);
+        else if (tlsVersion == "1.2-1.3")
+            options = server.forNegotiation(backend);
+        else
+            return Result::Error(BasicHttpsServerResultCategory, BasicHttpsServerError::InvalidArguments);
+        options.handshakeTimeout = {handshakeMs};
         return Result(true);
     }
 

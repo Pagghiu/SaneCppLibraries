@@ -105,10 +105,8 @@ use the same configuration on every host:
 @code{.cpp}
 SC::TlsServerCredentials credentials;
 SC::TlsProvisionReport outcome;
-SC::TlsProvisionOptions provision;
-provision.name        = "MyApplication.Server.v1";
-provision.persistence = SC::TlsPersistence::ExistingOnly;
-provision.report      = &outcome; // optional
+auto provision = SC::TlsProvisionOptions::existingKey("MyApplication.Server.v1");
+provision.report = &outcome; // optional
 
 SC_TRY(credentials.provision(certificatePem, privateKeyPem, provision));
 SC::TlsServerOptions options;

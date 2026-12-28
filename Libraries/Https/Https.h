@@ -14,10 +14,12 @@ namespace SC
 //! @{
 
 /// Exact-version provider used by HttpsClient and HttpsServer, independent of pump Auto selection.
-inline TlsBackendKind httpsBackendForVersion(TlsVersion version)
+inline TlsBackendKind httpsBackendForVersion(TlsVersion version, TlsBackendKind provider = TlsBackendKind::Auto)
 {
     if (version != TlsVersion::TLS12 and version != TlsVersion::TLS13)
         return TlsBackendKind::None;
+    if (provider != TlsBackendKind::Auto)
+        return provider;
 #if SC_PLATFORM_WINDOWS
     return TlsBackendKind::Schannel;
 #elif SC_PLATFORM_APPLE

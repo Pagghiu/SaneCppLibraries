@@ -4166,6 +4166,29 @@ struct SC::HttpsTest : public SC::TestCase
 
     void testServerStorageAndBackendPolicy()
     {
+        if (test_section("portable HTTPS provider selection"))
+        {
+            using Server      = HttpsServer<4>;
+            const auto native = Server::forNegotiation();
+            SC_TEST_EXPECT(native.backend.backend == HttpsClient::forVersion(TlsVersion::TLS13).backend);
+            const auto            provider = TlsBackendKind::OpenSSL3;
+            const Server::Options mixed    = Server::forNegotiation(provider);
+            SC_TEST_EXPECT(mixed.backend.backend == provider);
+            SC_TEST_EXPECT(mixed.backend.minimumVersion == TlsVersion::TLS12);
+            SC_TEST_EXPECT(mixed.tls.minimumVersion == TlsVersion::TLS12);
+            SC_TEST_EXPECT(mixed.tls.maximumVersion == TlsVersion::TLS13);
+            const auto pinned = Server::forVersion(TlsVersion::TLS13, provider);
+            SC_TEST_EXPECT(pinned.backend.backend == provider);
+            SC_TEST_EXPECT(pinned.tls.minimumVersion == pinned.tls.maximumVersion);
+            const auto client = HttpsClient::forVersion(TlsVersion::TLS13, provider);
+            SC_TEST_EXPECT(client.backend == provider);
+            SC_TEST_EXPECT(client.tls.verifyMode == TlsVerifyMode::VerifyPeer);
+            SC_TEST_EXPECT(Server::forVersion(TlsVersion::Unknown, provider).backend.backend == TlsBackendKind::None);
+            const auto existing = TlsProvisionOptions::existingKey("App.v1");
+            SC_TEST_EXPECT(existing.persistence == TlsPersistence::ExistingOnly);
+            SC_TEST_EXPECT(existing.name == "App.v1");
+        }
+
         if (test_section("server storage and backend policy"))
         {
             using ServerConnection = HttpAsyncConnection<2, 2, 1024, 1024>;

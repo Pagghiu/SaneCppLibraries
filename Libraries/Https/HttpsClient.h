@@ -30,11 +30,13 @@ struct HttpsClient : private HttpAsyncClient
         StringSpan endpointHost;
     };
 
-    static Options forVersion(TlsVersion version)
+    /// Auto selects the native HTTPS transport. An explicit provider is never substituted.
+    static Options forVersion(TlsVersion version, TlsBackendKind provider = TlsBackendKind::Auto)
     {
         Options options;
-        options.tls.minimumVersion = options.tls.maximumVersion = version;
-        options.backend                                         = httpsBackendForVersion(version);
+        options.tls.minimumVersion = version;
+        options.tls.maximumVersion = version;
+        options.backend            = httpsBackendForVersion(version, provider);
         return options;
     }
 
