@@ -41,7 +41,8 @@ struct BasicHttpsServerExample
     StringView provider   = "auto";
     StringView tlsVersion = "1.2";
 
-    using Connection                 = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
+    using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
+
     static constexpr size_t Capacity = 4;
 
     Connection connections[Capacity];

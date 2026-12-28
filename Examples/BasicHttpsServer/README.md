@@ -324,6 +324,42 @@ libgnutls or libssl and libcrypto from `/proc/PID/smaps`, included in total
 RSS. They do not isolate provider heap usage. These observations are not
 a leak proof or a memory guarantee on another system.
 
+### Measuring larger listeners on Linux
+
+In a disposable checkout, change only `BasicHttpsServerExample::Capacity`
+from 4 to 1000. Leave the normal example at four slots.
+
+```sh
+ulimit -n 4096
+./SC.sh build configure BasicHttpsServer
+./SC.sh build compile BasicHttpsServer Release
+python3 Support/Scripts/BenchmarkHttps.py
+```
+
+The driver uses the public test chain, verifies localhost with the fixture
+root, pins the client to TLS 1.3 and disables Nagle on the peer. It starts
+with 100 serial connections. It then opens fresh connections **sequentially**
+and holds all of them open before sending one GET per peer. Handshake times
+exclude TCP connect. Response rates include sending requests, Python parsing,
+body verification and receiving clean TLS EOF. These are not parallel
+handshake rates or production capacity estimates.
+
+One Ubuntu 24 ARM64 VM run (epoll, Release, 1,000 slots in both trials):
+
+| Backend | Live peers | Handshake p50 / p95 (ms) | Established requests/s | Live / drained RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| GnuTLS | 100 | 1.95 / 2.69 | 31,844 | 59,876 / 56,824 |
+| GnuTLS | 1,000 | 1.89 / 2.37 | 36,625 | 98,100 / 95,172 |
+| OpenSSL 3 | 100 | 1.22 / 1.32 | 25,755 | 62,956 / 62,972 |
+| OpenSSL 3 | 1,000 | 1.20 / 1.51 | 26,465 | 120,628 / 120,768 |
+
+Fixed HTTP and HTTPS storage was 23,920 and 39,256 bytes per slot.
+Both returned to six descriptors after each batch, but RSS remained
+above the initial 52,528 and 56,504 KiB respectively. Resident pages
+can include touched static storage and provider or allocator caches.
+Serial rates including fresh connections were 380 and 685 requests/s.
+Repeat locally before choosing a provider or sizing a process.
+
 ## Limits And Maintenance
 
 Identity file storage is bounded: Windows 16 KiB per DER certificate, macOS 64 KiB

@@ -31,6 +31,7 @@ def measure(proc, port):
         with contextlib.ExitStack() as stack:
             for _ in range(count):
                 tcp = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
+                tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 start = time.perf_counter()
                 peer = context.wrap_socket(tcp, server_hostname="localhost", suppress_ragged_eofs=False)
                 times.append(1000 * (time.perf_counter() - start))
