@@ -641,7 +641,7 @@ struct SC::AwaitTest : public SC::TestCase
         Span<const char> buffers[] = {{first, sizeof(first)}, {second, sizeof(second)}};
 
         AwaitSocketSendResult sendResult;
-        Result                sendOperationResult = co_await await.sendAll(sender, buffers, &sendResult);
+        Result sendOperationResult = co_await await.sendAll(sender, Span<Span<const char>>(buffers), &sendResult);
         if (not sendOperationResult)
         {
             co_return awaitTestFailure(AwaitTestFailure::TcpScatterGatherSendAllFailed);
@@ -686,7 +686,7 @@ struct SC::AwaitTest : public SC::TestCase
         Span<const char> buffers[] = {{first, sizeof(first)}, {second, sizeof(second)}};
 
         AwaitSocketSendResult sendResult;
-        SC_CO_TRY(co_await await.sendAll(sender, buffers, &sendResult));
+        SC_CO_TRY(co_await await.sendAll(sender, Span<Span<const char>>(buffers), &sendResult));
 
         co_return Result(true);
     }
@@ -699,7 +699,8 @@ struct SC::AwaitTest : public SC::TestCase
         Span<const char> buffers[] = {{first, sizeof(first)}, {second, sizeof(second)}};
 
         AwaitSocketSendResult sendResult;
-        Result sendOperationResult = co_await await.sendTo(sender, receiverAddress, buffers, &sendResult);
+        Result                sendOperationResult =
+            co_await await.sendTo(sender, receiverAddress, Span<Span<const char>>(buffers), &sendResult);
         if (not sendOperationResult)
         {
             co_return awaitTestFailure(AwaitTestFailure::UdpScatterGatherSendToFailed);
@@ -747,7 +748,7 @@ struct SC::AwaitTest : public SC::TestCase
 
         SC_CO_TRY(co_await await.accept(serverSocket, accepted));
         SC_CO_TRY(co_await await.receive(accepted, {receiveBuffer, sizeof(receiveBuffer)}, receiveResult));
-        SC_CO_TRY(co_await await.sendAll(accepted, receiveResult.data));
+        SC_CO_TRY(co_await await.sendAll(accepted, Span<const char>(receiveResult.data)));
 
         co_return Result(true);
     }
@@ -858,7 +859,7 @@ struct SC::AwaitTest : public SC::TestCase
         Span<const char> buffers[] = {{first, sizeof(first)}, {second, sizeof(second)}};
 
         AwaitFileWriteResult writeResult;
-        Result               writeOperationResult = co_await await.fileWrite(file, buffers, &writeResult);
+        Result writeOperationResult = co_await await.fileWrite(file, Span<Span<const char>>(buffers), &writeResult);
         if (not writeOperationResult)
         {
             co_return awaitTestFailure(AwaitTestFailure::FileScatterGatherWriteFailed);
@@ -876,7 +877,7 @@ struct SC::AwaitTest : public SC::TestCase
         const char       second[]  = {'c', 'e', 'l'};
         Span<const char> buffers[] = {{first, sizeof(first)}, {second, sizeof(second)}};
 
-        SC_CO_TRY(co_await await.fileWrite(file, buffers));
+        SC_CO_TRY(co_await await.fileWrite(file, Span<Span<const char>>(buffers)));
 
         co_return Result(true);
     }
