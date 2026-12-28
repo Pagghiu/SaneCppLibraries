@@ -31,6 +31,7 @@ section() {
 
 for config in $configs; do
     ./SC.sh build compile SCTlsNetworkTest "$config"
+    section TlsTest "Private CA verification matrix"
     section TlsTest "Network.framework runtime loads without transport side effects"
     section TlsTest "Network.framework imports a memory-only server identity"
     section TlsTest "Network.framework production event ring is bounded"
