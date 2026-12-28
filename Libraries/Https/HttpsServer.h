@@ -99,6 +99,7 @@ struct HttpsServer
         auto& socket = storage.socket;
         socket.adapter.setOptions(options);
         SC_TRY(socket.adapter.init(*http, socket.connections));
+        socket.adapter.setOptions({});
         SC_TRY(http->start(loop, address, port));
         started = true;
         announce();
@@ -107,6 +108,30 @@ struct HttpsServer
 
     [[nodiscard]] bool isStarted() const { return http and http->isStarted(); }
     [[nodiscard]] bool isReady() const { return ready and isStarted(); }
+
+    /// On the loop thread, replace the identity for future TLS setups only.
+    /// Keep old inputs alive until hasPreviousIdentityPeers() is false and all
+    /// other borrowers are done. Failure leaves the current identity unchanged.
+    [[nodiscard]] Result replaceIdentity(TlsServerCredentials& credentials)
+    {
+        SC_TRY(checkRotation());
+        return storage.socket.adapter.replaceIdentity(credentials);
+    }
+
+    [[nodiscard]] Result replaceIdentity(const TlsServerIdentity& identity)
+    {
+        SC_TRY(checkRotation());
+        return storage.socket.adapter.replaceIdentity(identity);
+    }
+
+    [[nodiscard]] bool hasPreviousIdentityPeers() const
+    {
+#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+        if (useNetwork)
+            return false;
+#endif
+        return http and storage.socket.adapter.hasPreviousIdentityPeers();
+    }
 
     /// Borrowed for the current peer only, as in HttpsServerTransport.
     [[nodiscard]] const TlsBackendInfo* getTlsInfo(const HttpConnection& connection) const
@@ -161,6 +186,17 @@ struct HttpsServer
     }
 
   private:
+    [[nodiscard]] Result checkRotation() const
+    {
+        if (not isReady())
+            return Result::Error(HttpsResultCategory, HttpsError::ServerInvalidConfiguration);
+#if SC_PLATFORM_APPLE && defined(__BLOCKS__)
+        if (useNetwork)
+            return Result::Error(HttpsResultCategory, HttpsError::ServerRotationUnsupported);
+#endif
+        return Result(true);
+    }
+
     static bool matchesVersion(const HttpsServerOptions& options, TlsVersion required)
     {
         return required == TlsVersion::Unknown or

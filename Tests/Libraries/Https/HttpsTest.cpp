@@ -1866,9 +1866,39 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVers
         void onReady()
         {
             ++ready;
+#if SC_PLATFORM_WINDOWS
+            static TlsTestBorrowedIdentity fixture;
+            size_t                         length = 0;
+            if (getenv_s(&length, nullptr, 0, "SC_TLS_BORROWED_WRONG_DER") != 0)
+                return stop(Result(false));
+            const bool chain = length > 1;
+            if (not(chain ? fixture.load() : fixture.loadLeaf()))
+                return stop(Result(false));
+            TlsServerIdentity candidate;
+            candidate.keyName       = StringSpan::fromNullTerminated(fixture.missingKeyName, StringEncoding::Utf16);
+            candidate.intermediates = fixture.identity.intermediateCertificatesDer;
+            candidate.certificate   = fixture.identity.leafCertificateDer;
+            if (server.replaceIdentity(candidate))
+                return stop(Result(false));
+            candidate.keyName = fixture.identity.keyName;
+            if (chain)
+            {
+                candidate.certificate = fixture.wrongLeafDer;
+                if (server.replaceIdentity(candidate))
+                    return stop(Result(false));
+            }
+            candidate.certificate = fixture.identity.leafCertificateDer;
+            if (not server.replaceIdentity(candidate) or server.hasPreviousIdentityPeers())
+                return stop(Result(false));
+#elif SC_PLATFORM_APPLE && defined(__BLOCKS__)
+            if (network and not server.replaceIdentity(TlsServerIdentity{})
+                                    .isError(HttpsResultCategory, HttpsError::ServerRotationUnsupported))
+                return stop(Result(false));
+#endif
             stop(Result::Explicit(server.isReady() and not server.close()));
         }
 
+        bool network = false;
         Context(Server& instance, AsyncEventLoop& eventLoop) : server(instance), loop(eventLoop) {}
     } context(server, loop);
     server.onRequest = [](HttpConnection&) {};
@@ -1923,6 +1953,7 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVers
             continue;
         }
         SC_TRY(context.timeout.start(loop, TimeMs{5000}));
+        context.network = options.backend.backend == TlsBackendKind::NetworkFramework;
         SC_TRY(server.start(loop, slots, "127.0.0.1", port, options));
         SC_TRY(Result::Explicit(not server.start(loop, slots, "127.0.0.1", port, options)));
         SC_TRY(loop.run());
@@ -1936,6 +1967,81 @@ static SC::Result checkPortableHttpsServerVersion(SC::uint16_t port, SC::TlsVers
 }
 
 #if SC_PLATFORM_APPLE || SC_PLATFORM_LINUX
+static SC::Result serveHttpsRotation(SC::uint16_t port, SC::TlsBackendKind backend)
+{
+    using namespace SC;
+    using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
+    static Connection     slots[4];
+    static HttpsServer<4> server;
+    AsyncEventLoop        loop;
+    SC_TRY(createHttpsTestEventLoop(loop));
+    TlsServerCredentials first, second, invalid;
+    auto                 options = server.forNegotiation(backend);
+#if SC_PLATFORM_APPLE
+    options = server.forVersion(TlsVersion::TLS12);
+#endif
+    const Span<const char> leaf{HttpsTestAppleCertificate, sizeof(HttpsTestAppleCertificate) - 1};
+    const Span<const char> key{HttpsTestPrivateKey, sizeof(HttpsTestPrivateKey) - 1};
+    const Span<const char> otherKey{HttpsTestWrongHostPrivateKey, sizeof(HttpsTestWrongHostPrivateKey) - 1};
+    SC_TRY(options.setPemIdentity(first, leaf, key));
+    SC_TRY(second.provision({HttpsTestWrongHostCertificate, sizeof(HttpsTestWrongHostCertificate) - 1}, otherKey));
+    SC_TRY(invalid.provision(leaf, otherKey));
+    SC_TRY(Result::Explicit(not server.replaceIdentity(second)));
+    Result status   = Result(true);
+    int    requests = 0;
+    auto   handle   = [&](HttpConnection& peer) -> Result
+    {
+        switch (++requests)
+        {
+        case 1: SC_TRY(Result::Explicit(not server.replaceIdentity(invalid))); break;
+        case 2:
+            SC_TRY(server.replaceIdentity(second));
+            SC_TRY(Result::Explicit(server.hasPreviousIdentityPeers()));
+            SC_TRY(Result::Explicit(
+                server.replaceIdentity(first).isError(HttpsResultCategory, HttpsError::ServerPreviousIdentityBusy)));
+            break;
+        case 3:
+        case 4:
+        case 5: SC_TRY(Result::Explicit(server.hasPreviousIdentityPeers())); break;
+        case 6:
+            SC_TRY(Result::Explicit(not server.hasPreviousIdentityPeers()));
+            SC_TRY(server.replaceIdentity(first));
+            break;
+        }
+        return peer.response.sendText(200, "ok");
+    };
+    server.onRequest = [&](HttpConnection& peer)
+    {
+        if (status)
+            status = handle(peer);
+    };
+    server.onError = [&](Result error)
+    {
+        if (status)
+            status = error;
+    };
+    AsyncLoopTimeout timeout;
+    timeout.callback = [&](AsyncLoopTimeout::Result&)
+    {
+        Result stopped = server.stop();
+        if (status)
+            status = stopped;
+    };
+    SC_TRY(server.start(loop, slots, "127.0.0.1", port, options));
+    SC_TRY(timeout.start(loop, TimeMs{5000}));
+    printf("Rotation ready\n");
+    fflush(stdout);
+    SC_TRY(loop.run());
+    SC_TRY(server.close());
+    SC_TRY(loop.close());
+    SC_TRY(status);
+    SC_TRY(Result::Explicit(requests == 7 and not server.hasPreviousIdentityPeers()));
+    options = {};
+    SC_TRY(invalid.close());
+    SC_TRY(second.close());
+    return first.close();
+}
+
 static SC::Result checkPreparedHttpsRestart(SC::uint16_t port)
 {
     using namespace SC;
@@ -2037,6 +2143,16 @@ struct SC::HttpsTest : public SC::TestCase
         {
             SC_TEST_EXPECT(checkPreparedHttpsRestart(report.mapPort(9074)));
         }
+        if (test_section("live HTTPS identity rotation", Execute::OnlyExplicit))
+        {
+            SC_TEST_EXPECT(serveHttpsRotation(report.mapPort(9075), TlsBackendKind::Auto));
+        }
+#if SC_PLATFORM_LINUX
+        if (test_section("live HTTPS OpenSSL identity rotation", Execute::OnlyExplicit))
+        {
+            SC_TEST_EXPECT(serveHttpsRotation(report.mapPort(9075), TlsBackendKind::OpenSSL3));
+        }
+#endif
 #endif
 #endif
 #if defined(SC_TEST_TLS_NETWORK_FRAMEWORK)

@@ -47,4 +47,6 @@ SC_HTTPS_ERROR(69, ServerTransportCloseRequiresStoppedHTTPServer, "Requires stop
 SC_HTTPS_ERROR(70, ServerTransportInitRequiresStoppedHTTPServer, "Requires stopped HTTP server")
 SC_HTTPS_ERROR(71, ServerInvalidConfiguration, "Expected a nonzero port, request and error handlers, and consistent TLS settings")
 SC_HTTPS_ERROR(72, ClientInvalidConfiguration, "Invalid HTTPS client state, endpoint or version policy")
+SC_HTTPS_ERROR(73, ServerRotationUnsupported, "This listener cannot replace its identity in place")
+SC_HTTPS_ERROR(74, ServerPreviousIdentityBusy, "Previous server identity still has active connections")
 // clang-format on

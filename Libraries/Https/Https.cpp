@@ -181,27 +181,26 @@ static void httpsPreserveFirstError(Result& firstError, Result result)
     }
 }
 
-static Result preflightHttpsServerOptions(const HttpsServerOptions& options, HttpsServerConnection& storage)
+static Result preflightHttpsServerOptions(const HttpsServerOptions& options, TlsBackend& backend,
+                                          TlsConnection& connection)
 {
-    SC_TRY(checkHttps(not storage.tlsBackend.isInitialized(),
-                      HttpsError::ServerTransportTLSConnectionStorageAlreadyActive));
+    SC_TRY(checkHttps(not backend.isInitialized(), HttpsError::ServerTransportTLSConnectionStorageAlreadyActive));
 
     Result firstError =
-        storage.tlsBackend.init(httpsBackendOptions(options.backend, options.tls.minimumVersion, HttpsRole::Server));
+        backend.init(httpsBackendOptions(options.backend, options.tls.minimumVersion, HttpsRole::Server));
     if (firstError)
     {
-        TlsConnection& connection       = storage.tlsTransport.getConnection();
-        Result         connectionResult = connection.init(storage.tlsBackend);
+        Result connectionResult = connection.init(backend);
         httpsPreserveFirstError(firstError, connectionResult);
         if (connectionResult)
         {
             TlsServerOptions tlsOptions = options.tls;
-            tlsOptions.alpnProtocols    = httpsALPNProtocols(storage.tlsBackend);
+            tlsOptions.alpnProtocols    = httpsALPNProtocols(backend);
             httpsPreserveFirstError(firstError, connection.startServer(tlsOptions));
             httpsPreserveFirstError(firstError, connection.close());
         }
     }
-    httpsPreserveFirstError(firstError, storage.tlsBackend.close());
+    httpsPreserveFirstError(firstError, backend.close());
     return firstError;
 }
 
@@ -460,7 +459,8 @@ Result HttpsServerTransport::init(HttpAsyncServer& newServer, Span<HttpsServerCo
                 activeOptions = {};
             }
         });
-    Result preflight = preflightHttpsServerOptions(options, newConnections[0]);
+    auto&  first     = newConnections[0];
+    Result preflight = preflightHttpsServerOptions(options, first.tlsBackend, first.tlsTransport.getConnection());
     if (not preflight)
     {
         return preflight;
@@ -479,6 +479,45 @@ Result HttpsServerTransport::init(HttpAsyncServer& newServer, Span<HttpsServerCo
     SC_TRY(server->setTransportShutdown(move(shutdown), this));
     SC_TRY(server->setTransportClose({[this](HttpConnection& connection) { onClose(connection); }}, this));
     rollback.disarm();
+    return Result(true);
+}
+
+bool HttpsServerTransport::hasPreviousIdentityPeers() const
+{
+    for (const auto& peer : connections)
+        if (peer.previousIdentity)
+            return true;
+    return false;
+}
+
+Result HttpsServerTransport::replaceIdentity(TlsServerCredentials& credentials)
+{
+    auto candidate = activeOptions;
+    SC_TRY(candidate.tls.setIdentity(credentials));
+    return commitIdentity(candidate);
+}
+
+Result HttpsServerTransport::replaceIdentity(const TlsServerIdentity& identity)
+{
+    auto candidate = activeOptions;
+    SC_TRY(candidate.tls.setIdentity(identity));
+    return commitIdentity(candidate);
+}
+
+Result HttpsServerTransport::commitIdentity(const HttpsServerOptions& candidate)
+{
+    SC_TRY(checkHttps(server and server->isStarted(), HttpsError::ServerInvalidConfiguration));
+    SC_TRY(checkHttps(activeOptions.tls.serverNameCertificates.empty(), HttpsError::ServerRotationUnsupported));
+    SC_TRY(checkHttps(not hasPreviousIdentityPeers(), HttpsError::ServerPreviousIdentityBusy));
+    SC_TRY(pendingCloseResult);
+
+    // Preflight must not borrow a slot: every peer may still be in use.
+    TlsBackend    backend;
+    TlsConnection probe;
+    SC_TRY(preflightHttpsServerOptions(candidate, backend, probe));
+    for (auto& peer : connections)
+        peer.previousIdentity = peer.active;
+    activeOptions = candidate;
     return Result(true);
 }
 
@@ -618,6 +657,8 @@ Result HttpsServerTransport::closeConnection(HttpsServerConnection& connection)
     httpsPreserveFirstError(firstError, connection.tlsTransport.close());
     connection.active = false;
     httpsPreserveFirstError(firstError, connection.tlsBackend.close());
+    if (firstError)
+        connection.previousIdentity = false;
     connection.httpConnection = nullptr;
     return firstError;
 }

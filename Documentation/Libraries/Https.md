@@ -196,6 +196,31 @@ Use the runtime-version server for negotiation. On Apple this selects Network.fr
 for both versions and requires blocks support. Windows requires a TLS 1.3-capable
 Schannel runtime or explicit OpenSSL 3. No failed handshake is retried at a lower version.
 
+## Replace a certificate without stopping
+
+On the server loop, prepare a **different** credential owner with the same
+provider policy you used at startup. Keep both owners and their inputs alive.
+
+```cpp
+SC_TRY(next.provision(newChain, newKey, provisionOptions));
+SC_TRY(server.replaceIdentity(next));
+```
+
+New TLS setups now use `next`. Existing connections, including handshakes
+in progress, keep their original identity. If replacement fails the previous
+configuration stays active. Provider setup checks the key and certificate;
+it does not establish that clients will trust the new certificate.
+
+After a successful switch, wait for `server.hasPreviousIdentityPeers()` to
+be false before retiring the old inputs. Discard any other copies of the old
+options first. Another switch while old peers remain returns
+`ServerPreviousIdentityBusy`. A named Windows key remains application-owned.
+
+This works on socket listeners. Network.framework (including the default
+macOS example) and servers with SNI tables return `ServerRotationUnsupported`.
+No listener is restarted. On macOS an explicit OpenSSL 3 socket listener
+can combine TLS 1.3 with rotation.
+
 ## macOS TLS 1.3
 
 Use the separate network adapters with Apple Clang blocks enabled. They own TCP;

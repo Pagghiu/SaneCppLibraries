@@ -134,9 +134,10 @@ struct SC_HTTPS_EXPORT HttpsServerConnection
     Function<void(Result)> fail;
 
     AsyncLoopTimeout handshakeTimeout;
-    AsyncEventLoop*  handshakeLoop = nullptr;
-    bool             active        = false;
-    bool             established   = false;
+    AsyncEventLoop*  handshakeLoop    = nullptr;
+    bool             active           = false;
+    bool             established      = false;
+    bool             previousIdentity = false;
 };
 
 /// @brief TLS policy and backend selection for an HTTPS server transport.
@@ -175,6 +176,12 @@ struct SC_HTTPS_EXPORT HttpsServerTransport
     /// @brief Validates TLS policy and identity, then attaches to a stopped server and matching TLS storage.
     [[nodiscard]] Result init(HttpAsyncServer& server, Span<HttpsServerConnection> connections);
 
+    /// Validate and switch the active default identity on the event-loop thread.
+    /// Staged options for the next init remain independent. No SNI table rotation.
+    [[nodiscard]] Result replaceIdentity(TlsServerCredentials& credentials);
+    [[nodiscard]] Result replaceIdentity(const TlsServerIdentity& identity);
+    [[nodiscard]] bool   hasPreviousIdentityPeers() const;
+
     /// @brief Releases TLS state and detaches this adapter after the HTTP server has stopped.
     [[nodiscard]] Result close();
 
@@ -190,6 +197,7 @@ struct SC_HTTPS_EXPORT HttpsServerTransport
     [[nodiscard]] const TlsBackendInfo* getTlsInfo(const HttpConnection& connection) const;
 
   private:
+    [[nodiscard]] Result commitIdentity(const HttpsServerOptions& candidate);
     [[nodiscard]] Result onSetup(HttpAsyncServerTransportSetup& setup);
     [[nodiscard]] Result onReuse(HttpConnection& connection);
     [[nodiscard]] Result onShutdown(HttpConnection& connection, Function<void(Result)> complete);
