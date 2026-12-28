@@ -4217,7 +4217,9 @@ struct SC::HttpClientTest : public SC::TestCase
 
         SC_TEST_EXPECT(operation.start(request, response, &uploadBuffers.pool));
 
-        AsyncPipeline pipeline = {&uploadReadable, {}, {&operation.getRequestBodySink()}};
+        AsyncPipeline pipeline;
+        pipeline.source   = &uploadReadable;
+        pipeline.sinks[0] = &operation.getRequestBodySink();
         SC_TEST_EXPECT(pipeline.pipe());
         SC_TEST_EXPECT(pipeline.start());
 
