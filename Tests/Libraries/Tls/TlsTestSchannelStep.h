@@ -19,6 +19,7 @@ struct SchannelStepScript
 
     bool server            = false;
     bool oversizedOutput   = false;
+    bool failQuery         = false;
     bool failureToken      = false;
     bool expectNullContext = false;
     bool valid             = true;
@@ -84,7 +85,14 @@ struct SchannelStepScript
         return step(context, newContext, input, output, true, flags);
     }
 
-    static SECURITY_STATUS SEC_ENTRY query(PCtxtHandle, unsigned long attribute, void* output)
+    static SECURITY_STATUS SEC_ENTRY query(PCtxtHandle context, unsigned long attribute, void* output)
+    {
+        if (reinterpret_cast<SchannelStepScript*>(context->dwLower)->failQuery)
+            return SEC_E_INTERNAL_ERROR;
+        return querySuccess(attribute, output);
+    }
+
+    static SECURITY_STATUS querySuccess(unsigned long attribute, void* output)
     {
         if (attribute == SECPKG_ATTR_STREAM_SIZES)
         {
@@ -187,13 +195,15 @@ static __declspec(noinline) SC::Result runSchannelStepTest(bool server, unsigned
     SC_TRY(Result::Explicit(input.sizeInBytes() == (retained ? 4u : 6u)));
     SC_TRY(Result::Explicit(memcmp(input.data(), retained ? "TAIL" : "ABTAIL", input.sizeInBytes()) == 0));
     SC_TRY(connection.produceEncrypted(output, produced));
-    const bool token = scenario <= 1 or scenario == 6;
+    if (connection.getState() == TlsConnectionState::Error)
+        return Result::Explicit(produced == 0);
+    const bool token = scenario <= 1;
     SC_TRY(Result::Explicit(produced == (token ? 9u : 4u)));
     SC_TRY(Result::Explicit(memcmp(output, token ? "FORETOKEN" : "FORE", produced) == 0));
     return Result(true);
 }
 
-static __declspec(noinline) SC::Result runSchannelInitialStepTest(bool server, bool continues)
+static __declspec(noinline) SC::Result runSchannelInitialStepTest(bool server, bool continues, bool failQuery = false)
 {
     using namespace SC;
     TlsBackend backend;
@@ -204,12 +214,23 @@ static __declspec(noinline) SC::Result runSchannelInitialStepTest(bool server, b
     script.server            = server;
     script.expectNullContext = server;
     script.status            = continues ? SEC_I_CONTINUE_NEEDED : SEC_E_OK;
+    script.failQuery         = failQuery;
     script.extra             = continues ? 4 : 0;
     SC_TRY(configureSchannelStep(connection, script, TlsVersion::Unknown));
     const auto clear = MakeDeferred([&] { TlsTestHooks::clearSchannelStep(connection); });
     TlsTestHooks::startSchannelInitialStep(connection);
-    size_t consumed = 0;
-    SC_TRY(connection.consumeEncrypted({"ABTAIL", 6}, consumed));
+    size_t     consumed = 0;
+    const auto initial  = connection.consumeEncrypted({"ABTAIL", 6}, consumed);
+    if (script.failQuery)
+    {
+        SC_TRY(Result::Explicit(initial.isError(TlsResultCategory, TlsError::ConnectionSchannelStreamSizeQueryFailed)));
+        SC_TRY(Result::Explicit(connection.getState() == TlsConnectionState::Error));
+        char   rejected[16];
+        size_t count = 0;
+        SC_TRY(connection.produceEncrypted(rejected, count));
+        return Result::Explicit(script.valid and script.calls == 1 and count == 0);
+    }
+    SC_TRY(initial);
     SC_TRY(Result::Explicit(consumed == 6 and script.valid and script.calls == 1));
     if (continues)
     {

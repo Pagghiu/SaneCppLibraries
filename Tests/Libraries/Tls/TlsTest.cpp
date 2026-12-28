@@ -5515,6 +5515,7 @@ struct SC::TlsTest : public SC::TestCase
                 }
                 SC_TEST_EXPECT(runSchannelInitialStepTest(server, false));
                 SC_TEST_EXPECT(runSchannelInitialStepTest(server, true));
+                SC_TEST_EXPECT(runSchannelInitialStepTest(server, false, true));
                 SC_TEST_EXPECT(runSchannelFullInputStepTest(server));
                 SC_TEST_EXPECT(runSchannelFullOutputStepTest(server));
             }

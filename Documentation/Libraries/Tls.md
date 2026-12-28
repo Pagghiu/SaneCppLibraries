@@ -289,7 +289,8 @@ adapter must wait until the complete notification dispatch returns.
   configuration before changing an existing transport. Disable it as in the examples and use `shutdownSession()`.
 - Receiving the peer's `close_notify` leaves the connection in `Closing` until this side can send its reciprocal alert;
   `hasReceivedCloseNotify()` reports the peer's alert. The connection becomes `Closed` after both alerts.
-- `TlsAsyncTransport::close()` finishes local teardown and returns the first provider cleanup failure it encounters.
+- `TlsAsyncTransport::close()` attempts local teardown and returns the first error reported by its SC components.
+  Success does not certify that the OS released every resource. In particular, Schannel handle releases are best effort.
 - Check close results before reclaiming provider and transport storage; Windows borrowed keys remain caller-owned.
 - Provider APIs may allocate internally; SC-owned connection and queue state remains fixed or caller-provided.
 

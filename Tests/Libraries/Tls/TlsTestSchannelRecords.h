@@ -105,7 +105,7 @@ struct SchannelRecordScript
             static_cast<SecPkgContext_ConnectionInfo*>(output)->dwProtocol = SP_PROT_TLS1_2_CLIENT;
             return SEC_E_OK;
         }
-        return SchannelStepScript::query(context, attribute, output);
+        return SchannelStepScript::querySuccess(attribute, output);
     }
 
     static SECURITY_STATUS SEC_ENTRY decrypt(PCtxtHandle context, PSecBufferDesc message, unsigned long, unsigned long*)

@@ -388,16 +388,16 @@ Result TlsConnectionPrivate::startSchannelClient(const TlsClientOptions& options
         &attributes, &expiry);
     if (schannelStatusNeedsComplete(status))
     {
+        // SSPI has already returned a context. Even if completion fails,
+        // close must release that context before its credentials.
+        internal.get().schannel().contextInitialized = true;
+        state                                        = TlsConnectionState::Error;
         SC_TRY(checkTls(backend->internal.get().pSchannelCompleteAuthToken != nullptr,
                         TlsError::ConnectionSchannelCompleteAuthTokenSymbolMissing));
         const SECURITY_STATUS completeStatus = tlsFunction<decltype(&::CompleteAuthToken)>(
             backend->internal.get().pSchannelCompleteAuthToken)(context, &output);
         if (completeStatus != SEC_E_OK)
         {
-            state = TlsConnectionState::Error;
-            (void)tlsFunction<decltype(&::FreeCredentialsHandle)>(backend->internal.get().pSchannelFreeCredentials)(
-                credentials);
-            internal.get().schannel().credentialsInitialized = false;
             return Result::Error(TlsResultCategory, TlsError::ConnectionSchannelClientHandshakeCompletionFailed);
         }
     }
@@ -412,8 +412,13 @@ Result TlsConnectionPrivate::startSchannelClient(const TlsClientOptions& options
     }
 
     internal.get().schannel().contextInitialized = true;
-    internal.get().schannel().outputOffset       = 0;
-    internal.get().schannel().outputSize         = outputBuffer.cbBuffer;
+    if (outputBuffer.cbBuffer > SchannelEncryptedStorageSize)
+    {
+        state = TlsConnectionState::Error;
+        return Result::Error(TlsResultCategory, TlsError::ConnectionSchannelEncryptedOutputStorageFull);
+    }
+    internal.get().schannel().outputOffset = 0;
+    internal.get().schannel().outputSize   = outputBuffer.cbBuffer;
     if (schannelStatusContinues(status))
     {
         state = TlsConnectionState::Handshaking;
@@ -745,8 +750,11 @@ Result TlsConnectionPrivate::advanceSchannelHandshake(bool postHandshake, bool& 
     }
     if (schannelStatusNeedsComplete(status))
     {
-        SC_TRY(checkTls(backend->internal.get().pSchannelCompleteAuthToken != nullptr,
-                        TlsError::ConnectionSchannelCompleteAuthTokenSymbolMissing));
+        if (not backend->internal.get().pSchannelCompleteAuthToken)
+        {
+            state = TlsConnectionState::Error;
+            return Result::Error(TlsResultCategory, TlsError::ConnectionSchannelCompleteAuthTokenSymbolMissing);
+        }
         const SECURITY_STATUS completeStatus = tlsFunction<decltype(&::CompleteAuthToken)>(
             backend->internal.get().pSchannelCompleteAuthToken)(context, &output);
         if (completeStatus != SEC_E_OK)
@@ -855,6 +863,15 @@ Result TlsConnectionPrivate::progressSchannelControl()
 Result TlsConnectionPrivate::produceSchannelEncrypted(Span<char> output, size_t& produced)
 {
     auto& native = internal.get().schannel();
+    // A terminal stream error can follow SSPI output but precede validation
+    // of EXTRA, stream sizes or trust. Only intentional fatal alerts may drain.
+    if (state == TlsConnectionState::Error)
+    {
+#if defined(SC_TLS_SCHANNEL_MESSAGES)
+        if (not(native.messages and native.fatalAlert))
+#endif
+            return Result(true);
+    }
     for (size_t steps = 0; produced < output.sizeInBytes(); ++steps)
     {
         if (steps >= SchannelEncryptedStorageSize)
