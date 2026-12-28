@@ -3,13 +3,15 @@
 #include "HttpParser.h"
 #include "../Common/Span.h"
 #include "../Common/StringSpan.h"
+#include <stdint.h>
 #include <string.h> // memchr
 
 namespace
 {
-static constexpr SC::StringSpan SC_HTTP_TRACKED_HEADERS[] = {"Content-Length", "Connection", "Content-Type"};
+static constexpr SC::StringSpan SC_HTTP_TRACKED_HEADERS[] = {"Content-Length", "Connection", "Content-Type",
+                                                             "Transfer-Encoding"};
 static_assert(sizeof(SC_HTTP_TRACKED_HEADERS) / sizeof(SC_HTTP_TRACKED_HEADERS[0]) ==
-                  static_cast<SC::size_t>(SC::HttpParser::HeaderType::ContentType) + 1,
+                  static_cast<SC::size_t>(SC::HttpParser::HeaderType::TransferEncoding) + 1,
               "Tracked header table must match HttpParser::HeaderType");
 
 static char scHttpToLowerAscii(char value)
@@ -259,9 +261,16 @@ SC::Result SC::HttpParser::parse(Span<const char> data, size_t& readBytes, Span<
                 SC_CO_RETURN(topLevelCoroutine, Result(true));
             } while (state == State::Parsing);
 
-            if (matchesHeader(HeaderType::ContentLength) and not parsedContentLength)
+            if (matchesHeader(HeaderType::TransferEncoding))
             {
-
+                if (parsedTransferEncoding or parsedContentLength)
+                    return Result::Error(HttpResultCategory, HttpError::BodyFramingHeadersConflict);
+                parsedTransferEncoding = true;
+            }
+            if (matchesHeader(HeaderType::ContentLength))
+            {
+                if (parsedContentLength or parsedTransferEncoding)
+                    return Result::Error(HttpResultCategory, HttpError::BodyFramingHeadersConflict);
                 parsedContentLength = true;
 
                 globalStart += globalLength;
@@ -604,7 +613,10 @@ bool SC::HttpParser::parseHeaderName(char currentChar)
         for (size_t idx = 0; idx < numMatches; ++idx)
         {
             if (matchingHeader[idx] == 0)
+            {
+                matchingHeaderValid[idx] = false;
                 continue;
+            }
             if (scHttpToLowerAscii(SC_HTTP_TRACKED_HEADERS[idx].bytesIncludingTerminator()[matchIndex]) ==
                 scHttpToLowerAscii(currentChar))
             {
@@ -695,7 +707,7 @@ bool SC::HttpParser::parseStatusCode(char currentChar)
 bool SC::HttpParser::parseNumberValue(char currentChar)
 {
     SC_CO_BEGIN(nestedParserCoroutine);
-    while (currentChar == ' ')
+    while (currentChar == ' ' or currentChar == '\t')
     {
         tokenLength--;
         tokenStart++;
@@ -706,13 +718,13 @@ bool SC::HttpParser::parseNumberValue(char currentChar)
     {
         if (currentChar >= '0' and currentChar <= '9')
         {
-            if (matchIndex >= 20)
-                return false; // too many digits to hold in int64
+            if (number > (UINT64_MAX - static_cast<uint64_t>(currentChar - '0')) / 10)
+                return false;
             number = number * 10 + static_cast<decltype(number)>(currentChar - '0');
             matchIndex++;
             SC_CO_RETURN(nestedParserCoroutine, true);
         }
-        else if (currentChar == '\r')
+        else if (matchIndex != 0 and currentChar == '\r')
         {
             tokenLength--;
             SC_CO_RETURN(nestedParserCoroutine, true);

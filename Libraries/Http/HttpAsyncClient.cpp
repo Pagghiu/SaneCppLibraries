@@ -1061,7 +1061,7 @@ void HttpAsyncClient::onResponseData(AsyncBufferView::ID bufferID)
                              .eventData.removeListener<HttpAsyncClient, &HttpAsyncClient::onResponseData>(*this);
     (void)(removed);
 
-    if (response.getParser().statusCode < 200 and not responseMustNotHaveBody())
+    if (response.getParser().statusCode < 200 and response.getParser().statusCode != 101)
     {
         fail(Result::Error(HttpResultCategory, HttpError::ClientInformationalResponseUnsupported));
         return;
@@ -1199,6 +1199,7 @@ void HttpAsyncClient::finalizeResponse(bool shouldFinishBodyStream)
     }
 
     const bool keepAlive = currentRequest != nullptr and currentRequest->getKeepAlive() and response.getKeepAlive() and
+                           response.getParser().statusCode != 101 and
                            response.getBodyFramingKind() != HttpBodyFramingKind::CloseDelimited;
 
     if (keepAlive)

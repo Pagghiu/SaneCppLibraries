@@ -170,7 +170,7 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
         {
             AsyncEventLoop loop;
             SC_TEST_EXPECT(loop.create());
-            auto check = [&](StringView wire, StringSpan expected, bool eof)
+            auto check = [&](StringView wire, StringSpan expected, bool eof, bool reject = false)
             {
                 for (size_t split = 1; split < wire.sizeInBytes(); split++)
                 {
@@ -202,8 +202,8 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
                         StringView({data + split, wire.sizeInBytes() - split}, false, StringEncoding::Ascii)));
                     if (eof)
                         input.pushEnd();
-                    SC_TEST_EXPECT(errors == 0);
-                    SC_TEST_EXPECT(ends == 1);
+                    SC_TEST_EXPECT(errors == (reject ? 1u : 0u));
+                    SC_TEST_EXPECT(ends == (reject ? 0u : 1u));
                     SC_TEST_EXPECT(collector.view() == expected);
                     collector.detach();
                     SC_TEST_EXPECT(client.close());
@@ -215,7 +215,28 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
             check("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", "abc", false);
             check("HTTP/1.1 204 No Content\r\n\r\n", "", false);
             check("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc", "abc", true);
+            check("HTTP/1.1 200 OK\r\nContent-Length: 0\r\ncontent-length: 1\r\n\r\n", "", false, true);
+            check("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n", "", false, true);
+            check("HTTP/1.1 200 OK\r\nContent-Length: \r\n\r\n", "", false, true);
+            check("HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551616\r\n\r\n", "", false, true);
+            check("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: gzip\r\n\r\n", "", false, true);
+            check("HTTP/1.1 204 Empty\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n", "", false, true);
+            check("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n", "", false, true);
+            check("HTTP/1.1 100 Continue\r\n\r\n", "", false, true);
+            check("HTTP/1.1 103 Early Hints\r\n\r\n", "", false, true);
             SC_TEST_EXPECT(loop.close());
+            char                   headers[256];
+            ProbeHttpResponse      response;
+            RecordedWritableStream stream;
+            response.setup(headers, stream);
+            SC_TEST_EXPECT(response.startResponse(200));
+            SC_TEST_EXPECT(not response.addHeader("Content-Length", ""));
+            SC_TEST_EXPECT(not response.addHeader("Content-Length", "18446744073709551616"));
+            SC_TEST_EXPECT(response.addContentLength(0));
+            SC_TEST_EXPECT(not response.addHeader("content-length", "0"));
+            SC_TEST_EXPECT(not response.addContentLength(1));
+            SC_TEST_EXPECT(not response.addHeader("Transfer-Encoding", "chunked"));
+            SC_TEST_EXPECT(not response.setChunkedTransferEncoding());
         }
         if (test_section("transport hook ownership"))
         {

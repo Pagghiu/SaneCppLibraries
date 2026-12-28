@@ -1002,7 +1002,18 @@ Result HttpOutgoingMessage::addHeader(StringSpan headerName, StringSpan headerVa
     }
     else if (HttpStringIterator::equalsIgnoreCase(headerName, StringSpan("Content-Length")))
     {
-        contentLengthAdded = true;
+        if (contentLengthAdded or transferEncodingAdded or chunkedTransferEncodingEnabled)
+            return Result::Error(HttpResultCategory, HttpError::ContentLengthTransferEncodingConflict);
+        if (headerValue.isEmpty())
+            return Result::Error(HttpResultCategory, HttpError::ParserContentLengthMalformed);
+        uint64_t value = 0;
+        for (char digit : headerValue.toCharSpan())
+        {
+            if (digit < '0' or digit > '9' or value > (UINT64_MAX - static_cast<uint64_t>(digit - '0')) / 10)
+                return Result::Error(HttpResultCategory, HttpError::ParserContentLengthMalformed);
+            value = value * 10 + static_cast<uint64_t>(digit - '0');
+        }
+        return addContentLength(value);
     }
     else if (HttpStringIterator::equalsIgnoreCase(headerName, StringSpan("Content-Type")))
     {
@@ -1010,7 +1021,13 @@ Result HttpOutgoingMessage::addHeader(StringSpan headerName, StringSpan headerVa
     }
     else if (HttpStringIterator::equalsIgnoreCase(headerName, StringSpan("Transfer-Encoding")))
     {
+        if (transferEncodingAdded or contentLengthAdded)
+            return Result::Error(HttpResultCategory, HttpError::ContentLengthTransferEncodingConflict);
+        if (not scHttpTransferEncodingIsChunked(headerValue))
+            return Result::Error(HttpResultCategory, HttpError::TransferEncodingUnsupported);
+        SC_TRY(responseHeaders.appendHeader(headerName, headerValue, HttpError::HeaderOutputTooSmall));
         transferEncodingAdded = true;
+        return Result(true);
     }
     else if (HttpStringIterator::equalsIgnoreCase(headerName, StringSpan("Content-Encoding")))
     {
@@ -1031,7 +1048,7 @@ Result HttpOutgoingMessage::addContentLength(uint64_t value)
         return Result::Error(HttpResultCategory, HttpError::HeadersAlreadySent);
     if (responseHeaders.writtenBytes() == 0)
         return Result::Error(HttpResultCategory, HttpError::HeaderStartMissing);
-    if (chunkedTransferEncodingEnabled or transferEncodingAdded)
+    if (contentLengthAdded or chunkedTransferEncodingEnabled or transferEncodingAdded)
         return Result::Error(HttpResultCategory, HttpError::ContentLengthTransferEncodingConflict);
     SC_TRY(responseHeaders.appendContentLength(value, HttpError::HeaderOutputTooSmall));
     contentLengthAdded = true;
@@ -1046,11 +1063,11 @@ Result HttpOutgoingMessage::setChunkedTransferEncoding()
     {
         return Result(true);
     }
-    chunkedTransferEncodingEnabled = true;
     if (not transferEncodingAdded)
     {
         SC_TRY(addHeader("Transfer-Encoding", "chunked"));
     }
+    chunkedTransferEncodingEnabled = true;
     return Result(true);
 }
 
@@ -1060,7 +1077,7 @@ Result HttpOutgoingMessage::sendHeaders(Function<void(AsyncBufferView::ID)> call
         return Result::Error(HttpResultCategory, HttpError::HeadersAlreadySent);
     if (responseHeaders.writtenBytes() == 0)
         return Result::Error(HttpResultCategory, HttpError::HeaderStartMissing);
-    if (chunkedTransferEncodingEnabled and contentLengthAdded)
+    if ((chunkedTransferEncodingEnabled or transferEncodingAdded) and contentLengthAdded)
         return Result::Error(HttpResultCategory, HttpError::ContentLengthTransferEncodingConflict);
 
     if (chunkedTransferEncodingEnabled)

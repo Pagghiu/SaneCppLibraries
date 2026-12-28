@@ -77,24 +77,26 @@ struct SC_HTTP_EXPORT HttpParser
     /// @brief Header types
     enum class HeaderType
     {
-        ContentLength = 0, ///< Content-Length header
-        Connection    = 1, ///< Connection header (keep-alive or close)
-        ContentType   = 2, ///< Content-Type header
+        ContentLength    = 0, ///< Content-Length header
+        Connection       = 1, ///< Connection header (keep-alive or close)
+        ContentType      = 2, ///< Content-Type header
+        TransferEncoding = 3, ///< Transfer-Encoding header
     };
 
     /// @brief Check if current result matches this HeaderType
     [[nodiscard]] bool matchesHeader(HeaderType headerName) const;
 
   private:
-    size_t globalStart           = 0;
-    size_t globalLength          = 0;
-    int    topLevelCoroutine     = 0;
-    int    nestedParserCoroutine = 0;
-    bool   parsedContentLength   = false;
-    bool   parsedConnection      = false;
-    size_t matchIndex            = 0;
+    size_t globalStart            = 0;
+    size_t globalLength           = 0;
+    int    topLevelCoroutine      = 0;
+    int    nestedParserCoroutine  = 0;
+    bool   parsedContentLength    = false;
+    bool   parsedTransferEncoding = false;
+    bool   parsedConnection       = false;
+    size_t matchIndex             = 0;
 
-    static constexpr size_t numMatches = static_cast<size_t>(HeaderType::ContentType) + 1;
+    static constexpr size_t numMatches = static_cast<size_t>(HeaderType::TransferEncoding) + 1;
 
     size_t   matchingHeader[numMatches]      = {0};
     bool     matchingHeaderValid[numMatches] = {false};
