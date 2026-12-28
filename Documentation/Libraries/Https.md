@@ -65,9 +65,8 @@ beside the executable and select it explicitly:
 SC.bat build run BasicHttpsServer Debug -- --backend=openssl --certificate=certificate.pem --private-key=private-key.pem --tls-version=1.3
 @endcode
 
-The Windows example served verified HTTPS requests with Schannel on Windows
-11 ARM64 using this policy for both TLS 1.2 and TLS 1.3. To require TLS 1.3,
-add `--tls-version=1.3`.
+The explicit OpenSSL command above does not use Schannel. For native
+Schannel on Windows, use the existing named key configuration shown earlier.
 
 The server returns `Hello over HTTPS` and stops after 30 seconds. See the
 [example README](../../Examples/BasicHttpsServer/README.md) for verified-client

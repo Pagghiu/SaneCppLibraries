@@ -1,11 +1,24 @@
 @page tls_https_draft_policy TLS And HTTPS Draft Policy
 
-The Draft provides authenticated TLS channels and basic HTTP/1.1 HTTPS servers.
+The Draft provides authenticated TLS channels and HTTP/1.1 HTTPS clients and servers.
 It is an experimental API, not a commitment to browser-equivalent policy or a
 production support SLA. Runtime provider discovery never weakens verification
 or substitutes plaintext when setup fails.
 
 # Supported scope
+
+The minimum TLS use case is an authenticated channel with caller-owned SC
+storage, bounded asynchronous I/O and explicit shutdown. The minimum HTTPS
+use case adds a verified GET and a fixed-capacity HTTP/1.1 listener. TLS can
+be evaluated independently. HTTPS additionally relies on Http for framing,
+stream completion, connection reuse and cancellation. The separate HttpClient
+library is not part of this stack.
+
+Use the version factories for a predictable policy. A client requests an
+exact version; the basic server accepts both versions. HTTPS clients verify
+ASCII DNS names from the URL. Use a DNS name even for local tests: verified
+IP literals and Unicode hostnames are outside this API. A successful start
+does not imply a verified peer or a complete response.
 
 | Platform | Draft provider/role | Current validation baseline |
 | --- | --- | --- |
@@ -64,10 +77,13 @@ promised response time, long-term-support branch or unlimited provider matrix.
 | New support claims | Record exact OS/provider/compiler context, verified positive and fail-closed controls; do not infer support from loading alone |
 | Public release | Requires the project's separate release decision; successful examples or this policy do not authorize publication |
 
-Applications should test their deployment's actual provider/security policy after
-updates. A compatible soname does not guarantee that an OS security update leaves
-all certificate or cipher policies unchanged. SC has no independent cryptographic
-implementation to patch in place of its provider.
+After a provider or OS update, repeat authenticated positive and negative
+checks on the affected role, including hostname and private-root rejection,
+protocol bounds, shutdown and cancellation. For Schannel TLS 1.3 repeat
+record ordering, KeyUpdate and mixed-version checks too: the OS supplies
+cryptographic primitives, but SC owns that record path. A compatible soname
+alone does not establish unchanged behavior. Record versions and failures;
+withhold the affected support claim until essential checks pass.
 
 # Report security problems privately
 
