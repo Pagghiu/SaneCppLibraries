@@ -39,7 +39,7 @@ struct BasicHttpsServerExample
     bool       existingOnly     = false;
 
     StringView provider   = "auto";
-    StringView tlsVersion = "1.2";
+    StringView tlsVersion = "1.2-1.3";
 
     using Connection = HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
 
@@ -269,7 +269,7 @@ struct BasicHttpsServerExample
             option.value     = CommandLineValue::stringView(value);
         };
         stringOption("interface", "Listening address (default 127.0.0.1)", "ADDRESS", address);
-        stringOption("tls-version", "1.2 (default), 1.3 or negotiated 1.2-1.3", "VERSION", tlsVersion);
+        stringOption("tls-version", "1.2, 1.3 or negotiated 1.2-1.3 (default)", "VERSION", tlsVersion);
         auto& portOption         = options[count++];
         portOption.longName      = "port";
         portOption.help          = "Listening port (default 8443)";

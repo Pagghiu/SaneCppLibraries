@@ -37,9 +37,9 @@ try {
         $startInfo.UseShellExecute = $false
         $startInfo.CreateNoWindow = $true
         $startInfo.EnvironmentVariables['SC_BASIC_TLS13_SERVER_LOG'] = $serverLog
-        $policy = if ($Mixed) { '1.2-1.3' } else { '1.3' }
+        $policy = if ($Mixed) { '' } else { ' --tls-version 1.3' }
         $startInfo.Arguments = '/d /v:off /c SC.bat build run BasicHttpsServer ' + $Configuration +
-            ' -- --tls-version ' + $policy + ' --certificate "%SC_TLS_BORROWED_LEAF_DER%"' +
+            ' --' + $policy + ' --certificate "%SC_TLS_BORROWED_LEAF_DER%"' +
             ' --intermediate "%SC_TLS_BORROWED_INTERMEDIATE_DER%" --key-name "%SC_TLS_BORROWED_KEY_NAME%"' +
             ' --seconds 12 > "%SC_BASIC_TLS13_SERVER_LOG%" 2>&1'
         $server = [System.Diagnostics.Process]::Start($startInfo)

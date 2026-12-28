@@ -165,8 +165,11 @@ def check(args, directory, version):
     certificate.write_bytes((FIXTURES / "PortablePemChain.pem").read_bytes())
     command = [BUILD, "build", "run", "BasicHttpsServer", args.config, "--",
                f"--certificate={certificate}", f"--private-key={key}",
-               f"--tls-version={version}", f"--backend={args.backend}",
+               f"--backend={args.backend}",
                f"--port={args.port}"]
+    # The unpinned example must serve both versions without an explicit flag.
+    if version != "1.2-1.3":
+        command.append(f"--tls-version={version}")
     command.extend(["--seconds=25", "--handshake-ms=1000"] if args.soak else ["--seconds=5"])
     if args.policy != "memory":
         command.extend(["--identity-name=SC.PortablePem.v1", "--" + args.policy])

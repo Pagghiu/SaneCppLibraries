@@ -15,16 +15,13 @@ on all three systems. The server and four HTTP slots live in static storage.
 | Platform | TLS implementation | Identity supplied by you |
 | --- | --- | --- |
 | Windows | Schannel or explicit OpenSSL 3 | Schannel: existing CurrentUser Microsoft Software KSP RSA signing key plus matching PEM or DER. OpenSSL: PEM pair only |
-| macOS (tested on 27.2.1, Apple Silicon) | Secure Transport 1.2 by default; Network.framework for 1.3 | RSA PEM pair or PKCS#12 file, imported into memory only |
+| macOS (tested on 27.2.1, Apple Silicon) | Network.framework by default; Secure Transport for pinned 1.2 | RSA PEM pair or PKCS#12 file, imported into memory only |
 | Linux | GnuTLS or OpenSSL 3 | PEM certificate chain and unencrypted PEM private key |
 
-Pass `--tls-version=1.2-1.3` to accept TLS 1.2 and TLS 1.3 simultaneously.
-This uses Network.framework on macOS, including for 1.2 peers. Omitting the
-flag still pins TLS 1.2; `--tls-version=1.3` pins TLS 1.3.
-
-The example defaults to TLS 1.2 for a common native-platform baseline. Select
-`--tls-version 1.3` for an exact TLS 1.3-only policy on a supported provider.
-The explicit policy rejects TLS 1.2 clients. Windows uses Schannel
+The default (`--tls-version=1.2-1.3`) prefers TLS 1.3 and accepts TLS 1.2
+on the same port. This requires a provider supporting both versions.
+Use `--tls-version=1.2` for a TLS 1.2-only listener or `--tls-version=1.3`
+to reject TLS 1.2 clients. Windows uses Schannel
 message mode when the platform supports it. macOS uses the Network.framework
 listener for 1.3. The native Windows/macOS paths need no external TLS library, provider
 headers, `.mm` source or TLS link flags.
@@ -163,7 +160,7 @@ unset SC_HTTPS_IDENTITY_PASSWORD
 ```
 
 The OpenSSL command is optional certificate packaging tooling, not a dependency
-of the running macOS server. To use Network.framework instead of Secure Transport,
+of the running macOS server. To require TLS 1.3 on Network.framework,
 run this with the password environment variable set:
 
 ```sh

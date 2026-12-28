@@ -184,7 +184,7 @@ A fresh query on a reused slot describes its current peer. Provider-dependent
 fields can be empty; native Schannel and Secure Transport currently omit the
 cipher name.
 
-The basic example defaults to TLS 1.2. Choose a policy before starting the listener:
+The basic example uses `forNegotiation()` when the version flag is omitted:
 
 | BasicHttpsServer flag | Server options | Accepted peers |
 |---|---|---|
@@ -357,7 +357,7 @@ request under the new policy; the old authenticated session is never silently re
 
 # Provider-specific options
 
-The basic example defaults to TLS 1.2 on every platform. Linux adapters also expose TLS 1.3, ALPN and mutual TLS;
+Linux adapters also expose TLS 1.3, ALPN and mutual TLS;
 see the [Tls capability table](@ref library_tls) before enabling them. Https accepts only `http/1.1` ALPN and rejects
 `h2`, `h3`, or other protocols rather than negotiating something Http cannot parse.
 

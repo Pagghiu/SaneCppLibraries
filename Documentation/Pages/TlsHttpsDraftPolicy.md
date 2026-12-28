@@ -16,8 +16,8 @@ or substitutes plaintext when setup fails.
 These are tested configurations, not evidence for every OS release, distribution,
 execution identity or provider build. Linux still requires an installed accepted
 provider. The native Windows/macOS paths do not require external TLS libraries.
-The basic server defaults to TLS 1.2. Select TLS 1.3 alone or negotiate both
-versions on one port with `--tls-version=1.2-1.3` on all three platforms.
+BasicHttpsServer defaults to negotiating TLS 1.2 and 1.3 on one port,
+preferring 1.3. Use `--tls-version=1.2` or `--tls-version=1.3` to pin a version.
 The Apple transport requires Clang blocks and runtime symbols. The Draft covers the tested
 macOS configuration only. It does not promise support for macOS 15.
 
@@ -89,7 +89,7 @@ Ordinary non-sensitive bugs can use the normal issue process.
   automated native key provisioning/rotation.
 - Actual denied-ACL/crash-recovery experiments: that coverage has not passed and
   must not be implied by missing-key or policy-rejection tests.
-- Default Windows TLS 1.3 negotiation, Apple TLS 1.3 on caller-owned sockets,
+- Changing raw Schannel defaults, Apple TLS 1.3 on caller-owned sockets,
   kTLS, new providers, HTTP/2/3 and advanced native ALPN/SNI/mutual-TLS features.
 - Exhaustive fault/fuzz/performance matrices and wider OS/provider support claims.
 
