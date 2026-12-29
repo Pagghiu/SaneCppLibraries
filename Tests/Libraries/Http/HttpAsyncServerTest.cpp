@@ -435,12 +435,13 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
             RecordedWritableStream output;
             SC_TEST_EXPECT(server.init(Span<Connection>(storage)));
             SC_TEST_EXPECT(server.claimTransport(&storage));
-            SC_TEST_EXPECT(server.setTransportShutdown({[&shutdown](HttpConnection&, Function<void(Result)> complete)
-                                                        {
-                                                            shutdown = move(complete);
-                                                            return Result(true);
-                                                        }},
-                                                       &storage));
+            Function<Result(HttpConnection&, Function<void(Result)>)> deferShutdown = {
+                [&shutdown](HttpConnection&, Function<void(Result)> complete) -> Result
+                {
+                    shutdown = move(complete);
+                    return Result(true);
+                }};
+            SC_TEST_EXPECT(server.setTransportShutdown(move(deferShutdown), &storage));
             SC_TEST_EXPECT(server.setTransportClose({[&closes](HttpConnection&) { closes++; }}, &storage));
             server.onRequest = [](HttpConnection& connection)
             { SC_ASSERT_RELEASE(connection.response.sendEmpty(200)); };
