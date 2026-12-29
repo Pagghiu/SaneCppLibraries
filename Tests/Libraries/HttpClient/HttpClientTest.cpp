@@ -9,6 +9,7 @@
 #include "Libraries/HttpClient/HttpClientSession.h"
 #include "Libraries/HttpClient/Internal/HttpClientThreading.h"
 #include "Libraries/Memory/String.h"
+#include "Libraries/Socket/Socket.h"
 #include "Libraries/Strings/StringBuilder.h"
 #include "Libraries/Strings/StringView.h"
 #include "Libraries/Testing/Testing.h"
@@ -165,6 +166,10 @@ struct SC::HttpClientTest : public SC::TestCase
         {
             chunkedUpload();
         }
+        if (test_section("final response and immediate reuse"))
+            finalResponseAndReuse();
+        if (test_section("cancel waiting upload"))
+            cancelWaitingUpload();
         if (test_section("poll GET local"))
         {
             pollGet();
@@ -503,6 +508,20 @@ struct SC::HttpClientTest : public SC::TestCase
         else
             SC_TEST_EXPECT(initialized.isError(HttpClientResultCategory, HttpClientError::RequiredBackendUnavailable));
         SC_TEST_EXPECT(client.isInitialized() == available);
+        if (tls)
+        {
+            CoreOperationMemory<1024, 1, 2, 1024, 1024> memory;
+            HttpClientOperation                         operation;
+            HttpClientResponse                          response;
+            HttpClientRequest                           request;
+            request.url                            = "https://localhost/"_a8;
+            request.options.tls.caCertificatesPath = "/test/ca.pem"_a8;
+            SC_TEST_EXPECT(operation.init(client, memory.memory));
+            SC_TEST_EXPECT(operation.start(request, response)
+                               .isError(HttpClientResultCategory, HttpClientError::TransportConfigurationFailed));
+            SC_TEST_EXPECT(not operation.isRequestInFlight());
+            SC_TEST_EXPECT(operation.close());
+        }
         SC_TEST_EXPECT(client.close());
     }
 #endif
@@ -2428,7 +2447,7 @@ struct SC::HttpClientTest : public SC::TestCase
             request.options.redirect.mode = HttpClientRequestRedirectOptions::FollowAll;
             request.body.provider         = &dummyBodyProvider;
             request.body.sizeInBytes      = 4;
-            request.body.canReplay        = false;
+            request.body.canReplay        = true;
             request.body.framing          = HttpClientRequestBody::SizedStream;
 
             HttpClientResponse response;
@@ -2775,10 +2794,15 @@ struct SC::HttpClientTest : public SC::TestCase
                     char               body[64]   = {};
                     size_t             bodyLength = 0;
 
-                    request.url                               = server.endpoint.view();
-                    request.options.proxy.mode                = HttpClientRequestProxyOptions::Http;
-                    request.options.proxy.url                 = "http://127.0.0.1:1"_a8;
-                    request.options.proxy.bypassList          = "127.0.0.1,localhost"_a8;
+                    request.url                         = server.endpoint.view();
+                    request.options.proxy.mode          = HttpClientRequestProxyOptions::Http;
+                    request.options.proxy.url           = "http://127.0.0.1:1"_a8;
+                    request.options.proxy.bypassList    = "127.0.0.1,localhost"_a8;
+                    request.options.proxy.authorization = "Basic dGVzdA=="_a8;
+#if SC_PLATFORM_WINDOWS
+                    SC_TEST_EXPECT(not HttpClient::getCapabilities().supportsRequestOptions(request.options));
+                    request.options.proxy.authorization = {};
+#endif
                     request.options.timeouts.requestTimeoutMs = 500;
 
                     SC_TEST_EXPECT(HttpClient::executeBlocking(request, response, {body, sizeof(body)}, bodyLength,
@@ -3169,7 +3193,19 @@ struct SC::HttpClientTest : public SC::TestCase
         {
             HttpClientRequest  request;
             HttpClientResponse response;
-            HttpClientHeader   header = {"Content-Length"_a8, "3"_a8};
+            HttpClientHeader   header  = {"Content-Length"_a8, "3"_a8};
+            request.url                = "http://127.0.0.1:1/body"_a8;
+            request.method             = HttpClientRequest::HttpPOST;
+            request.body.bytes         = {"abc", 3};
+            HttpClientHeader headers[] = {header, {"content-length"_a8, "3"_a8}};
+            request.headers            = headers;
+            SC_TEST_EXPECT(
+                request.validate().isError(HttpClientResultCategory, HttpClientError::RequestContentLengthInvalid));
+            request.headers = {headers, 1};
+            SC_TEST_EXPECT(request.validate());
+            request.body = {};
+            SC_TEST_EXPECT(
+                request.validate().isError(HttpClientResultCategory, HttpClientError::RequestContentLengthInvalid));
 
             request.url           = "http://127.0.0.1:1/body"_a8;
             request.method        = HttpClientRequest::HttpPOST;
@@ -3424,6 +3460,191 @@ struct SC::HttpClientTest : public SC::TestCase
         SC_TEST_EXPECT(loop.run());
         (void)clientThread.join();
         SC_TEST_EXPECT(server.server.close());
+        SC_TEST_EXPECT(loop.close());
+    }
+
+    void finalResponseAndReuse()
+    {
+        const uint16_t  port = report.mapPort(6153);
+        SocketIPAddress address;
+        SC_TEST_EXPECT(address.fromAddressPort("127.0.0.1", port));
+        SocketDescriptor listener;
+        SocketServer     server(listener);
+        SC_TEST_EXPECT(listener.create(address.getAddressFamily()));
+        SC_TEST_EXPECT(server.bind(address));
+        SC_TEST_EXPECT(server.listen(2));
+        SC_TEST_EXPECT(listener.setBlocking(false));
+
+        String url = StringEncoding::Ascii;
+        SC_TEST_EXPECT(StringBuilder::format(url, "http://127.0.0.1:{}/start", port));
+        String target = StringEncoding::Ascii;
+        SC_TEST_EXPECT(StringBuilder::format(target, "http://127.0.0.1:{}/final", port));
+        HttpClient client;
+        SC_TEST_EXPECT(client.init());
+        CoreOperationMemory<2, 1, 1, 1024, 4096> memory;
+        HttpClientOperation                      operation;
+        SC_TEST_EXPECT(operation.init(client, memory.memory));
+        HttpClientRequest request;
+        request.url                               = url.view();
+        request.options.timeouts.requestTimeoutMs = 3000;
+        HttpClientResponse response;
+
+        struct Collector final : HttpClientOperationListener
+        {
+            int    heads     = 0;
+            int    terminals = 0;
+            int    status    = 0;
+            size_t bytes     = 0;
+            bool   stale     = false;
+            bool   success   = false;
+
+            void onResponseHead(HttpClientResponse& head) override
+            {
+                ++heads;
+                status = head.statusCode;
+                stale  = head.hasHeader("X-Intermediate");
+            }
+            void onResponseBody(Span<const char> body) override { bytes += body.sizeInBytes(); }
+            void onResponseComplete() override
+            {
+                ++terminals;
+                success = true;
+            }
+            void onError(Result) override { ++terminals; }
+        };
+
+        auto respond = [&](StringView raw) -> Result
+        {
+            SocketDescriptor peer;
+            for (int i = 0; i < 2000; ++i)
+            {
+                if (server.accept(peer))
+                {
+                    SC_TRY(peer.setBlocking(true));
+                    SocketClient socket(peer);
+                    char         bytes[4096];
+                    Span<char>   received;
+                    SC_TRY(socket.readWithTimeout(bytes, received, 2000));
+                    SC_TRY(socket.write(raw.toCharSpan()));
+                    return Result(true);
+                }
+                Thread::Sleep(1);
+            }
+            return Result(false);
+        };
+
+        for (int round = 0; round < 6; ++round)
+        {
+            Collector  collector;
+            const bool redirect           = round % 3 == 1;
+            const bool truncated          = round % 3 == 0;
+            request.options.redirect.mode = redirect ? HttpClientRequestRedirectOptions::FollowGetHead
+                                                     : HttpClientRequestRedirectOptions::NoRedirects;
+            SC_TEST_EXPECT(operation.start(request, response, &collector));
+            if (redirect)
+            {
+                SC_TEST_EXPECT(respond(
+                    "HTTP/1.1 302 Found\r\nLocation: /final\r\nX-Intermediate: yes\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"_a8));
+            }
+            if (truncated)
+            {
+                SC_TEST_EXPECT(respond("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc"_a8));
+            }
+            else
+            {
+#if SC_PLATFORM_LINUX || SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
+                SC_TEST_EXPECT(
+                    respond("HTTP/1.1 103 Early Hints\r\nX-Intermediate: yes\r\n\r\n"
+                            "HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                            "5\r\nhello\r\n0\r\nX-Intermediate: trailer\r\n\r\n"_a8));
+#else
+                SC_TEST_EXPECT(
+                    respond("HTTP/1.1 404 Not Found\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"_a8));
+#endif
+            }
+            for (int i = 0; i < 400 and operation.isRequestInFlight(); ++i)
+                SC_TEST_EXPECT(operation.poll(10));
+            SC_TEST_EXPECT(not operation.isRequestInFlight());
+            SC_TEST_EXPECT(collector.terminals == 1);
+            SC_TEST_EXPECT(collector.success == not truncated);
+            if (not truncated)
+            {
+                SC_TEST_EXPECT(collector.heads == 1);
+                SC_TEST_EXPECT(collector.status == 404);
+                SC_TEST_EXPECT(not collector.stale);
+                SC_TEST_EXPECT(not response.hasHeader("X-Intermediate"));
+                SC_TEST_EXPECT(collector.bytes == 5);
+                SC_TEST_EXPECT(response.redirectCount == (redirect ? 1u : 0u));
+                SC_TEST_EXPECT(StringView(response.effectiveUrl) == (redirect ? target.view() : url.view()));
+            }
+        }
+        // A disabled or zero-hop policy must expose the redirect instead of contacting /final.
+        for (int round = 0; round < 2; ++round)
+        {
+            Collector collector;
+            request.options.redirect.mode         = round == 0 ? HttpClientRequestRedirectOptions::NoRedirects
+                                                               : HttpClientRequestRedirectOptions::FollowGetHead;
+            request.options.redirect.maxRedirects = round == 0 ? 1 : 0;
+            SC_TEST_EXPECT(operation.start(request, response, &collector));
+            SC_TEST_EXPECT(
+                respond("HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"_a8));
+            for (int i = 0; i < 400 and operation.isRequestInFlight(); ++i)
+                SC_TEST_EXPECT(operation.poll(10));
+            SC_TEST_EXPECT(collector.success and collector.terminals == 1);
+            SC_TEST_EXPECT(collector.heads == 1 and collector.status == 302);
+            SC_TEST_EXPECT(response.redirectCount == 0);
+        }
+
+        // Do not drain the one-slot queue. A producer waiting for space must exit on close.
+        Collector pending;
+        SC_TEST_EXPECT(operation.start(request, response, &pending));
+        SC_TEST_EXPECT(respond("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"_a8));
+        for (int i = 0; i < 2000 and not operation.hasPendingEvents(); ++i)
+            Thread::Sleep(1);
+        SC_TEST_EXPECT(operation.hasPendingEvents());
+        SC_TEST_EXPECT(operation.close());
+        SC_TEST_EXPECT(pending.heads == 0 and pending.terminals == 0);
+        SC_TEST_EXPECT(not operation.isRequestInFlight());
+        SC_TEST_EXPECT(operation.init(client, memory.memory));
+        SC_TEST_EXPECT(operation.close());
+        SC_TEST_EXPECT(client.close());
+        SC_TEST_EXPECT(server.close());
+    }
+
+    void cancelWaitingUpload()
+    {
+        AsyncEventLoop loop;
+        SC_TEST_EXPECT(loop.create());
+        HttpClient client;
+        SC_TEST_EXPECT(client.init());
+        UploadBuffers<1024, 2>                          buffers;
+        AsyncOperationMemory<1024, 2, 4, 2, 1024, 4096> memory;
+        AsyncClientOperation                            operation;
+        SC_TEST_EXPECT(operation.init(client, loop, memory.coreMemory, memory.asyncMemory));
+        operation.requestBodyBuffersPool = &buffers.pool;
+        operation.uploadTimeoutMs        = 2000;
+        Thread worker;
+        Result result(true);
+        SC_TEST_EXPECT(worker.start(
+            [&](Thread&)
+            {
+                char   data[8];
+                size_t written = 0;
+                bool   end     = false;
+                result         = operation.pullRequestBody(data, written, end);
+            }));
+        SC_TEST_EXPECT(operation.cancel());
+        SC_TEST_EXPECT(worker.join());
+        SC_TEST_EXPECT(result.isError(HttpClientResultCategory, HttpClientError::RequestCancelled));
+        operation.resetRequestBodyState();
+        operation.uploadTimeoutMs = 5;
+        char   data[8];
+        size_t written = 0;
+        bool   end     = false;
+        SC_TEST_EXPECT(operation.pullRequestBody(data, written, end)
+                           .isError(HttpClientResultCategory, HttpClientError::TransportFailed));
+        SC_TEST_EXPECT(operation.close());
+        SC_TEST_EXPECT(client.close());
         SC_TEST_EXPECT(loop.close());
     }
 

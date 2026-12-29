@@ -131,6 +131,8 @@ struct HttpClientAsyncT final : private HttpClientOperationListener,
         return Result(true);
     }
 
+    ~HttpClientAsyncT() { (void)close(); }
+
     Result close()
     {
         if (not initialized)
@@ -138,6 +140,9 @@ struct HttpClientAsyncT final : private HttpClientOperationListener,
             return Result(true);
         }
 
+        // Keep the stop predicate and any borrowed input alive until native readers have exited.
+        stopUpload();
+        SC_TRY(operation.close());
         if (wakeUpStarted and eventLoop != nullptr)
         {
             (void)wakeUp.stop(*eventLoop);
@@ -151,22 +156,25 @@ struct HttpClientAsyncT final : private HttpClientOperationListener,
         responseBodyStream.destroy();
         resetRequestBodyState();
 
-        SC_TRY(operation.close());
-        operation.setNotifier(nullptr);
-
         eventLoop              = nullptr;
         requestBodyBuffersPool = nullptr;
         initialized            = false;
         return Result(true);
     }
 
-    Result cancel() { return operation.cancel(); }
+    Result cancel()
+    {
+        stopUpload();
+        return operation.cancel();
+    }
 
     Result start(const HttpClientRequest& request, HttpClientResponse& response,
                  T_AsyncBuffersPool* requestBodyPool = nullptr)
     {
         if (not initialized)
             return Result::Error(HttpClientResultCategory, HttpClientError::AsyncNotInitialized);
+        if (operation.isRequestInFlight())
+            return Result::Error(HttpClientResultCategory, HttpClientError::OperationRequestInFlight);
         if (request.body.isStreamed())
         {
             if (requestBodyPool == nullptr)
@@ -174,6 +182,7 @@ struct HttpClientAsyncT final : private HttpClientOperationListener,
         }
 
         requestBodyBuffersPool = requestBodyPool;
+        uploadTimeoutMs        = request.options.timeouts.requestTimeoutMs;
         resetRequestBodyState();
 
         responseBodyStream.setReadQueue(responseReadQueue);
@@ -228,7 +237,7 @@ struct HttpClientAsyncT final : private HttpClientOperationListener,
         if (not bufferResult)
         {
             responseBodyStream.emitError(bufferResult);
-            (void)operation.cancel();
+            (void)cancel();
             return;
         }
         memcpy(writable.data(), data.data(), data.sizeInBytes());
@@ -236,7 +245,7 @@ struct HttpClientAsyncT final : private HttpClientOperationListener,
         responseBuffersPool.unrefBuffer(bufferID);
         if (not continuePushing)
         {
-            (void)operation.cancel();
+            (void)cancel();
         }
     }
 
@@ -264,7 +273,14 @@ struct HttpClientAsyncT final : private HttpClientOperationListener,
         requestBodyMutex.lock();
         while (not requestBodyHasActive and not requestBodyFinished and not requestBodyErrorSet)
         {
-            requestBodyCV.wait(requestBodyMutex);
+            if (uploadTimeoutMs == 0)
+                requestBodyCV.wait(requestBodyMutex);
+            else if (not requestBodyCV.wait(requestBodyMutex, uploadTimeoutMs) and not requestBodyHasActive and
+                     not requestBodyFinished and not requestBodyErrorSet)
+            {
+                requestBodyMutex.unlock();
+                return Result::Error(HttpClientResultCategory, HttpClientError::TransportFailed);
+            }
         }
 
         if (requestBodyErrorSet)
@@ -327,6 +343,12 @@ struct HttpClientAsyncT final : private HttpClientOperationListener,
             responseBodyStream.emitError(pollResult);
         }
         result.reactivateRequest(true);
+    }
+
+    void stopUpload()
+    {
+        if (requestBodyBuffersPool != nullptr)
+            onRequestBodyWritableError(Result::Error(HttpClientResultCategory, HttpClientError::RequestCancelled));
     }
 
     void resetRequestBodyState()
@@ -422,6 +444,8 @@ struct HttpClientAsyncT final : private HttpClientOperationListener,
 
     typename T_AsyncBufferView::ID                 requestBodyActiveBuffer = {};
     Function<void(typename T_AsyncBufferView::ID)> requestBodyActiveCallback;
+
+    uint32_t uploadTimeoutMs = 0;
 
     size_t requestBodyActiveOffset = 0;
     bool   requestBodyHasActive    = false;

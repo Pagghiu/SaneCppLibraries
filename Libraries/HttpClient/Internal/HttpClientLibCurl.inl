@@ -15,10 +15,20 @@ struct SC::HttpClient::Internal
 struct SC::HttpClientOperation::Internal
 {
     struct curl_slist* requestHeaders = nullptr;
+    struct curl_slist* proxyHeaders   = nullptr;
+
+    void clearHeaders(HttpClientLibCurlLoader& curl)
+    {
+        if (requestHeaders != nullptr)
+            curl.curl_slist_free_all(requestHeaders);
+        if (proxyHeaders != nullptr)
+            curl.curl_slist_free_all(proxyHeaders);
+        requestHeaders = nullptr;
+        proxyHeaders   = nullptr;
+    }
 
     pthread_t workerThread        = 0;
     CURL*     curlHandle          = nullptr;
-    bool      workerRunning       = false;
     bool      workerThreadStarted = false;
     bool      cancelRequested     = false;
     bool      responseHeadSeen    = false;
@@ -173,6 +183,32 @@ struct HttpClientLibCurlCallbacks
         }
     }
 
+    static Result publishHead(HttpClientOperation& operation)
+    {
+        auto&               internal = *reinterpret_cast<HttpClientOperation::Internal*>(operation.storage);
+        auto&               curl     = reinterpret_cast<HttpClient::Internal*>(operation.client->storage)->curl;
+        HttpClientResponse& response = *operation.currentResponse;
+        if (internal.responseHeadSeen)
+            return Result(true);
+
+        long  redirects = 0;
+        char* url       = nullptr;
+        if (response.statusCode < 200 or
+            curl.curl_easy_getinfo(internal.curlHandle, CURLINFO_REDIRECT_COUNT, &redirects) != CURLE_OK or
+            curl.curl_easy_getinfo(internal.curlHandle, CURLINFO_EFFECTIVE_URL, &url) != CURLE_OK or url == nullptr)
+            return Result::Error(HttpClientResultCategory, HttpClientError::TransportFailed);
+
+        response.redirectCount = static_cast<uint32_t>(redirects);
+        SC_TRY(operation.copyResponseEffectiveUrl(
+            StringSpan::fromNullTerminated(url, operation.currentRequest.url.getEncoding())));
+        updateNegotiatedProtocol(operation);
+        if (isHttp2Required(operation) and not response.isHttp2())
+            return Result::Error(HttpClientResultCategory, HttpClientError::Http2RequiredNotNegotiated);
+        internal.responseHeadSeen = true;
+        operation.enqueueResponseHead();
+        return Result(true);
+    }
+
     static size_t curlHeaderCallback(char* buffer, size_t size, size_t nitems, void* userdata)
     {
         HttpClientOperation* operation = reinterpret_cast<HttpClientOperation*>(userdata);
@@ -183,53 +219,35 @@ struct HttpClientLibCurlCallbacks
             return 0;
         }
 
-        HttpClientResponse& response    = *operation->currentResponse;
-        const Result        appendError = appendResponseHeaderLine(response, buffer, totalSize);
-        if (not appendError)
-        {
-            HttpClientOperation::Internal& internal =
-                *reinterpret_cast<HttpClientOperation::Internal*>(operation->storage);
-            internal.callbackError = appendError;
-            return 0;
-        }
+        auto& internal = *reinterpret_cast<HttpClientOperation::Internal*>(operation->storage);
+        if (internal.responseHeadSeen)
+            return totalSize; // Trailers cannot mutate published headers.
 
+        HttpClientResponse& response = *operation->currentResponse;
         if (totalSize >= 5 and memcmp(buffer, "HTTP/", 5) == 0)
         {
-            int code = 0;
-            for (size_t idx = 0; idx + 3 < totalSize; ++idx)
+            // Each informational response and redirect starts a separate header block.
+            response.headersLength = 0;
+            long  code             = 0;
+            auto& curl             = reinterpret_cast<HttpClient::Internal*>(operation->client->storage)->curl;
+            if (curl.curl_easy_getinfo(internal.curlHandle, CURLINFO_RESPONSE_CODE, &code) != CURLE_OK)
             {
-                if (buffer[idx] == ' ' and buffer[idx + 1] >= '0' and buffer[idx + 1] <= '9')
-                {
-                    for (size_t j = idx + 1; j < totalSize and buffer[j] >= '0' and buffer[j] <= '9'; ++j)
-                    {
-                        code = code * 10 + (buffer[j] - '0');
-                    }
-                    response.statusCode = code;
-                    break;
-                }
-            }
-            if (totalSize >= 6 and buffer[5] == '2')
-            {
-                response.negotiatedProtocol = HttpClientResponse::Protocol::Http2;
-            }
-            else if (totalSize >= 6 and buffer[5] == '1')
-            {
-                response.negotiatedProtocol = HttpClientResponse::Protocol::Http11;
-            }
-        }
-
-        HttpClientOperation::Internal& internal = *reinterpret_cast<HttpClientOperation::Internal*>(operation->storage);
-        if (totalSize == 2 and buffer[0] == '\r' and buffer[1] == '\n' and not internal.responseHeadSeen)
-        {
-            updateNegotiatedProtocol(*operation);
-            if (isHttp2Required(*operation) and response.negotiatedProtocol != HttpClientResponse::Protocol::Http2)
-            {
-                internal.callbackError =
-                    Result::Error(HttpClientResultCategory, HttpClientError::Http2RequiredNotNegotiated);
+                internal.callbackError = Result::Error(HttpClientResultCategory, HttpClientError::TransportFailed);
                 return 0;
             }
-            internal.responseHeadSeen = true;
-            operation->enqueueResponseHead();
+            response.statusCode = static_cast<int>(code);
+        }
+        if (response.isInformationalStatus())
+            return totalSize;
+        internal.callbackError = appendResponseHeaderLine(response, buffer, totalSize);
+        if (not internal.callbackError)
+            return 0;
+        if (totalSize == 2 and buffer[0] == '\r' and buffer[1] == '\n' and
+            not(response.isRedirectStatus() and operation->isAutomaticRedirectEnabled()))
+        {
+            internal.callbackError = publishHead(*operation);
+            if (not internal.callbackError)
+                return 0;
         }
         return totalSize;
     }
@@ -243,7 +261,10 @@ struct HttpClientLibCurlCallbacks
             return 0;
         }
 
-        const Result enqueueRes = operation->enqueueResponseDataCopy({ptr, totalSize});
+        // libcurl only delivers the body of the last hop.
+        Result enqueueRes = publishHead(*operation);
+        if (enqueueRes)
+            enqueueRes = operation->enqueueResponseDataCopy({ptr, totalSize});
         if (not enqueueRes)
         {
             HttpClientOperation::Internal& internal =
@@ -288,7 +309,7 @@ struct HttpClientLibCurlCallbacks
             return 1;
         }
         HttpClientOperation::Internal& internal = *reinterpret_cast<HttpClientOperation::Internal*>(operation->storage);
-        return internal.cancelRequested ? 1 : 0;
+        return __atomic_load_n(&internal.cancelRequested, __ATOMIC_RELAXED) ? 1 : 0;
     }
 };
 } // namespace SC
@@ -350,21 +371,22 @@ SC::Result SC::HttpClientOperation::platformInit()
     return Result(true);
 }
 
-SC::Result SC::HttpClientOperation::platformClose()
+void SC::HttpClientOperation::platformFinish()
 {
-    auto& session  = *reinterpret_cast<HttpClient::Internal*>(client->storage);
     auto& internal = *reinterpret_cast<Internal*>(storage);
     if (internal.workerThreadStarted)
     {
         (void)pthread_join(internal.workerThread, nullptr);
         internal.workerThreadStarted = false;
-        internal.workerRunning       = false;
     }
-    if (internal.requestHeaders != nullptr)
-    {
-        session.curl.curl_slist_free_all(internal.requestHeaders);
-        internal.requestHeaders = nullptr;
-    }
+}
+
+SC::Result SC::HttpClientOperation::platformClose()
+{
+    auto& session  = *reinterpret_cast<HttpClient::Internal*>(client->storage);
+    auto& internal = *reinterpret_cast<Internal*>(storage);
+    platformFinish();
+    internal.clearHeaders(session.curl);
     if (internal.curlHandle != nullptr)
     {
         session.curl.curl_easy_cleanup(internal.curlHandle);
@@ -378,7 +400,7 @@ SC::Result SC::HttpClientOperation::platformClose()
 
 SC::Result SC::HttpClientOperation::platformCancel()
 {
-    reinterpret_cast<Internal*>(storage)->cancelRequested = true;
+    __atomic_store_n(&reinterpret_cast<Internal*>(storage)->cancelRequested, true, __ATOMIC_RELAXED);
     return Result(true);
 }
 
@@ -386,8 +408,6 @@ SC::Result SC::HttpClientOperation::platformStart()
 {
     auto& session  = *reinterpret_cast<HttpClient::Internal*>(client->storage);
     auto& internal = *reinterpret_cast<Internal*>(storage);
-    if (internal.workerRunning)
-        return Result::Error(HttpClientResultCategory, HttpClientError::OperationRequestInFlight);
 
     internal.cancelRequested  = false;
     internal.responseHeadSeen = false;
@@ -398,6 +418,12 @@ SC::Result SC::HttpClientOperation::platformStart()
         return Result::Error(HttpClientResultCategory, HttpClientError::RequestTaskUnavailable);
 
     session.curl.curl_easy_reset(curlHandle);
+    auto setOption = [&](CURLoption option, auto value) -> Result
+    {
+        if (session.curl.curl_easy_setopt(curlHandle, option, value) != CURLE_OK)
+            return Result::Error(HttpClientResultCategory, HttpClientError::TransportConfigurationFailed);
+        return Result(true);
+    };
 
     // libcurl recommends disabling signal handlers for Unix multi-threaded callers.
     if (session.curl.curl_easy_setopt(curlHandle, CURLOPT_NOSIGNAL, 1L) != CURLE_OK)
@@ -406,7 +432,7 @@ SC::Result SC::HttpClientOperation::platformStart()
     Span<const char> urlSpan = currentRequest.url.toCharSpan();
     if (currentRequest.url.isNullTerminated())
     {
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_URL, currentRequest.url.bytesIncludingTerminator());
+        SC_TRY(setOption(CURLOPT_URL, currentRequest.url.bytesIncludingTerminator()));
     }
     else
     {
@@ -414,30 +440,29 @@ SC::Result SC::HttpClientOperation::platformStart()
             return Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall);
         memcpy(backendScratch.data(), urlSpan.data(), urlSpan.sizeInBytes());
         backendScratch[urlSpan.sizeInBytes()] = '\0';
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_URL, backendScratch.data());
+        SC_TRY(setOption(CURLOPT_URL, backendScratch.data()));
     }
 
     if (currentRequest.method == HttpClientRequest::HttpPOST)
     {
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_POST, 1L);
+        SC_TRY(setOption(CURLOPT_POST, 1L));
     }
     else if (currentRequest.method == HttpClientRequest::HttpHEAD)
     {
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_NOBODY, 1L);
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_CUSTOMREQUEST, getCustomMethod(currentRequest.method));
+        SC_TRY(setOption(CURLOPT_NOBODY, 1L));
+        SC_TRY(setOption(CURLOPT_CUSTOMREQUEST, getCustomMethod(currentRequest.method)));
     }
     else if (currentRequest.method != HttpClientRequest::HttpGET)
     {
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_CUSTOMREQUEST, getCustomMethod(currentRequest.method));
+        SC_TRY(setOption(CURLOPT_CUSTOMREQUEST, getCustomMethod(currentRequest.method)));
     }
 
-    session.curl.curl_easy_setopt(curlHandle, CURLOPT_FOLLOWLOCATION, isAutomaticRedirectEnabled() ? 1L : 0L);
-    session.curl.curl_easy_setopt(curlHandle, CURLOPT_MAXREDIRS,
-                                  static_cast<long>(currentRequest.options.redirect.maxRedirects));
+    SC_TRY(setOption(CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L));
+    SC_TRY(setOption(CURLOPT_FOLLOWLOCATION, isAutomaticRedirectEnabled() ? 1L : 0L));
+    SC_TRY(setOption(CURLOPT_MAXREDIRS, static_cast<long>(currentRequest.options.redirect.maxRedirects)));
     if (currentRequest.options.timeouts.requestTimeoutMs > 0)
     {
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_TIMEOUT_MS,
-                                      static_cast<long>(currentRequest.options.timeouts.requestTimeoutMs));
+        SC_TRY(setOption(CURLOPT_TIMEOUT_MS, static_cast<long>(currentRequest.options.timeouts.requestTimeoutMs)));
     }
 
     const long httpVersion = getCurlHttpVersionOption(currentRequest.options.protocol.preference);
@@ -470,7 +495,12 @@ SC::Result SC::HttpClientOperation::platformStart()
         SC_TRY(getCurlStringPointer(currentRequest.options.proxy.url, backendScratch, proxyUrl));
         if (session.curl.curl_easy_setopt(curlHandle, CURLOPT_PROXY, proxyUrl) != CURLE_OK)
             return Result::Error(HttpClientResultCategory, HttpClientError::HttpProxyPolicyUnsupported);
-        if (currentRequest.options.proxy.bypassList.sizeInBytes() > 0)
+        if (currentRequest.options.proxy.bypassList.sizeInBytes() == 0)
+        {
+            // An explicit proxy must not be bypassed by the process NO_PROXY environment.
+            SC_TRY(setOption(CURLOPT_NOPROXY, ""));
+        }
+        else
         {
             const char* noProxy = nullptr;
             SC_TRY(getCurlStringPointer(currentRequest.options.proxy.bypassList, backendScratch, noProxy));
@@ -481,15 +511,14 @@ SC::Result SC::HttpClientOperation::platformStart()
 
     if (not currentRequest.options.tls.verifyPeer)
     {
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_SSL_VERIFYPEER, 0L);
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_SSL_VERIFYHOST, 0L);
+        SC_TRY(setOption(CURLOPT_SSL_VERIFYPEER, 0L));
+        SC_TRY(setOption(CURLOPT_SSL_VERIFYHOST, 0L));
     }
     if (currentRequest.options.tls.caCertificatesPath.sizeInBytes() > 0)
     {
         if (currentRequest.options.tls.caCertificatesPath.isNullTerminated())
         {
-            session.curl.curl_easy_setopt(curlHandle, CURLOPT_CAINFO,
-                                          currentRequest.options.tls.caCertificatesPath.bytesIncludingTerminator());
+            SC_TRY(setOption(CURLOPT_CAINFO, currentRequest.options.tls.caCertificatesPath.bytesIncludingTerminator()));
         }
         else
         {
@@ -498,30 +527,27 @@ SC::Result SC::HttpClientOperation::platformStart()
                 return Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall);
             memcpy(backendScratch.data(), caInfo.data(), caInfo.sizeInBytes());
             backendScratch[caInfo.sizeInBytes()] = '\0';
-            session.curl.curl_easy_setopt(curlHandle, CURLOPT_CAINFO, backendScratch.data());
+            SC_TRY(setOption(CURLOPT_CAINFO, backendScratch.data()));
         }
     }
 
-    session.curl.curl_easy_setopt(curlHandle, CURLOPT_NOPROGRESS, 0L);
-    session.curl.curl_easy_setopt(curlHandle, CURLOPT_XFERINFOFUNCTION,
-                                  &HttpClientLibCurlCallbacks::curlProgressCallback);
-    session.curl.curl_easy_setopt(curlHandle, CURLOPT_XFERINFODATA, this);
+    SC_TRY(setOption(CURLOPT_NOPROGRESS, 0L));
+    SC_TRY(setOption(CURLOPT_XFERINFOFUNCTION, &HttpClientLibCurlCallbacks::curlProgressCallback));
+    SC_TRY(setOption(CURLOPT_XFERINFODATA, this));
 
-    session.curl.curl_easy_setopt(curlHandle, CURLOPT_HEADERFUNCTION, &HttpClientLibCurlCallbacks::curlHeaderCallback);
-    session.curl.curl_easy_setopt(curlHandle, CURLOPT_HEADERDATA, this);
+    SC_TRY(setOption(CURLOPT_HEADERFUNCTION, &HttpClientLibCurlCallbacks::curlHeaderCallback));
+    SC_TRY(setOption(CURLOPT_HEADERDATA, this));
 
-    session.curl.curl_easy_setopt(curlHandle, CURLOPT_WRITEFUNCTION, &HttpClientLibCurlCallbacks::curlWriteCallback);
-    session.curl.curl_easy_setopt(curlHandle, CURLOPT_WRITEDATA, this);
+    SC_TRY(setOption(CURLOPT_WRITEFUNCTION, &HttpClientLibCurlCallbacks::curlWriteCallback));
+    SC_TRY(setOption(CURLOPT_WRITEDATA, this));
 
-    if (internal.requestHeaders != nullptr)
-    {
-        session.curl.curl_slist_free_all(internal.requestHeaders);
-        internal.requestHeaders = nullptr;
-    }
+    internal.clearHeaders(session.curl);
     if (currentRequest.options.proxy.authorization.sizeInBytes() > 0)
     {
-        SC_TRY(httpClientLibCurlAppendProxyAuthorization(session.curl, internal.requestHeaders,
+        SC_TRY(httpClientLibCurlAppendProxyAuthorization(session.curl, internal.proxyHeaders,
                                                          currentRequest.options.proxy.authorization, backendScratch));
+        SC_TRY(setOption(CURLOPT_HEADEROPT, static_cast<long>(CURLHEADER_SEPARATE)));
+        SC_TRY(setOption(CURLOPT_PROXYHEADER, internal.proxyHeaders));
     }
     for (size_t idx = 0; idx < currentRequest.headers.sizeInElements(); ++idx)
     {
@@ -552,48 +578,47 @@ SC::Result SC::HttpClientOperation::platformStart()
     }
     if (internal.requestHeaders != nullptr)
     {
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_HTTPHEADER, internal.requestHeaders);
+        SC_TRY(setOption(CURLOPT_HTTPHEADER, internal.requestHeaders));
     }
 
     if (currentRequest.body.isStreamed())
     {
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_READFUNCTION, &HttpClientLibCurlCallbacks::curlReadCallback);
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_READDATA, this);
+        SC_TRY(setOption(CURLOPT_READFUNCTION, &HttpClientLibCurlCallbacks::curlReadCallback));
+        SC_TRY(setOption(CURLOPT_READDATA, this));
         if (currentRequest.method == HttpClientRequest::HttpPOST)
         {
-            session.curl.curl_easy_setopt(curlHandle, CURLOPT_POST, 1L);
+            SC_TRY(setOption(CURLOPT_POST, 1L));
             if (currentRequest.body.framing == HttpClientRequestBody::SizedStream)
             {
                 if (currentRequest.body.sizeInBytes > static_cast<uint64_t>(LONG_MAX))
                     return Result::Error(HttpClientResultCategory, HttpClientError::RequestBodySizeUnsupported);
-                session.curl.curl_easy_setopt(curlHandle, CURLOPT_POSTFIELDSIZE,
-                                              static_cast<long>(currentRequest.body.sizeInBytes));
+                SC_TRY(setOption(CURLOPT_POSTFIELDSIZE, static_cast<long>(currentRequest.body.sizeInBytes)));
             }
         }
         else
         {
-            session.curl.curl_easy_setopt(curlHandle, CURLOPT_UPLOAD, 1L);
+            SC_TRY(setOption(CURLOPT_UPLOAD, 1L));
             if (currentRequest.body.framing == HttpClientRequestBody::SizedStream)
             {
                 if (currentRequest.body.sizeInBytes > static_cast<uint64_t>(LONG_MAX))
                     return Result::Error(HttpClientResultCategory, HttpClientError::RequestBodySizeUnsupported);
-                session.curl.curl_easy_setopt(curlHandle, CURLOPT_INFILESIZE,
-                                              static_cast<long>(currentRequest.body.sizeInBytes));
+                SC_TRY(setOption(CURLOPT_INFILESIZE, static_cast<long>(currentRequest.body.sizeInBytes)));
             }
         }
     }
-    else if (currentRequest.body.bytes.sizeInBytes() > 0)
+    else if (currentRequest.body.bytes.sizeInBytes() > 0 or currentRequest.method == HttpClientRequest::HttpPOST)
     {
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_POSTFIELDS, currentRequest.body.bytes.data());
-        session.curl.curl_easy_setopt(curlHandle, CURLOPT_POSTFIELDSIZE,
-                                      static_cast<long>(currentRequest.body.bytes.sizeInBytes()));
+        if (currentRequest.body.bytes.sizeInBytes() > static_cast<size_t>(LONG_MAX))
+            return Result::Error(HttpClientResultCategory, HttpClientError::RequestBodySizeUnsupported);
+        SC_TRY(
+            setOption(CURLOPT_POSTFIELDS, currentRequest.body.bytes.empty() ? "" : currentRequest.body.bytes.data()));
+        SC_TRY(setOption(CURLOPT_POSTFIELDSIZE, static_cast<long>(currentRequest.body.bytes.sizeInBytes())));
         if (currentRequest.method == HttpClientRequest::HttpPOST)
         {
-            session.curl.curl_easy_setopt(curlHandle, CURLOPT_POST, 1L);
+            SC_TRY(setOption(CURLOPT_POST, 1L));
         }
     }
 
-    internal.workerRunning   = true;
     const int workerStartRes = pthread_create(
         &internal.workerThread, nullptr,
         [](void* parameter) -> void*
@@ -605,49 +630,16 @@ SC::Result SC::HttpClientOperation::platformStart()
 
             const int res = sessionRef.curl.curl_easy_perform(internalRef.curlHandle);
 
-            if (res == CURLE_OK and not internalRef.responseHeadSeen and operation->currentResponse != nullptr)
-            {
-                long httpCode = 0;
-                sessionRef.curl.curl_easy_getinfo(internalRef.curlHandle, CURLINFO_RESPONSE_CODE, &httpCode);
-                operation->currentResponse->statusCode = static_cast<int>(httpCode);
-                HttpClientLibCurlCallbacks::updateNegotiatedProtocol(*operation);
-                long redirectCount = 0;
-                (void)sessionRef.curl.curl_easy_getinfo(internalRef.curlHandle, CURLINFO_REDIRECT_COUNT,
-                                                        &redirectCount);
-                operation->currentResponse->redirectCount =
-                    static_cast<uint32_t>(redirectCount < 0 ? 0 : redirectCount);
-                char* effectiveUrl = nullptr;
-                if (sessionRef.curl.curl_easy_getinfo(internalRef.curlHandle, CURLINFO_EFFECTIVE_URL, &effectiveUrl) ==
-                        CURLE_OK and
-                    effectiveUrl != nullptr)
-                {
-                    const Result effectiveUrlError = operation->copyResponseEffectiveUrl(
-                        StringSpan::fromNullTerminated(effectiveUrl, operation->currentRequest.url.getEncoding()));
-                    if (not effectiveUrlError)
-                    {
-                        operation->enqueueError(effectiveUrlError);
-                        internalRef.workerRunning = false;
-                        return nullptr;
-                    }
-                }
-                if (HttpClientLibCurlCallbacks::isHttp2Required(*operation) and
-                    operation->currentResponse->negotiatedProtocol != HttpClientResponse::Protocol::Http2)
-                {
-                    operation->enqueueError(
-                        Result::Error(HttpClientResultCategory, HttpClientError::Http2RequiredNotNegotiated));
-                    internalRef.workerRunning = false;
-                    return nullptr;
-                }
-                operation->enqueueResponseHead();
-            }
+            if (res == CURLE_OK and not internalRef.responseHeadSeen)
+                internalRef.callbackError = HttpClientLibCurlCallbacks::publishHead(*operation);
 
-            if (res != CURLE_OK)
+            if (res != CURLE_OK or not internalRef.callbackError)
             {
                 if (not internalRef.callbackError)
                 {
                     operation->enqueueError(internalRef.callbackError);
                 }
-                else if (internalRef.cancelRequested)
+                else if (__atomic_load_n(&internalRef.cancelRequested, __ATOMIC_RELAXED))
                 {
                     operation->enqueueError(Result::Error(HttpClientResultCategory, HttpClientError::RequestCancelled));
                 }
@@ -660,14 +652,9 @@ SC::Result SC::HttpClientOperation::platformStart()
             {
                 operation->enqueueResponseComplete();
             }
-            internalRef.workerRunning = false;
             return nullptr;
         },
         this);
-    if (workerStartRes != 0)
-    {
-        internal.workerRunning = false;
-    }
     if (workerStartRes != 0)
         return Result::Error(HttpClientResultCategory, HttpClientError::RequestTaskUnavailable);
     internal.workerThreadStarted = true;

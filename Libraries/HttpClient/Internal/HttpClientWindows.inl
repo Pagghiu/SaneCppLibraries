@@ -31,13 +31,7 @@ struct SC::HttpClientOperation::Internal
 {
     HANDLE workerThread = NULL;
 
-    bool          workerRunning   = false;
     volatile LONG cancelRequested = 0;
-
-    HINTERNET hConnect = NULL;
-    HINTERNET hRequest = NULL;
-
-    HttpClientLocalMutex handlesMutex;
 };
 
 namespace
@@ -65,6 +59,12 @@ static void setCancelRequested(SC::HttpClientOperation::Internal& internal, bool
 static bool isCancelRequested(const SC::HttpClientOperation::Internal& internal)
 {
     return InterlockedCompareExchange(const_cast<volatile LONG*>(&internal.cancelRequested), 0, 0) != 0;
+}
+
+static void CALLBACK countRedirect(HINTERNET, DWORD_PTR context, DWORD status, LPVOID, DWORD)
+{
+    if (context != 0 and status == WINHTTP_CALLBACK_STATUS_REDIRECT)
+        ++reinterpret_cast<SC::HttpClientResponse*>(context)->redirectCount;
 }
 
 static bool isHttp2Required(const SC::HttpClientRequest& request)
@@ -182,32 +182,20 @@ SC::HttpClientOperation::~HttpClientOperation()
 
 SC::Result SC::HttpClientOperation::platformInit() { return Result(true); }
 
-SC::Result SC::HttpClientOperation::platformClose()
+void SC::HttpClientOperation::platformFinish()
 {
     auto& internal = *reinterpret_cast<Internal*>(storage);
-    setCancelRequested(internal, true);
-
-    internal.handlesMutex.lock();
-    if (internal.hRequest != NULL)
-    {
-        WinHttpCloseHandle(internal.hRequest);
-        internal.hRequest = NULL;
-    }
-    if (internal.hConnect != NULL)
-    {
-        WinHttpCloseHandle(internal.hConnect);
-        internal.hConnect = NULL;
-    }
-    internal.handlesMutex.unlock();
-
     if (internal.workerThread != NULL)
     {
         (void)WaitForSingleObject(internal.workerThread, INFINITE);
         (void)CloseHandle(internal.workerThread);
-        internal.workerThread  = NULL;
-        internal.workerRunning = false;
+        internal.workerThread = NULL;
     }
-    setCancelRequested(internal, false);
+}
+
+SC::Result SC::HttpClientOperation::platformClose()
+{
+    platformFinish();
     return Result(true);
 }
 
@@ -216,21 +204,7 @@ SC::Result SC::HttpClientOperation::platformCancel()
     auto& internal = *reinterpret_cast<Internal*>(storage);
     setCancelRequested(internal, true);
     if (internal.workerThread != NULL)
-    {
         (void)CancelSynchronousIo(internal.workerThread);
-    }
-    internal.handlesMutex.lock();
-    if (internal.hRequest != NULL)
-    {
-        WinHttpCloseHandle(internal.hRequest);
-        internal.hRequest = NULL;
-    }
-    if (internal.hConnect != NULL)
-    {
-        WinHttpCloseHandle(internal.hConnect);
-        internal.hConnect = NULL;
-    }
-    internal.handlesMutex.unlock();
     return Result(true);
 }
 
@@ -242,11 +216,8 @@ SC::Result SC::HttpClientOperation::platformStart()
     HINTERNET sessionHandle = session.hSession;
     if (sessionHandle == NULL)
         return Result::Error(HttpClientResultCategory, HttpClientError::OperationClientNotInitialized);
-    if (internal.workerRunning)
-        return Result::Error(HttpClientResultCategory, HttpClientError::OperationRequestInFlight);
 
     setCancelRequested(internal, false);
-    internal.workerRunning = true;
 
     internal.workerThread = CreateThread(
         NULL, 0,
@@ -259,21 +230,19 @@ SC::Result SC::HttpClientOperation::platformStart()
 
             HINTERNET sessionHandle = session.hSession;
 
-            auto closeHandles = [&internalRef]()
+            // Synchronous WinHTTP handles belong exclusively to this worker, including on early errors.
+            struct Handles
             {
-                internalRef.handlesMutex.lock();
-                if (internalRef.hRequest != NULL)
+                HINTERNET connection = NULL;
+                HINTERNET request    = NULL;
+                ~Handles()
                 {
-                    WinHttpCloseHandle(internalRef.hRequest);
-                    internalRef.hRequest = NULL;
+                    if (request != NULL)
+                        WinHttpCloseHandle(request);
+                    if (connection != NULL)
+                        WinHttpCloseHandle(connection);
                 }
-                if (internalRef.hConnect != NULL)
-                {
-                    WinHttpCloseHandle(internalRef.hConnect);
-                    internalRef.hConnect = NULL;
-                }
-                internalRef.handlesMutex.unlock();
-            };
+            } handles;
 
             auto finishIfCancelled = [&]() -> bool
             {
@@ -281,9 +250,7 @@ SC::Result SC::HttpClientOperation::platformStart()
                 {
                     return false;
                 }
-                closeHandles();
                 operation->enqueueError(Result::Error(HttpClientResultCategory, HttpClientError::RequestCancelled));
-                internalRef.workerRunning = false;
                 return true;
             };
 
@@ -295,11 +262,10 @@ SC::Result SC::HttpClientOperation::platformStart()
 
             wchar_t*     wideScratch = reinterpret_cast<wchar_t*>(operation->backendScratch.data());
             const size_t wideCap     = operation->backendScratch.sizeInBytes() / sizeof(wchar_t);
-            if (wideCap == 0)
+            if (wideCap < 2)
             {
                 operation->enqueueError(
                     Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall));
-                internalRef.workerRunning = false;
                 return 0;
             }
 
@@ -310,7 +276,6 @@ SC::Result SC::HttpClientOperation::platformStart()
             {
                 operation->enqueueError(
                     Result::Error(HttpClientResultCategory, HttpClientError::RequestUrlConversionFailed));
-                internalRef.workerRunning = false;
                 return 0;
             }
             wideScratch[urlLen] = L'\0';
@@ -318,7 +283,6 @@ SC::Result SC::HttpClientOperation::platformStart()
             if (not WinHttpCrackUrl(wideScratch, static_cast<DWORD>(urlLen), 0, &urlComp))
             {
                 operation->enqueueError(Result::Error(HttpClientResultCategory, HttpClientError::RequestUrlInvalid));
-                internalRef.workerRunning = false;
                 return 0;
             }
 
@@ -330,15 +294,12 @@ SC::Result SC::HttpClientOperation::platformStart()
             const wchar_t savedHost                        = urlComp.lpszHostName[urlComp.dwHostNameLength];
             urlComp.lpszHostName[urlComp.dwHostNameLength] = L'\0';
 
-            internalRef.handlesMutex.lock();
-            internalRef.hConnect = WinHttpConnect(sessionHandle, urlComp.lpszHostName, urlComp.nPort, 0);
-            internalRef.handlesMutex.unlock();
+            handles.connection = WinHttpConnect(sessionHandle, urlComp.lpszHostName, urlComp.nPort, 0);
             urlComp.lpszHostName[urlComp.dwHostNameLength] = savedHost;
 
-            if (internalRef.hConnect == NULL)
+            if (handles.connection == NULL)
             {
                 operation->enqueueError(Result::Error(HttpClientResultCategory, HttpClientError::ConnectionFailed));
-                internalRef.workerRunning = false;
                 return 0;
             }
 
@@ -356,22 +317,15 @@ SC::Result SC::HttpClientOperation::platformStart()
                 flags |= WINHTTP_FLAG_SECURE;
             }
 
-            internalRef.handlesMutex.lock();
-            internalRef.hRequest =
-                WinHttpOpenRequest(internalRef.hConnect, getVerb(operation->currentRequest.method), urlComp.lpszUrlPath,
+            handles.request =
+                WinHttpOpenRequest(handles.connection, getVerb(operation->currentRequest.method), urlComp.lpszUrlPath,
                                    NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
-            internalRef.handlesMutex.unlock();
             urlComp.lpszUrlPath[urlComp.dwUrlPathLength] = savedPath;
 
-            if (internalRef.hRequest == NULL)
+            if (handles.request == NULL)
             {
                 operation->enqueueError(
                     Result::Error(HttpClientResultCategory, HttpClientError::RequestTaskUnavailable));
-                internalRef.handlesMutex.lock();
-                WinHttpCloseHandle(internalRef.hConnect);
-                internalRef.hConnect = NULL;
-                internalRef.handlesMutex.unlock();
-                internalRef.workerRunning = false;
                 return 0;
             }
 
@@ -383,16 +337,30 @@ SC::Result SC::HttpClientOperation::platformStart()
             if (operation->currentRequest.options.timeouts.requestTimeoutMs > 0)
             {
                 const int timeoutMs = static_cast<int>(operation->currentRequest.options.timeouts.requestTimeoutMs);
-                WinHttpSetTimeouts(internalRef.hRequest, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
+                if (timeoutMs <= 0 or
+                    not WinHttpSetTimeouts(handles.request, timeoutMs, timeoutMs, timeoutMs, timeoutMs))
+                {
+                    operation->enqueueError(
+                        Result::Error(HttpClientResultCategory, HttpClientError::TransportConfigurationFailed));
+                    return 0;
+                }
             }
 
             DWORD redirectPolicy = operation->isAutomaticRedirectEnabled() ? WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS
                                                                            : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-            (void)WinHttpSetOption(internalRef.hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy,
-                                   sizeof(redirectPolicy));
-            DWORD maxRedirects = operation->currentRequest.options.redirect.maxRedirects;
-            (void)WinHttpSetOption(internalRef.hRequest, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, &maxRedirects,
-                                   sizeof(maxRedirects));
+            DWORD maxRedirects   = operation->currentRequest.options.redirect.maxRedirects;
+            if (not WinHttpSetOption(handles.request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy,
+                                     sizeof(redirectPolicy)) or
+                (operation->isAutomaticRedirectEnabled() and
+                 (not WinHttpSetOption(handles.request, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, &maxRedirects,
+                                       sizeof(maxRedirects)) or
+                  WinHttpSetStatusCallback(handles.request, countRedirect, WINHTTP_CALLBACK_FLAG_REDIRECT, 0) ==
+                      WINHTTP_INVALID_STATUS_CALLBACK)))
+            {
+                operation->enqueueError(
+                    Result::Error(HttpClientResultCategory, HttpClientError::RedirectPolicyUnsupported));
+                return 0;
+            }
 
             if (operation->currentRequest.options.proxy.mode != HttpClientRequestProxyOptions::Default)
             {
@@ -415,7 +383,6 @@ SC::Result SC::HttpClientOperation::platformStart()
                     {
                         operation->enqueueError(
                             Result::Error(HttpClientResultCategory, HttpClientError::ProxyUrlConversionFailed));
-                        internalRef.workerRunning = false;
                         return 0;
                     }
 
@@ -427,7 +394,6 @@ SC::Result SC::HttpClientOperation::platformStart()
                         {
                             operation->enqueueError(
                                 Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall));
-                            internalRef.workerRunning = false;
                             return 0;
                         }
                         bypassScratch = wideScratch + bypassOffset;
@@ -437,7 +403,6 @@ SC::Result SC::HttpClientOperation::platformStart()
                         {
                             operation->enqueueError(
                                 Result::Error(HttpClientResultCategory, HttpClientError::ProxyBypassConversionFailed));
-                            internalRef.workerRunning = false;
                             return 0;
                         }
                         replaceWideCharacters(bypassScratch, bypassLen, L',', L';');
@@ -448,14 +413,13 @@ SC::Result SC::HttpClientOperation::platformStart()
                     proxyInfo.lpszProxyBypass = bypassScratch != nullptr ? bypassScratch : WINHTTP_NO_PROXY_BYPASS;
                 }
 
-                if (not WinHttpSetOption(internalRef.hRequest, WINHTTP_OPTION_PROXY, &proxyInfo, sizeof(proxyInfo)))
+                if (not WinHttpSetOption(handles.request, WINHTTP_OPTION_PROXY, &proxyInfo, sizeof(proxyInfo)))
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, operation->currentRequest.options.proxy.mode ==
                                                                         HttpClientRequestProxyOptions::NoProxy
                                                                     ? HttpClientError::NoProxyPolicyUnsupported
                                                                     : HttpClientError::HttpProxyPolicyUnsupported));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
             }
@@ -471,7 +435,7 @@ SC::Result SC::HttpClientOperation::platformStart()
                     enabledProtocols = WINHTTP_PROTOCOL_FLAG_HTTP2;
                 }
 
-                if (not WinHttpSetOption(internalRef.hRequest, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &enabledProtocols,
+                if (not WinHttpSetOption(handles.request, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &enabledProtocols,
                                          sizeof(enabledProtocols)))
                 {
                     const HttpClientRequestProtocolOptions::Preference preference =
@@ -482,7 +446,6 @@ SC::Result SC::HttpClientOperation::platformStart()
                                                       ? HttpClientError::Http2PreferredUnsupported
                                                       : HttpClientError::Http2RequiredUnsupported;
                     operation->enqueueError(Result::Error(HttpClientResultCategory, error));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
             }
@@ -491,15 +454,19 @@ SC::Result SC::HttpClientOperation::platformStart()
             {
                 operation->enqueueError(
                     Result::Error(HttpClientResultCategory, HttpClientError::TlsCustomCaPathUnsupported));
-                internalRef.workerRunning = false;
                 return 0;
             }
             if (not operation->currentRequest.options.tls.verifyPeer)
             {
                 DWORD securityFlags = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID |
                                       SECURITY_FLAG_IGNORE_CERT_CN_INVALID | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
-                (void)WinHttpSetOption(internalRef.hRequest, WINHTTP_OPTION_SECURITY_FLAGS, &securityFlags,
-                                       sizeof(securityFlags));
+                if (not WinHttpSetOption(handles.request, WINHTTP_OPTION_SECURITY_FLAGS, &securityFlags,
+                                         sizeof(securityFlags)))
+                {
+                    operation->enqueueError(Result::Error(HttpClientResultCategory,
+                                                          HttpClientError::TlsDisablePeerVerificationUnsupported));
+                    return 0;
+                }
             }
 
             wchar_t*     headerLine = wideScratch;
@@ -514,7 +481,6 @@ SC::Result SC::HttpClientOperation::platformStart()
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
                 memcpy(headerLine, ProxyAuthorizationPrefix, sizeof(ProxyAuthorizationPrefix) - sizeof(wchar_t));
@@ -525,15 +491,13 @@ SC::Result SC::HttpClientOperation::platformStart()
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, HttpClientError::ProxyAuthorizationConversionFailed));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
-                if (not WinHttpAddRequestHeaders(internalRef.hRequest, headerLine, static_cast<DWORD>(-1L),
+                if (not WinHttpAddRequestHeaders(handles.request, headerLine, static_cast<DWORD>(-1L),
                                                  WINHTTP_ADDREQ_FLAG_ADD))
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, HttpClientError::RequestHeaderPreparationFailed));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
             }
@@ -547,14 +511,12 @@ SC::Result SC::HttpClientOperation::platformStart()
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, HttpClientError::RequestHeaderNameConversionFailed));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
                 if (static_cast<size_t>(nameLen + 3) >= headerCap)
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
                 headerLine[nameLen]     = L':';
@@ -569,7 +531,6 @@ SC::Result SC::HttpClientOperation::platformStart()
                     {
                         operation->enqueueError(
                             Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall));
-                        internalRef.workerRunning = false;
                         return 0;
                     }
                     valueLen =
@@ -579,28 +540,25 @@ SC::Result SC::HttpClientOperation::platformStart()
                     {
                         operation->enqueueError(Result::Error(HttpClientResultCategory,
                                                               HttpClientError::RequestHeaderValueConversionFailed));
-                        internalRef.workerRunning = false;
                         return 0;
                     }
                 }
                 headerLine[nameLen + 2 + valueLen] = L'\0';
-                if (not WinHttpAddRequestHeaders(internalRef.hRequest, headerLine, static_cast<DWORD>(-1L),
+                if (not WinHttpAddRequestHeaders(handles.request, headerLine, static_cast<DWORD>(-1L),
                                                  WINHTTP_ADDREQ_FLAG_ADD))
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, HttpClientError::RequestHeaderPreparationFailed));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
             }
             if (operation->currentRequest.body.isChunkedStream())
             {
-                if (not WinHttpAddRequestHeaders(internalRef.hRequest, L"Transfer-Encoding: chunked\r\n",
+                if (not WinHttpAddRequestHeaders(handles.request, L"Transfer-Encoding: chunked\r\n",
                                                  static_cast<DWORD>(-1L), WINHTTP_ADDREQ_FLAG_ADD))
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, HttpClientError::RequestHeaderPreparationFailed));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
             }
@@ -610,6 +568,12 @@ SC::Result SC::HttpClientOperation::platformStart()
                 return 0;
             }
 
+            if (operation->currentRequest.body.bytes.sizeInBytes() > 0xFFFFFFFFu)
+            {
+                operation->enqueueError(
+                    Result::Error(HttpClientResultCategory, HttpClientError::RequestBodySizeUnsupported));
+                return 0;
+            }
             DWORD requestBodyLength = static_cast<DWORD>(operation->currentRequest.body.bytes.sizeInBytes());
             if (operation->currentRequest.body.isChunkedStream())
             {
@@ -621,22 +585,21 @@ SC::Result SC::HttpClientOperation::platformStart()
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, HttpClientError::RequestBodySizeUnsupported));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
                 requestBodyLength = static_cast<DWORD>(operation->currentRequest.body.sizeInBytes);
             }
 
-            const BOOL sent = WinHttpSendRequest(internalRef.hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                                                 operation->currentRequest.body.bytes.sizeInBytes() > 0
-                                                     ? const_cast<char*>(operation->currentRequest.body.bytes.data())
-                                                     : WINHTTP_NO_REQUEST_DATA,
-                                                 operation->currentRequest.body.isStreamed() ? 0 : requestBodyLength,
-                                                 requestBodyLength, 0);
+            const BOOL sent =
+                WinHttpSendRequest(handles.request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                   operation->currentRequest.body.bytes.sizeInBytes() > 0
+                                       ? const_cast<char*>(operation->currentRequest.body.bytes.data())
+                                       : WINHTTP_NO_REQUEST_DATA,
+                                   operation->currentRequest.body.isStreamed() ? 0 : requestBodyLength,
+                                   requestBodyLength, reinterpret_cast<DWORD_PTR>(operation->currentResponse));
             if (not sent)
             {
                 operation->enqueueError(Result::Error(HttpClientResultCategory, HttpClientError::RequestSendFailed));
-                internalRef.workerRunning = false;
                 return 0;
             }
 
@@ -653,7 +616,6 @@ SC::Result SC::HttpClientOperation::platformStart()
                     {
                         operation->enqueueError(
                             Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall));
-                        internalRef.workerRunning = false;
                         return 0;
                     }
                     chunkData = chunkHeader + ChunkHeaderBytes;
@@ -663,7 +625,6 @@ SC::Result SC::HttpClientOperation::platformStart()
                 {
                     operation->enqueueError(
                         Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall));
-                    internalRef.workerRunning = false;
                     return 0;
                 }
 
@@ -671,12 +632,13 @@ SC::Result SC::HttpClientOperation::platformStart()
                 Result bodyError(true);
                 while (not endReached)
                 {
+                    if (finishIfCancelled())
+                        return 0;
                     const size_t bytesToWrite =
                         operation->readRequestBodyChunk({chunkData, chunkSize}, bodyError, endReached);
                     if (not bodyError)
                     {
                         operation->enqueueError(bodyError);
-                        internalRef.workerRunning = false;
                         return 0;
                     }
                     if (bytesToWrite > 0)
@@ -685,30 +647,27 @@ SC::Result SC::HttpClientOperation::platformStart()
                         if (operation->currentRequest.body.isChunkedStream())
                         {
                             const size_t headerSize = writeChunkHeader(bytesToWrite, chunkHeader, ChunkHeaderBytes);
-                            if (headerSize == 0 or not WinHttpWriteData(internalRef.hRequest, chunkHeader,
+                            if (headerSize == 0 or not WinHttpWriteData(handles.request, chunkHeader,
                                                                         static_cast<DWORD>(headerSize), &written))
                             {
                                 operation->enqueueError(
                                     Result::Error(HttpClientResultCategory, HttpClientError::RequestBodyWriteFailed));
-                                internalRef.workerRunning = false;
                                 return 0;
                             }
                         }
-                        if (not WinHttpWriteData(internalRef.hRequest, chunkData, static_cast<DWORD>(bytesToWrite),
+                        if (not WinHttpWriteData(handles.request, chunkData, static_cast<DWORD>(bytesToWrite),
                                                  &written))
                         {
                             operation->enqueueError(
                                 Result::Error(HttpClientResultCategory, HttpClientError::RequestBodyWriteFailed));
-                            internalRef.workerRunning = false;
                             return 0;
                         }
                         if (operation->currentRequest.body.isChunkedStream())
                         {
-                            if (not WinHttpWriteData(internalRef.hRequest, "\r\n", 2, &written))
+                            if (not WinHttpWriteData(handles.request, "\r\n", 2, &written))
                             {
                                 operation->enqueueError(
                                     Result::Error(HttpClientResultCategory, HttpClientError::RequestBodyWriteFailed));
-                                internalRef.workerRunning = false;
                                 return 0;
                             }
                         }
@@ -717,35 +676,41 @@ SC::Result SC::HttpClientOperation::platformStart()
                 if (operation->currentRequest.body.isChunkedStream())
                 {
                     DWORD written = 0;
-                    if (not WinHttpWriteData(internalRef.hRequest, "0\r\n\r\n", 5, &written))
+                    if (not WinHttpWriteData(handles.request, "0\r\n\r\n", 5, &written))
                     {
                         operation->enqueueError(
                             Result::Error(HttpClientResultCategory, HttpClientError::RequestBodyWriteFailed));
-                        internalRef.workerRunning = false;
                         return 0;
                     }
                 }
             }
 
-            if (not WinHttpReceiveResponse(internalRef.hRequest, NULL))
+            if (finishIfCancelled())
+                return 0;
+            if (not WinHttpReceiveResponse(handles.request, NULL))
             {
                 operation->enqueueError(
                     isCancelRequested(internalRef)
                         ? Result::Error(HttpClientResultCategory, HttpClientError::RequestCancelled)
                         : Result::Error(HttpClientResultCategory, HttpClientError::ResponseReceiveFailed));
-                internalRef.workerRunning = false;
                 return 0;
             }
 
             DWORD statusCode = 0;
             DWORD statusSize = sizeof(statusCode);
-            (void)WinHttpQueryHeaders(internalRef.hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                      WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
+            if (not WinHttpQueryHeaders(handles.request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                        WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize,
+                                        WINHTTP_NO_HEADER_INDEX))
+            {
+                operation->enqueueError(
+                    Result::Error(HttpClientResultCategory, HttpClientError::ResponseReceiveFailed));
+                return 0;
+            }
             operation->currentResponse->statusCode = static_cast<int>(statusCode);
 
             DWORD usedProtocols     = 0;
             DWORD usedProtocolsSize = sizeof(usedProtocols);
-            if (WinHttpQueryOption(internalRef.hRequest, WINHTTP_OPTION_HTTP_PROTOCOL_USED, &usedProtocols,
+            if (WinHttpQueryOption(handles.request, WINHTTP_OPTION_HTTP_PROTOCOL_USED, &usedProtocols,
                                    &usedProtocolsSize))
             {
                 operation->currentResponse->negotiatedProtocol = (usedProtocols & WINHTTP_PROTOCOL_FLAG_HTTP2) != 0
@@ -761,75 +726,61 @@ SC::Result SC::HttpClientOperation::platformStart()
             {
                 operation->enqueueError(
                     Result::Error(HttpClientResultCategory, HttpClientError::Http2RequiredNotNegotiated));
-                internalRef.workerRunning = false;
                 return 0;
             }
-            operation->currentResponse->redirectCount = 0;
 
             DWORD rawHeaderBytes = 0;
-            (void)WinHttpQueryHeaders(internalRef.hRequest, WINHTTP_QUERY_RAW_HEADERS_CRLF,
-                                      WINHTTP_HEADER_NAME_BY_INDEX, NULL, &rawHeaderBytes, WINHTTP_NO_HEADER_INDEX);
+            (void)WinHttpQueryHeaders(handles.request, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX,
+                                      NULL, &rawHeaderBytes, WINHTTP_NO_HEADER_INDEX);
             if (rawHeaderBytes > operation->backendScratch.sizeInBytes())
             {
                 operation->enqueueError(
                     Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall));
-                internalRef.workerRunning = false;
                 return 0;
             }
-            if (rawHeaderBytes > 0)
+            if (rawHeaderBytes == 0 or
+                not WinHttpQueryHeaders(handles.request, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX,
+                                        wideScratch, &rawHeaderBytes, WINHTTP_NO_HEADER_INDEX))
             {
-                if (WinHttpQueryHeaders(internalRef.hRequest, WINHTTP_QUERY_RAW_HEADERS_CRLF,
-                                        WINHTTP_HEADER_NAME_BY_INDEX, operation->backendScratch.data(), &rawHeaderBytes,
-                                        WINHTTP_NO_HEADER_INDEX))
-                {
-                    const int utf8Len =
-                        WideCharToMultiByte(CP_UTF8, 0, reinterpret_cast<wchar_t*>(operation->backendScratch.data()),
-                                            static_cast<int>(rawHeaderBytes / sizeof(wchar_t)), NULL, 0, NULL, NULL);
-                    if (utf8Len < 0 or static_cast<size_t>(utf8Len) > operation->currentResponse->headers.sizeInBytes())
-                    {
-                        operation->enqueueError(
-                            Result::Error(HttpClientResultCategory, HttpClientError::ResponseHeadersTooSmall));
-                        internalRef.workerRunning = false;
-                        return 0;
-                    }
-                    (void)WideCharToMultiByte(CP_UTF8, 0, reinterpret_cast<wchar_t*>(operation->backendScratch.data()),
-                                              static_cast<int>(rawHeaderBytes / sizeof(wchar_t)),
-                                              const_cast<char*>(operation->currentResponse->headers.data()), utf8Len,
-                                              NULL, NULL);
-                    operation->currentResponse->headersLength = static_cast<size_t>(utf8Len > 0 ? utf8Len : 0);
-                }
+                operation->enqueueError(
+                    Result::Error(HttpClientResultCategory, HttpClientError::ResponseReceiveFailed));
+                return 0;
             }
-
-            wchar_t* effectiveUrl = nullptr;
-            DWORD    effectiveLen = sizeof(effectiveUrl);
-            if (WinHttpQueryOption(internalRef.hRequest, WINHTTP_OPTION_URL, &effectiveUrl, &effectiveLen) and
-                effectiveUrl != nullptr)
+            auto copyWide = [](const wchar_t* source, DWORD bytes, Span<char> destination) -> int
             {
-                const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, effectiveUrl, -1, NULL, 0, NULL, NULL);
-                if (utf8Len > 1)
+                return WideCharToMultiByte(CP_UTF8, 0, source, static_cast<int>(bytes / sizeof(wchar_t)),
+                                           destination.data(), static_cast<int>(destination.sizeInBytes()), NULL, NULL);
+            };
+            const int headerLength = copyWide(wideScratch, rawHeaderBytes, operation->responseHeaders);
+            if (headerLength <= 0)
+            {
+                operation->enqueueError(
+                    Result::Error(HttpClientResultCategory, HttpClientError::ResponseHeadersTooSmall));
+                return 0;
+            }
+            operation->currentResponse->headersLength = static_cast<size_t>(headerLength);
+
+            if (operation->isAutomaticRedirectEnabled())
+            {
+                DWORD urlBytes = static_cast<DWORD>(operation->backendScratch.sizeInBytes());
+                if (not WinHttpQueryOption(handles.request, WINHTTP_OPTION_URL, wideScratch, &urlBytes))
                 {
-                    if (static_cast<size_t>(utf8Len - 1) > operation->responseMetadata.sizeInBytes())
-                    {
-                        GlobalFree(effectiveUrl);
-                        operation->enqueueError(
-                            Result::Error(HttpClientResultCategory, HttpClientError::ResponseMetadataTooSmall));
-                        internalRef.workerRunning = false;
-                        return 0;
-                    }
-                    (void)WideCharToMultiByte(CP_UTF8, 0, effectiveUrl, -1, operation->responseMetadata.data(),
-                                              static_cast<int>(operation->responseMetadata.sizeInBytes()), NULL, NULL);
-                    const Result effectiveUrlError = operation->copyResponseEffectiveUrl(
-                        StringSpan({operation->responseMetadata.data(), static_cast<size_t>(utf8Len - 1)}, false,
-                                   operation->currentRequest.url.getEncoding()));
-                    if (not effectiveUrlError)
-                    {
-                        GlobalFree(effectiveUrl);
-                        operation->enqueueError(effectiveUrlError);
-                        internalRef.workerRunning = false;
-                        return 0;
-                    }
+                    operation->enqueueError(
+                        Result::Error(HttpClientResultCategory, HttpClientError::BackendScratchTooSmall));
+                    return 0;
                 }
-                GlobalFree(effectiveUrl);
+                if (urlBytes >= sizeof(wchar_t) and wideScratch[urlBytes / sizeof(wchar_t) - 1] == 0)
+                    urlBytes -= sizeof(wchar_t);
+                const int length = copyWide(wideScratch, urlBytes, operation->responseMetadata);
+                if (length <= 0)
+                {
+                    operation->enqueueError(
+                        Result::Error(HttpClientResultCategory, HttpClientError::ResponseMetadataTooSmall));
+                    return 0;
+                }
+                operation->currentResponse->effectiveUrl =
+                    StringSpan({operation->responseMetadata.data(), static_cast<size_t>(length)}, false,
+                               operation->currentRequest.url.getEncoding());
             }
 
             uint64_t   bodyBytesRemaining = 0;
@@ -844,8 +795,10 @@ SC::Result SC::HttpClientOperation::platformStart()
             Result bodyResult(true);
             for (;;)
             {
+                if (finishIfCancelled())
+                    return 0;
                 DWORD available = 0;
-                if (not WinHttpQueryDataAvailable(internalRef.hRequest, &available))
+                if (not WinHttpQueryDataAvailable(handles.request, &available))
                 {
                     bodyResult = Result::Error(HttpClientResultCategory, isCancelRequested(internalRef)
                                                                              ? HttpClientError::RequestCancelled
@@ -866,7 +819,7 @@ SC::Result SC::HttpClientOperation::platformStart()
                 const DWORD toRead =
                     static_cast<DWORD>(data.sizeInBytes() < requested ? data.sizeInBytes() : requested);
                 DWORD bytesRead = 0;
-                if (not WinHttpReadData(internalRef.hRequest, data.data(), toRead, &bytesRead))
+                if (not WinHttpReadData(handles.request, data.data(), toRead, &bytesRead))
                 {
                     operation->releaseResponseBuffer(bufferIndex);
                     bodyResult = Result::Error(HttpClientResultCategory, isCancelRequested(internalRef)
@@ -906,16 +859,10 @@ SC::Result SC::HttpClientOperation::platformStart()
                 operation->enqueueError(bodyResult);
             }
 
-            closeHandles();
-            internalRef.workerRunning = false;
             return 0;
         },
         this, 0, NULL);
 
-    if (internal.workerThread == NULL)
-    {
-        internal.workerRunning = false;
-    }
     if (internal.workerThread == NULL)
         return Result::Error(HttpClientResultCategory, HttpClientError::RequestTaskUnavailable);
 

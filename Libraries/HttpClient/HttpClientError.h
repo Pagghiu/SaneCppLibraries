@@ -141,6 +141,7 @@ enum class HttpClientError : uint32_t
     RequestBodyWriteFailed,
     ResponseReceiveFailed,
     ResponseBodyReadFailed,
+    RequestContentLengthInvalid,
 };
 
 static constexpr ResultCategory HttpClientResultCategory = ResultCategory(18);

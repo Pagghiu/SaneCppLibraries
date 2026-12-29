@@ -24,11 +24,17 @@ struct VersionInfo
     int features;
 };
 
-void* curl_easy_init(void) { return NULL; }
+static int handleStorage;
+void* curl_easy_init(void) { return &handleStorage; }
 void curl_easy_cleanup(void* handle) { (void)handle; }
 void curl_easy_reset(void* handle) { (void)handle; }
 int curl_easy_perform(void* handle) { (void)handle; return 1; }
-int curl_easy_setopt(void* handle, int option, ...) { (void)handle; (void)option; return 1; }
+int curl_easy_setopt(void* handle, int option, ...)
+{
+    (void)handle;
+    // Simulate a TLS-enabled runtime which cannot apply CURLOPT_CAINFO.
+    return option == 10065 ? 1 : 0;
+}
 int curl_easy_getinfo(void* handle, int option, ...) { (void)handle; (void)option; return 1; }
 void* curl_slist_append(void* list, const char* value) { (void)list; (void)value; return NULL; }
 

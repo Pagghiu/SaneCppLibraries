@@ -41,6 +41,7 @@ SC::Result SC::HttpClientOperation::platformInit()
     return Result::Error(HttpClientResultCategory, HttpClientError::PlatformUnsupported);
 }
 SC::Result SC::HttpClientOperation::platformClose() { return Result(true); }
+void       SC::HttpClientOperation::platformFinish() {}
 SC::Result SC::HttpClientOperation::platformStart()
 {
     return Result::Error(HttpClientResultCategory, HttpClientError::PlatformUnsupported);
@@ -221,9 +222,21 @@ static SC::Result validateRequestBodyFramingHeaders(const SC::HttpClientRequest&
 {
     if (requestHasHeader(request, SC::StringSpan("Transfer-Encoding")))
         return SC::Result::Error(SC::HttpClientResultCategory, SC::HttpClientError::RequestTransferEncodingForbidden);
-    if (request.body.isChunkedStream() and requestHasHeader(request, SC::StringSpan("Content-Length")))
-        return SC::Result::Error(SC::HttpClientResultCategory,
-                                 SC::HttpClientError::RequestChunkedContentLengthConflict);
+    if (requestHasHeader(request, SC::StringSpan("Proxy-Authorization")))
+        return SC::Result::Error(SC::HttpClientResultCategory, SC::HttpClientError::ProxyAuthorizationInvalid);
+    bool hasLength = false;
+    for (const SC::HttpClientHeader& header : request.headers)
+    {
+        if (not asciiEqualsIgnoreCase(header.name, SC::StringSpan("Content-Length")))
+            continue;
+        if (request.body.isChunkedStream())
+            return SC::Result::Error(SC::HttpClientResultCategory,
+                                     SC::HttpClientError::RequestChunkedContentLengthConflict);
+        SC::uint64_t length = 0;
+        if (hasLength or not parseAsciiUint64(header.value, length) or length != request.body.getDeclaredSizeInBytes())
+            return SC::Result::Error(SC::HttpClientResultCategory, SC::HttpClientError::RequestContentLengthInvalid);
+        hasLength = true;
+    }
     return SC::Result(true);
 }
 
@@ -437,7 +450,8 @@ static SC::Result validateRequestShape(const SC::HttpClientRequest& request)
     }
     if (request.options.redirect.mode != SC::HttpClientRequestRedirectOptions::NoRedirects)
     {
-        if (request.body.isStreamed() and not request.body.canReplay)
+        // The provider exposes no rewind callback, even when the caller can replay manually.
+        if (request.body.isStreamed())
             return SC::Result::Error(SC::HttpClientResultCategory,
                                      SC::HttpClientError::RequestRedirectBodyNotReplayable);
     }
@@ -492,7 +506,10 @@ static SC::Result validateRequestOptionsSupported(const SC::HttpClientRequestOpt
             return SC::Result::Error(SC::HttpClientResultCategory, SC::HttpClientError::HttpProxyPolicyUnsupported);
         if (options.proxy.authorization.sizeInBytes() > 0)
         {
-            if (not capabilities.proxyAuthorization)
+            if (not capabilities.proxyAuthorization or
+                (capabilities.backend == SC::HttpClientCapabilities::WinHttp and
+                 (options.proxy.bypassList.sizeInBytes() != 0 or
+                  options.redirect.mode != SC::HttpClientRequestRedirectOptions::NoRedirects)))
                 return SC::Result::Error(SC::HttpClientResultCategory,
                                          SC::HttpClientError::ProxyAuthorizationUnsupported);
         }
@@ -1412,6 +1429,11 @@ SC::Result SC::HttpClientOperation::start(const HttpClientRequest& request, Http
     if (requestInFlight)
         return Result::Error(HttpClientResultCategory, HttpClientError::OperationRequestInFlight);
     SC_TRY(request.validate());
+#if SC_PLATFORM_WINDOWS
+    if (request.options.proxy.authorization.sizeInBytes() != 0 and
+        not asciiStartsWithIgnoreCase(request.url, "http://"))
+        return Result::Error(HttpClientResultCategory, HttpClientError::ProxyAuthorizationUnsupported);
+#endif
     SC_TRY(validateRequestOptionsSupported(request.options, HttpClient::getCapabilities()));
 
 #if SC_PLATFORM_APPLE
@@ -1618,26 +1640,21 @@ SC::Result SC::HttpClientOperation::processPendingEvents()
             break;
         }
         case HttpClientOperationEvent::Type::ResponseComplete:
-            eventMutex.lock();
-            requestInFlight = false;
-            eventCV.broadcast();
-            eventMutex.unlock();
-            if (currentListener != nullptr)
-            {
-                currentListener->onResponseComplete();
-            }
-            resetRequestBodyState();
-            break;
         case HttpClientOperationEvent::Type::Error:
+            // Finish all backend access before a terminal listener can start another request.
+            platformFinish();
+            resetRequestBodyState();
             eventMutex.lock();
             requestInFlight = false;
             eventCV.broadcast();
             eventMutex.unlock();
             if (currentListener != nullptr)
             {
-                currentListener->onError(event.error);
+                if (event.type == HttpClientOperationEvent::Type::ResponseComplete)
+                    currentListener->onResponseComplete();
+                else
+                    currentListener->onError(event.error);
             }
-            resetRequestBodyState();
             break;
         }
     }
@@ -1688,16 +1705,8 @@ void SC::HttpClientOperation::resetRequestBodyState()
 
 bool SC::HttpClientOperation::isAutomaticRedirectEnabled() const
 {
-    return currentRequest.options.redirect.mode != HttpClientRequestRedirectOptions::NoRedirects;
-}
-
-bool SC::HttpClientOperation::canAutomaticRedirectRequestReplay() const
-{
-    if (currentRequest.body.isStreamed())
-    {
-        return currentRequest.body.canReplay;
-    }
-    return true;
+    return currentRequest.options.redirect.mode != HttpClientRequestRedirectOptions::NoRedirects and
+           currentRequest.options.redirect.maxRedirects != 0;
 }
 
 SC::Result SC::HttpClientOperation::copyResponseEffectiveUrl(StringSpan url)

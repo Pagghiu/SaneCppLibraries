@@ -272,8 +272,7 @@ struct SC::HttpClientAppleCallbacks
             operation->readRequestBodyChunk({buffer, static_cast<size_t>(maxLength)}, bodyError, endReached);
         if (not bodyError)
         {
-            auto& internal               = *reinterpret_cast<SC::HttpClientOperation::Internal*>(operation->storage);
-            internal.callbackError       = bodyError;
+            operation->requestBodyError  = bodyError;
             getBodyStreamStatusRef(self) = NSStreamStatusError;
             return -1;
         }
@@ -467,7 +466,14 @@ struct SC::HttpClientAppleCallbacks
             return;
         }
         auto& internal = *reinterpret_cast<SC::HttpClientOperation::Internal*>(operation->storage);
-        if (not internal.callbackError)
+        // The input stream uses a different callback lock from the serial session delegate.
+        if (internal.bodyStream != nullptr)
+            setBodyStreamOperation(internal.bodyStream, nullptr);
+        if (not operation->requestBodyError)
+        {
+            operation->enqueueError(operation->requestBodyError);
+        }
+        else if (not internal.callbackError)
         {
             operation->enqueueError(internal.callbackError);
         }
@@ -514,10 +520,6 @@ struct SC::HttpClientAppleCallbacks
             {
                 auto& internal              = *reinterpret_cast<SC::HttpClientOperation::Internal*>(operation->storage);
                 internal.negotiatedProtocol = mapped;
-                if (operation->currentResponse != nullptr)
-                {
-                    operation->currentResponse->negotiatedProtocol = mapped;
-                }
                 return;
             }
         }
@@ -560,6 +562,12 @@ SC::HttpClientOperation::~HttpClientOperation()
 }
 
 SC::Result SC::HttpClientOperation::platformInit() { return Result(true); }
+
+void SC::HttpClientOperation::platformFinish()
+{
+    // Metrics arrive on the serial delegate queue before the terminal event.
+    currentResponse->negotiatedProtocol = reinterpret_cast<Internal*>(storage)->negotiatedProtocol;
+}
 
 SC::Result SC::HttpClientOperation::platformClose()
 {

@@ -65,7 +65,7 @@ inline ResultErrorFormat formatHttpClientError(HttpClientError error, Span<char>
         formatter.append("HTTP client redirect policy requires GET or HEAD");
         break;
     case HttpClientError::RequestRedirectBodyNotReplayable:
-        formatter.append("HTTP client automatic redirects require a replayable request body");
+        formatter.append("HTTP client automatic redirects cannot rewind streamed request bodies");
         break;
     case HttpClientError::ProxyModeInvalid: formatter.append("HTTP client proxy mode is invalid"); break;
     case HttpClientError::ProxyUrlEmpty: formatter.append("HTTP client proxy URL is empty"); break;
@@ -78,7 +78,7 @@ inline ResultErrorFormat formatHttpClientError(HttpClientError error, Span<char>
         formatter.append("HTTP client proxy URL must not include a path, query, or fragment");
         break;
     case HttpClientError::ProxyAuthorizationInvalid:
-        formatter.append("HTTP client proxy authorization contains invalid bytes");
+        formatter.append("HTTP client requires valid proxy authorization through proxy options");
         break;
     case HttpClientError::ProxyBypassListInvalid:
         formatter.append("HTTP client proxy bypass list contains invalid bytes");
@@ -344,6 +344,9 @@ inline ResultErrorFormat formatHttpClientError(HttpClientError error, Span<char>
         formatter.append("HTTP client request body could not be written");
         break;
     case HttpClientError::ResponseReceiveFailed: formatter.append("HTTP client response could not be received"); break;
+    case HttpClientError::RequestContentLengthInvalid:
+        formatter.append("HTTP client requires one matching Content-Length when supplied");
+        break;
     case HttpClientError::ResponseBodyReadFailed:
         formatter.append("HTTP client response body could not be read");
         break;

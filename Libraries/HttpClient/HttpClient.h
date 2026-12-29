@@ -173,8 +173,8 @@ struct SC_HTTP_CLIENT_EXPORT HttpClientRequestBody
     Span<const char>               bytes;
     HttpClientRequestBodyProvider* provider = nullptr;
 
-    uint64_t sizeInBytes = 0; ///< Required for SizedStream, must be zero for ChunkedStream
-    bool     canReplay   = false;
+    uint64_t sizeInBytes = 0;     ///< Required for SizedStream, must be zero for ChunkedStream
+    bool     canReplay   = false; ///< For manual retries. Automatic redirects cannot rewind providers.
 
     Framing framing = FixedSize;
 
@@ -212,7 +212,7 @@ struct SC_HTTP_CLIENT_EXPORT HttpClientRequestRedirectOptions
 /// @brief Timeout policy for one request
 struct SC_HTTP_CLIENT_EXPORT HttpClientRequestTimeoutOptions
 {
-    uint32_t requestTimeoutMs = 30000; ///< Request timeout in milliseconds (0 = no timeout)
+    uint32_t requestTimeoutMs = 30000; ///< Request timeout in milliseconds (0 = backend default)
 };
 
 /// @brief TLS policy for one request
@@ -270,7 +270,7 @@ struct SC_HTTP_CLIENT_EXPORT HttpClientRequestOptions
 
 /// @brief Configuration for an outgoing HTTP request.
 ///
-/// All views must remain valid until the operation completes or is cancelled. The request object is
+/// All views must remain valid until terminal delivery or close() returns. The request object is
 /// copied by value, but referenced header/body/provider storage remains caller-owned.
 struct SC_HTTP_CLIENT_EXPORT HttpClientRequest
 {
@@ -512,6 +512,7 @@ struct SC_HTTP_CLIENT_EXPORT HttpClientOperation
 
     [[nodiscard]] Result init(HttpClient& client, const HttpClientOperationMemory& memory);
     [[nodiscard]] Result close();
+    /// Requests cancellation. Keep polling until terminal delivery or call close().
     [[nodiscard]] Result cancel();
 
     /// @brief Starts a new request on this operation
@@ -545,6 +546,7 @@ struct SC_HTTP_CLIENT_EXPORT HttpClientOperation
 
     Result platformInit();
     Result platformClose();
+    void   platformFinish();
     Result platformStart();
     Result platformCancel();
 
@@ -563,7 +565,6 @@ struct SC_HTTP_CLIENT_EXPORT HttpClientOperation
     void   resetResponseState(HttpClientResponse& response);
     void   resetRequestBodyState();
     bool   isAutomaticRedirectEnabled() const;
-    bool   canAutomaticRedirectRequestReplay() const;
     Result copyResponseEffectiveUrl(StringSpan url);
 
     size_t readRequestBodyChunk(Span<char> dest, Result& outError, bool& outEnd);
