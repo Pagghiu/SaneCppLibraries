@@ -54,7 +54,22 @@ One operation carries at most one request at a time. Concurrency means creating 
 against the same client, each with separate memory. `poll()` invokes a listener with a response head,
 zero or more body spans, and completion or error. A body span is borrowed only for that callback;
 copy it or consume it before returning. By contrast, response header and effective-URL views point
-into operation memory and remain tied to that storage's lifetime.
+into operation memory and remain valid until reuse or release of that storage. The head describes
+the final response. A 404 or 500 is an HTTP result. A truncated fixed-length body is a transfer
+failure even if a successful status and some bytes have already arrived. Apple can report the
+negotiated protocol as unknown until terminal delivery.
+
+Keep the client open until all its operations are closed. Serialize start, poll, cancel and close
+on the owning thread. The response object, listener, request views and provider must stay alive
+through terminal delivery or until close returns. Providers and notifiers run on backend threads.
+Use a notifier only to wake the polling thread and return promptly. Do not poll or close from it.
+Keep the notifier alive until close. A terminal listener can start the next core request.
+
+`cancel()` requests cancellation. Continue polling to receive a terminal event, or call `close()`
+to discard pending events and wait for backend access to stop. A blocked native call can delay
+cancellation. Use a finite request timeout and ensure a custom provider can return promptly.
+The timeout covers the transfer on libcurl and native waits on WinHTTP and NSURLSession. Zero
+leaves native defaults in effect. The poll wait is independent of the transport timeout.
 
 This excerpt is compiled as part of `HttpClientPollSession`. It shows the real amount of storage and
 coordination needed for a single poll-driven request; the fixed sizes are application policy, not
@@ -63,9 +78,9 @@ library constants.
 @snippet Examples/HttpClientPollSession/HttpClientPollSession.cpp HttpClientPollRequestSnippet
 
 The listener in that example copies body chunks into another fixed buffer. An application can instead
-parse, hash, decompress, or write each chunk as it arrives. If the chosen event queue, header buffer,
-metadata buffer, or response buffers are exhausted, the operation reports an error rather than
-allocating or truncating silently.
+parse, hash, decompress, or write each chunk as it arrives. A full event queue or busy response buffers
+block the producer until polling releases space or close wakes it. Insufficient header, metadata
+or scratch space fails the operation. Native transports can buffer additional bytes internally.
 
 # Request bodies and response metadata
 
@@ -76,16 +91,19 @@ An outgoing body has explicit framing:
   count to match what the provider produces.
 - `ChunkedStream` pulls from the provider without a declared length.
 
-The provider and everything referenced by the request must outlive completion or cancellation.
+A supplied `Content-Length` must occur once, match the fixed or sized body, and be absent for
+chunked streams. Prefer letting the transport set it. Streamed uploads reject automatic redirects.
+The provider has no rewind operation. Its `canReplay` hint applies to application-managed retries.
 `Transfer-Encoding` belongs to the framing policy and must not also be supplied as a raw request
 header. Request validation rejects malformed HTTP(S) URLs, invalid method/header data, CR/LF/NUL in
 header values, and inconsistent body descriptions before backend setup.
 
-`HttpClientResponse::headers` is the raw, caller-owned source of truth. Iterators and convenience
-functions inspect repeated headers, content length/type/encoding, transfer codings, redirects, and
-authentication challenges without building a map. The client does not add `Accept-Encoding` or
-decompress a response. This is deliberate: compressed bytes can be fed into a caller-owned transform,
-including an `AsyncStreams` gzip/deflate pipeline when that dependency is acceptable.
+`HttpClientResponse::headers` contains the final fields as exposed by the backend. Apple reconstructs
+fields from its header dictionary. Iterators and convenience functions inspect repeated headers,
+content length, content type, encodings, transfer codings, redirects and authentication challenges
+without building a map. The SC core adds no content decoder. Native backends can normalize fields
+and handle content coding. Check what the backend delivered before using a caller-owned transform
+such as an `AsyncStreams` gzip/deflate pipeline.
 
 For a small synchronous request, `HttpClient::executeBlocking()` drives the same operation model and
 copies into a caller-provided body span. The span is a hard limit: overflow is an error, and
@@ -105,15 +123,17 @@ application shapes while preserving caller ownership:
   replace `Secure` cookie slots; malformed cookie names and values are ignored; malformed `Path`
   attributes fall back to the request URL default path. Cookie and authorization updates preflight
   all copied fields, so a state-scratch capacity error does not consume scratch or expose a partially
-  written session slot. A prepared request borrows the session's header workspace, so start it before
-  preparing another request with the same workspace.
+  written session slot. A prepared request borrows the session's header workspace, so keep that workspace unchanged
+  through terminal delivery or close.
 - `HttpClientOperationScheduler` installs the operation notifier and records readiness in one
   caller-provided byte per registered operation. It avoids scanning every operation, but owns no
   operation, starts no request, and does not change the one-request-per-operation rule.
 - `HttpClientAsyncT<AsyncEventLoop, AsyncStreams>` translates response callbacks into an
   `AsyncReadableStream` and streamed uploads into an `AsyncWritableStream`. Its stream buffers and
   queues are additional caller-owned memory. It is an adapter over `HttpClientOperation`, not a
-  second transport implementation.
+  second transport implementation. An exhausted async pool or a refused push cancels the transfer.
+  Use the core poll interface for consumer-paced downloads. A finite request timeout also bounds
+  waiting for the next async upload buffer.
 
 Retries remain an application decision. Before retrying, consider the method, whether the body
 provider can replay its data, the transport result, and any response status. The session helper can
@@ -130,9 +150,13 @@ Defaults let the native backend choose where possible. Stronger policies should 
 - Peer verification is enabled by default. A custom CA path or disabling verification fails on a
   backend that cannot honor it.
 - The default proxy mode preserves system behavior. Explicit no-proxy and HTTP-proxy policies are
-  backend capabilities; Apple currently rejects non-default proxy policy.
+  backend capabilities; Apple currently rejects non-default proxy policy. Use
+  `options.proxy.authorization` for proxy credentials. Raw `Proxy-Authorization` is rejected.
+  WinHTTP accepts this option only for HTTP targets without bypass lists or automatic redirects.
+  libcurl uses a separate proxy header list. An explicit proxy overrides environment bypass rules.
 - Redirects are off by default. Following redirects is constrained by method policy and a caller-set
-  maximum.
+  maximum. A limit of zero disables following. Keep automatic redirects disabled for requests
+  with sensitive origin headers unless every destination is trusted.
 - Native backend APIs may allocate internally. The allocation-free guarantee is that HttpClient does
   not add heap containers, owned strings, cookie/auth stores, or decompression state around them.
 - Chunked request trailers, non-Basic authentication policy, HTTP/3, pluggable backend selection, and
@@ -149,6 +173,27 @@ when neither candidate can be loaded with the required symbols.
 HTTP/2 and TLS policy capabilities come from the loaded libcurl build and are cached on the first
 capability query. If that probe cannot load libcurl, those runtime-dependent features are reported as
 unsupported for the lifetime of the process.
+
+# Testing the generated header
+
+Run `python3 Tests/Libraries/HttpClient/run-single-file.py` from the repository root in a configured
+build environment. It generates and builds a Release consumer, tests a loopback GET and overflow,
+and checks rejection of an untrusted localhost certificate without installing a root.
+Pass `--trusted-url` with a trusted HTTPS endpoint serving a small stable HTTP 200 response to
+exercise successful native verification. To isolate hostname verification, also pass
+`--wrong-host-url` with a different DNS name serving the same trusted leaf. The independent Python
+probe requires identical certificates and a hostname mismatch before the consumer rejection counts.
+The wrong-host request must fail without delivering status, headers or body. Only the probe inspects
+the chain separately from the name. The client always uses native verification defaults.
+
+The following opt-in test contacts two public endpoints. It depends on their certificates and
+availability, and on the Python environment trusting the issuing CA.
+
+```sh
+python3 Tests/Libraries/HttpClient/run-single-file.py \
+    --trusted-url https://badssl.com/robots.txt \
+    --wrong-host-url https://wrong.host.badssl.com/robots.txt
+```
 
 # Where to look next
 
