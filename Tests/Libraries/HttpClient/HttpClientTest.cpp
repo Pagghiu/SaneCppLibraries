@@ -168,6 +168,10 @@ struct SC::HttpClientTest : public SC::TestCase
         }
         if (test_section("final response and immediate reuse"))
             finalResponseAndReuse();
+        if (test_section("restart from terminal callbacks"))
+            restartFromTerminalCallbacks();
+        if (test_section("cancel stalled network upload"))
+            cancelStalledNetworkUpload();
         if (test_section("cancel waiting upload"))
             cancelWaitingUpload();
         if (test_section("poll GET local"))
@@ -3463,20 +3467,51 @@ struct SC::HttpClientTest : public SC::TestCase
         SC_TEST_EXPECT(loop.close());
     }
 
+    struct LocalPeer
+    {
+        SocketDescriptor listener;
+        SocketServer     server{listener};
+        String           url = StringEncoding::Ascii;
+
+        Result start(uint16_t port)
+        {
+            SocketIPAddress address;
+            SC_TRY(address.fromAddressPort("127.0.0.1", port));
+            SC_TRY(listener.create(address.getAddressFamily()));
+            SC_TRY(server.bind(address));
+            SC_TRY(server.listen(2));
+            SC_TRY(listener.setBlocking(false));
+            return Result(StringBuilder::format(url, "http://127.0.0.1:{}/start", port));
+        }
+
+        Result accept(SocketDescriptor& peer)
+        {
+            for (int i = 0; i < 2000; ++i)
+            {
+                if (server.accept(peer))
+                    return peer.setBlocking(true);
+                Thread::Sleep(1);
+            }
+            return Result(false);
+        }
+
+        Result respond(StringView raw)
+        {
+            SocketDescriptor peer;
+            SC_TRY(accept(peer));
+            SocketClient socket(peer);
+            char         bytes[4096];
+            Span<char>   received;
+            SC_TRY(socket.readWithTimeout(bytes, received, 2000));
+            return socket.write(raw.toCharSpan());
+        }
+    };
+
     void finalResponseAndReuse()
     {
-        const uint16_t  port = report.mapPort(6153);
-        SocketIPAddress address;
-        SC_TEST_EXPECT(address.fromAddressPort("127.0.0.1", port));
-        SocketDescriptor listener;
-        SocketServer     server(listener);
-        SC_TEST_EXPECT(listener.create(address.getAddressFamily()));
-        SC_TEST_EXPECT(server.bind(address));
-        SC_TEST_EXPECT(server.listen(2));
-        SC_TEST_EXPECT(listener.setBlocking(false));
-
-        String url = StringEncoding::Ascii;
-        SC_TEST_EXPECT(StringBuilder::format(url, "http://127.0.0.1:{}/start", port));
+        const uint16_t port = report.mapPort(6153);
+        LocalPeer      peer;
+        SC_TEST_EXPECT(peer.start(port));
         String target = StringEncoding::Ascii;
         SC_TEST_EXPECT(StringBuilder::format(target, "http://127.0.0.1:{}/final", port));
         HttpClient client;
@@ -3485,7 +3520,7 @@ struct SC::HttpClientTest : public SC::TestCase
         HttpClientOperation                      operation;
         SC_TEST_EXPECT(operation.init(client, memory.memory));
         HttpClientRequest request;
-        request.url                               = url.view();
+        request.url                               = peer.url.view();
         request.options.timeouts.requestTimeoutMs = 3000;
         HttpClientResponse response;
 
@@ -3513,26 +3548,6 @@ struct SC::HttpClientTest : public SC::TestCase
             void onError(Result) override { ++terminals; }
         };
 
-        auto respond = [&](StringView raw) -> Result
-        {
-            SocketDescriptor peer;
-            for (int i = 0; i < 2000; ++i)
-            {
-                if (server.accept(peer))
-                {
-                    SC_TRY(peer.setBlocking(true));
-                    SocketClient socket(peer);
-                    char         bytes[4096];
-                    Span<char>   received;
-                    SC_TRY(socket.readWithTimeout(bytes, received, 2000));
-                    SC_TRY(socket.write(raw.toCharSpan()));
-                    return Result(true);
-                }
-                Thread::Sleep(1);
-            }
-            return Result(false);
-        };
-
         for (int round = 0; round < 6; ++round)
         {
             Collector  collector;
@@ -3543,23 +3558,24 @@ struct SC::HttpClientTest : public SC::TestCase
             SC_TEST_EXPECT(operation.start(request, response, &collector));
             if (redirect)
             {
-                SC_TEST_EXPECT(respond(
+                SC_TEST_EXPECT(peer.respond(
                     "HTTP/1.1 302 Found\r\nLocation: /final\r\nX-Intermediate: yes\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"_a8));
             }
             if (truncated)
             {
-                SC_TEST_EXPECT(respond("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc"_a8));
+                SC_TEST_EXPECT(
+                    peer.respond("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc"_a8));
             }
             else
             {
 #if SC_PLATFORM_LINUX || SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
                 SC_TEST_EXPECT(
-                    respond("HTTP/1.1 103 Early Hints\r\nX-Intermediate: yes\r\n\r\n"
-                            "HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-                            "5\r\nhello\r\n0\r\nX-Intermediate: trailer\r\n\r\n"_a8));
+                    peer.respond("HTTP/1.1 103 Early Hints\r\nX-Intermediate: yes\r\n\r\n"
+                                 "HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                                 "5\r\nhello\r\n0\r\nX-Intermediate: trailer\r\n\r\n"_a8));
 #else
                 SC_TEST_EXPECT(
-                    respond("HTTP/1.1 404 Not Found\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"_a8));
+                    peer.respond("HTTP/1.1 404 Not Found\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"_a8));
 #endif
             }
             for (int i = 0; i < 400 and operation.isRequestInFlight(); ++i)
@@ -3575,7 +3591,7 @@ struct SC::HttpClientTest : public SC::TestCase
                 SC_TEST_EXPECT(not response.hasHeader("X-Intermediate"));
                 SC_TEST_EXPECT(collector.bytes == 5);
                 SC_TEST_EXPECT(response.redirectCount == (redirect ? 1u : 0u));
-                SC_TEST_EXPECT(StringView(response.effectiveUrl) == (redirect ? target.view() : url.view()));
+                SC_TEST_EXPECT(StringView(response.effectiveUrl) == (redirect ? target.view() : peer.url.view()));
             }
         }
         // A disabled or zero-hop policy must expose the redirect instead of contacting /final.
@@ -3586,8 +3602,8 @@ struct SC::HttpClientTest : public SC::TestCase
                                                                : HttpClientRequestRedirectOptions::FollowGetHead;
             request.options.redirect.maxRedirects = round == 0 ? 1 : 0;
             SC_TEST_EXPECT(operation.start(request, response, &collector));
-            SC_TEST_EXPECT(
-                respond("HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"_a8));
+            SC_TEST_EXPECT(peer.respond(
+                "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"_a8));
             for (int i = 0; i < 400 and operation.isRequestInFlight(); ++i)
                 SC_TEST_EXPECT(operation.poll(10));
             SC_TEST_EXPECT(collector.success and collector.terminals == 1);
@@ -3598,7 +3614,7 @@ struct SC::HttpClientTest : public SC::TestCase
         // Do not drain the one-slot queue. A producer waiting for space must exit on close.
         Collector pending;
         SC_TEST_EXPECT(operation.start(request, response, &pending));
-        SC_TEST_EXPECT(respond("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"_a8));
+        SC_TEST_EXPECT(peer.respond("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"_a8));
         for (int i = 0; i < 2000 and not operation.hasPendingEvents(); ++i)
             Thread::Sleep(1);
         SC_TEST_EXPECT(operation.hasPendingEvents());
@@ -3608,7 +3624,200 @@ struct SC::HttpClientTest : public SC::TestCase
         SC_TEST_EXPECT(operation.init(client, memory.memory));
         SC_TEST_EXPECT(operation.close());
         SC_TEST_EXPECT(client.close());
-        SC_TEST_EXPECT(server.close());
+        SC_TEST_EXPECT(peer.server.close());
+    }
+
+    void restartFromTerminalCallbacks()
+    {
+        LocalPeer peer;
+        SC_TEST_EXPECT(peer.start(report.mapPort(6154)));
+        HttpClient client;
+        SC_TEST_EXPECT(client.init());
+        CoreOperationMemory<2, 1, 1, 1024, 4096> memory;
+        HttpClientOperation                      operation;
+        SC_TEST_EXPECT(operation.init(client, memory.memory));
+        HttpClientRequest request;
+        request.url                               = peer.url.view();
+        request.options.timeouts.requestTimeoutMs = 3000;
+
+        struct Listener final : HttpClientOperationListener
+        {
+            HttpClientOperation* operation = nullptr;
+            HttpClientRequest*   request   = nullptr;
+            HttpClientResponse   response;
+            Listener*            next      = nullptr;
+            Result               restarted = Result(false);
+
+            int    heads       = 0;
+            int    completions = 0;
+            int    errors      = 0;
+            int    status      = 0;
+            char   body[8]     = {};
+            size_t length      = 0;
+
+            void onResponseHead(HttpClientResponse& head) override
+            {
+                ++heads;
+                status = head.statusCode;
+            }
+            void onResponseBody(Span<const char> bytes) override
+            {
+                if (length + bytes.sizeInBytes() <= sizeof(body))
+                    memcpy(body + length, bytes.data(), bytes.sizeInBytes());
+                length += bytes.sizeInBytes();
+            }
+            void restart()
+            {
+                if (next and completions + errors == 1)
+                    restarted = operation->start(*request, next->response, next);
+            }
+            void onResponseComplete() override
+            {
+                ++completions;
+                restart();
+            }
+            void onError(Result) override
+            {
+                ++errors;
+                restart();
+            }
+        };
+        Listener calls[3];
+        for (int i = 0; i < 2; ++i)
+        {
+            calls[i].operation = &operation;
+            calls[i].request   = &request;
+            calls[i].next      = &calls[i + 1];
+        }
+        const StringView replies[] = {"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\none"_a8,
+                                      "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nbad"_a8,
+                                      "HTTP/1.1 201 Created\r\nContent-Length: 3\r\nConnection: close\r\n\r\ntwo"_a8};
+        SC_TEST_EXPECT(operation.start(request, calls[0].response, &calls[0]));
+        for (int i = 0; i < 3; ++i)
+        {
+            SC_TEST_EXPECT(peer.respond(replies[i]));
+            for (int j = 0; j < 400 and calls[i].completions + calls[i].errors == 0; ++j)
+                SC_TEST_EXPECT(operation.poll(10));
+            if (i < 2)
+                SC_TEST_EXPECT(calls[i].restarted);
+        }
+        SC_TEST_EXPECT(not operation.isRequestInFlight());
+        SC_TEST_EXPECT(operation.close());
+        SC_TEST_EXPECT(calls[0].completions == 1 and calls[0].errors == 0);
+        SC_TEST_EXPECT(calls[0].heads == 1 and calls[0].status == 200);
+        SC_TEST_EXPECT(calls[0].length == 3 and memcmp(calls[0].body, "one", 3) == 0);
+        SC_TEST_EXPECT(calls[1].completions == 0 and calls[1].errors == 1);
+        // A transport may report truncation before delivering the entire prefix.
+        SC_TEST_EXPECT(calls[1].length <= 3 and memcmp(calls[1].body, "bad", calls[1].length) == 0);
+        SC_TEST_EXPECT(calls[2].completions == 1 and calls[2].errors == 0);
+        SC_TEST_EXPECT(calls[2].heads == 1 and calls[2].status == 201);
+        SC_TEST_EXPECT(calls[2].length == 3 and memcmp(calls[2].body, "two", 3) == 0);
+        SC_TEST_EXPECT(client.close());
+    }
+
+    void cancelStalledNetworkUpload()
+    {
+        LocalPeer peer;
+        SC_TEST_EXPECT(peer.start(report.mapPort(6155)));
+        AsyncEventLoop loop;
+        SC_TEST_EXPECT(loop.create());
+        HttpClient client;
+        SC_TEST_EXPECT(client.init());
+        UploadBuffers<32768, 1> buffers;
+
+        AsyncOperationMemory<1024, 2, 4, 2, 1024, 4096> memory;
+
+        AsyncClientOperation operation;
+
+        HttpClientResponse response;
+        HttpClientRequest  request;
+        request.url                               = peer.url.view();
+        request.options.timeouts.requestTimeoutMs = 10000;
+        request.method                            = HttpClientRequest::HttpPOST;
+        request.body.framing                      = HttpClientRequestBody::SizedStream;
+        request.body.sizeInBytes                  = 65536;
+
+        char                   body[16]  = {};
+        AsyncResponseCollector collector = {&operation, {body, sizeof(body)}};
+
+        auto  now    = []() { return Time::Monotonic::now().getMonotonicMilliseconds(); };
+        auto& stream = operation.getResponseBodyStream();
+        SC_TEST_EXPECT(
+            (stream.eventEnd.addListener<AsyncResponseCollector, &AsyncResponseCollector::onEnd>(collector)));
+        SC_TEST_EXPECT(
+            (stream.eventError.addListener<AsyncResponseCollector, &AsyncResponseCollector::onError>(collector)));
+        SC_TEST_EXPECT(
+            (stream.eventData.addListener<AsyncResponseCollector, &AsyncResponseCollector::onData>(collector)));
+        Atomic<bool> consumed = false;
+        for (int round = 0; round < 2; ++round)
+        {
+            SC_TEST_EXPECT(operation.init(client, loop, memory.coreMemory, memory.asyncMemory));
+            SocketDescriptor  connection;
+            HttpClientRequest get;
+            if (round == 0)
+            {
+                AsyncBufferView::ID id;
+                Span<char>          bytes;
+                SC_TEST_EXPECT(buffers.pool.requestNewBuffer(1, id, bytes));
+                memset(bytes.data(), 'P', bytes.sizeInBytes());
+                buffers.pool.setNewBufferSize(id, bytes.sizeInBytes());
+                SC_TEST_EXPECT(operation.start(request, response, &buffers.pool));
+                SC_TEST_EXPECT(
+                    operation.getRequestBodySink().write(id, [&](AsyncBufferView::ID) { consumed.store(true); }));
+                buffers.pool.unrefBuffer(id);
+                SC_TEST_EXPECT(loop.runNoWait());
+                SC_TEST_EXPECT(peer.accept(connection));
+                // Observe actual payload on the wire. Leave the producer and peer open without sending the rest.
+                SocketClient socket(connection);
+                char         data[4096];
+                bool         sawPayload = false;
+                for (int i = 0; i < 16 and not sawPayload; ++i)
+                {
+                    Span<char> received;
+                    SC_TEST_EXPECT(socket.readWithTimeout(data, received, 2000));
+                    sawPayload = StringView(received, false, StringEncoding::Ascii).containsString("PPPPPPPP");
+                }
+                SC_TEST_EXPECT(sawPayload);
+                for (int i = 0; i < 2000 and not consumed.load(); ++i)
+                    Thread::Sleep(1);
+                SC_TEST_EXPECT(consumed.load());
+                SC_TEST_EXPECT(operation.isRequestInFlight());
+            }
+            else
+            {
+                collector.completed = false;
+                collector.finalRes  = Result(true);
+                get.url             = peer.url.view();
+                SC_TEST_EXPECT(operation.start(get, response));
+                SC_TEST_EXPECT(peer.respond("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"_a8));
+            }
+            const auto start = now();
+            if (round == 0)
+                SC_TEST_EXPECT(operation.cancel());
+            while (not collector.completed and now() - start < 3000)
+            {
+                SC_TEST_EXPECT(loop.runNoWait());
+                Thread::Sleep(1);
+            }
+            SC_TEST_EXPECT(collector.completed);
+            SC_TEST_EXPECT(not operation.isRequestInFlight());
+            SC_TEST_EXPECT(operation.close());
+            SC_TEST_EXPECT(loop.runNoWait());
+            if (round == 0)
+            {
+                SC_TEST_EXPECT(now() - start < 3000);
+                SC_TEST_EXPECT(collector.finalRes.isError(HttpClientResultCategory, HttpClientError::RequestCancelled));
+                SC_TEST_EXPECT(collector.bodyLength == 0);
+            }
+            else
+            {
+                SC_TEST_EXPECT(collector.finalRes);
+                SC_TEST_EXPECT(response.statusCode == 200);
+                SC_TEST_EXPECT(collector.bodyLength == 2 and memcmp(body, "ok", 2) == 0);
+            }
+        }
+        SC_TEST_EXPECT(client.close());
+        SC_TEST_EXPECT(loop.close());
     }
 
     void cancelWaitingUpload()
