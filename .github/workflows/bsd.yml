@@ -87,7 +87,8 @@ jobs:
               echo "Installing NetBSD packages from $mirror"
               if PKG_PATH="$mirror" timeout -k 10 120 sh -ec '
                 for package in curl git-base mozilla-rootcerts-openssl; do
-                  pkg_info -e "$package-[0-9]*" >/dev/null || pkg_add "$package"
+                  # The guest can have older dependencies than the current quarterly repository.
+                  pkg_info -e "$package-[0-9]*" >/dev/null || pkg_add -u "$package"
                 done
               '; then
                 exit 0
