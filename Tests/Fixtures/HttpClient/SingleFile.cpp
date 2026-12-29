@@ -1,7 +1,11 @@
 // Copyright (c) Stefano Cristiano
 // SPDX-License-Identifier: MIT
 #define SANE_CPP_IMPLEMENTATION
+#if defined(SC_EXAMPLE_STANDALONE)
+#include "SaneCppHttpClientStandalone.h"
+#else
 #include "SaneCppHttpClient.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 
