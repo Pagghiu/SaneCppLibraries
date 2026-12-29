@@ -151,6 +151,12 @@ jobs:
       if: matrix.config == 'Release'
     - name: compile SCSingleFileLibs
       run: ./SC.sh build compile "SCSingleFileLibs:" ${{ matrix.config }}
+    - name: Check standalone networking and live HTTPS rotation
+      if: matrix.config == 'Release'
+      timeout-minutes: 8
+      run: |
+        python3 Support/Scripts/CheckNetworkingDistribution.py
+        python3 Support/Scripts/CheckHttpsRotation.py Release
     - name: compile InteropSTL
       run: ./SC.sh build compile InteropSTL ${{ matrix.config }}
     - name: compile SCStdCppHeaderNoLinkTest
@@ -364,6 +370,17 @@ jobs:
       run: ./SC.sh build compile SCAsyncExecutionTest ${{ matrix.config }}
     - name: compile SCSingleFileLibs
       run: ./SC.sh build compile "SCSingleFileLibs:" ${{ matrix.config }}
+    - name: Set up OpenSSL-backed Python for loopback peers
+      if: matrix.config == 'Release'
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - name: Check standalone networking and live HTTPS rotation
+      if: matrix.config == 'Release'
+      timeout-minutes: 8
+      run: |
+        python3 Support/Scripts/CheckNetworkingDistribution.py
+        python3 Support/Scripts/CheckHttpsRotation.py Release
     - name: test SCAsyncExecutionTest
       env:
         CCACHE_DISABLE: 1
