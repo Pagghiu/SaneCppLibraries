@@ -133,9 +133,8 @@ static SC::Result runNetworkHttpsSystemTrustInterop(SC::StringSpan url)
     return SC::Result(true);
 }
 
-static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
+static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port, bool keepAlive)
 {
-
     SC::AsyncEventLoop loop;
     SC_TRY(createHttpsTestEventLoop(loop));
 
@@ -224,9 +223,7 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
     }
     if (runResult)
     {
-        // The peer keeps the connection open until onBodyEnd checks the
-        // negotiated metadata and stops this client.
-        runResult = client.get(url.view(), true);
+        runResult = client.get(url.view(), keepAlive);
     }
     if (runResult)
     {

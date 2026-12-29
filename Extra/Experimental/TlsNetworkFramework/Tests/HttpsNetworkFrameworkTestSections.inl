@@ -249,7 +249,12 @@ if (test_section("Network framework client uses independent system trust", Execu
 
 if (test_section("Network framework client verifies independent TLS13 server", Execute::OnlyExplicit))
 {
-    SC_TEST_EXPECT(runNetworkHttpsClientInterop(report.mapPort(9072)));
+    SC_TEST_EXPECT(runNetworkHttpsClientInterop(report.mapPort(9072), false));
+}
+
+if (test_section("Network framework client requests keep-alive from independent TLS13 server", Execute::OnlyExplicit))
+{
+    SC_TEST_EXPECT(runNetworkHttpsClientInterop(report.mapPort(9072), true));
 }
 
 if (test_section("Network framework TLS13 server rejects TLS12 and recovers", Execute::OnlyExplicit))

@@ -17,6 +17,8 @@ if (Date.parse(certificate.validTo) - Date.now() < 60 * 86400000) {
 }
 const encoded = fixture.split('ApiLocalhostPkcs12Base64[] = R"(')[1].split(')"')[0];
 let requests = 0;
+let requestConnection;
+let responseConnection;
 const server = createServer({
     pfx: Buffer.from(encoded, 'base64'), passphrase: 'test',
     minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ALPNProtocols: ['http/1.1']
@@ -29,24 +31,35 @@ const server = createServer({
     assert.equal(req.method, 'GET');
     assert.equal(req.url, '/');
     ++requests;
-    // Let the client verify the complete response and initiate teardown.
-    // This test checks TLS metadata, not concurrent peer shutdown.
-    assert.notEqual(req.headers.connection?.toLowerCase(), 'close');
-    res.writeHead(200, {'Content-Length': 11});
+    assert.equal(req.headers.connection?.toLowerCase() ?? 'keep-alive', requestConnection);
+    res.writeHead(200, {'Content-Length': 11, Connection: responseConnection});
     res.end('INDEPENDENT');
 });
 server.keepAliveTimeout = 0; // The client's watchdog bounds the exchange.
 server.on('tlsClientError', error => console.error('Network HTTPS peer:', error.message));
 
-server.listen(port, '127.0.0.1');
-await once(server, 'listening');
-try {
+async function exchange(request, response) {
+    requestConnection = request;
+    responseConnection = response;
+    const section = request === 'close'
+        ? 'Network framework client verifies independent TLS13 server'
+        : 'Network framework client requests keep-alive from independent TLS13 server';
+    const before = requests;
+    console.log(`${config}: ${section}, server Connection: ${response}`);
     const client = spawn('./SC.sh', ['build', 'run', 'SCTlsNetworkTest', config, '--',
-        '--test', 'HttpsTest', '--test-section', 'Network framework client verifies independent TLS13 server',
+        '--test', 'HttpsTest', '--test-section', section,
         '--port-offset', offset], {stdio: 'inherit'});
     const [code, signal] = await once(client, 'exit');
     assert.equal(code, 0, `Network HTTPS client failed: exit=${code}, signal=${signal}, requests=${requests}`);
-    assert.equal(requests, 1);
+    assert.equal(requests, before + 1);
+}
+
+server.listen(port, '127.0.0.1');
+await once(server, 'listening');
+try {
+    await exchange('close', 'close');
+    await exchange('keep-alive', 'close'); // The server can decline reuse.
+    await exchange('keep-alive', 'keep-alive');
 } finally {
     server.close();
     server.closeAllConnections();
