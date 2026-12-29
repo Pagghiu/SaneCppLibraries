@@ -1256,14 +1256,19 @@ void HttpAsyncClient::finishResponse()
         currentPort       = 0;
     }
 
-    state          = State::Idle;
-    currentRequest = nullptr;
-
-    if (not keepAlive)
-    {
-        closeConnection();
-    }
+    // Keep adapter metadata available through end dispatch. A listener may close the
+    // client itself, in which case this frame no longer owns the transport.
+    const uint64_t generation = transportGeneration;
+    currentRequest            = nullptr;
+    if (keepAlive)
+        state = State::Idle;
     response.finishBodyStream();
+    if (not keepAlive and generation == transportGeneration)
+    {
+        state = State::Closing;
+        closeConnection();
+        state = State::Idle;
+    }
 }
 
 void HttpAsyncClient::closeConnection(bool preserveReconnectListeners)

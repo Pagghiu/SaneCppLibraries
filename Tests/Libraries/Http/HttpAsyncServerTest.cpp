@@ -182,13 +182,16 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
                     ResponseCollector      collector;
                     struct BodyEvents
                     {
-                        unsigned ends   = 0;
-                        unsigned errors = 0;
+                        unsigned closes          = 0;
+                        bool     closedBeforeEnd = false;
+                        unsigned ends            = 0;
+                        unsigned errors          = 0;
                     } body;
                     unsigned errors = 0;
                     SC_TEST_EXPECT(input.init(storage.buffersPool));
                     SC_TEST_EXPECT(output.init(storage.buffersPool));
                     SC_TEST_EXPECT(client.init(storage));
+                    SC_TEST_EXPECT(client.setTransportClose({[&body] { body.closes++; }}));
                     SC_TEST_EXPECT(
                         client.setExternalConnector({[&input, &output](HttpAsyncClientExternalConnection& setup)
                                                      {
@@ -201,7 +204,11 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
                     {
                         SC_ASSERT_RELEASE(
                             response.getReadableStream().eventError.addListener([&body](Result) { body.errors++; }));
-                        collector.attach(response, {[&body](HttpAsyncClientResponse&) { body.ends++; }});
+                        collector.attach(response, {[&body](HttpAsyncClientResponse&)
+                                                    {
+                                                        body.closedBeforeEnd = body.closes != 0;
+                                                        body.ends++;
+                                                    }});
                     };
                     SC_TEST_EXPECT(client.get(loop, "http://example.test/"));
                     while (output.flushOne()) {}
@@ -213,6 +220,8 @@ struct SC::HttpAsyncServerTest : public SC::TestCase
                         input.pushEnd();
                     SC_TEST_EXPECT(errors == (reject ? 1u : 0u));
                     SC_TEST_EXPECT(body.ends == (reject ? 0u : 1u));
+                    SC_TEST_EXPECT(not body.closedBeforeEnd);
+                    SC_TEST_EXPECT(body.closes == 1);
                     SC_TEST_EXPECT(collector.view() == expected);
                     collector.detach();
                     SC_TEST_EXPECT(client.close());
