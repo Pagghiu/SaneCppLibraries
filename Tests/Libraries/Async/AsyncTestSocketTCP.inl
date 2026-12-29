@@ -382,9 +382,9 @@ void SC::AsyncTest::socketTCPSendMultiple()
 
     // TODO: Find a way to reliably test partial gather writes
     Span<const char> sendData1[] = {{"PING", 4}, {"PONG", 4}};
-    SC_TEST_EXPECT(sendAsync[0].start(eventLoop, client, Span<Span<const char>>(sendData1)));
+    SC_TEST_EXPECT(sendAsync[0].start(eventLoop, client, sendData1));
     Span<const char> sendData2[] = {{"PENG", 4}, {"PANG", 4}};
-    SC_TEST_EXPECT(sendAsync[1].start(eventLoop, client, Span<Span<const char>>(sendData2)));
+    SC_TEST_EXPECT(sendAsync[1].start(eventLoop, client, sendData2));
     SC_TEST_EXPECT(eventLoop.runOnce());
 
     AsyncSocketReceive receiveAsync;

@@ -216,9 +216,6 @@ struct SC_ASYNC_EXPORT AsyncRequest
     [[nodiscard]] const Function<void(AsyncResult&)>* getCloseCallback() const { return closeCallback; }
 
   protected:
-    // Distinguish the synchronous status from the nested Result callback type.
-    using Status = SC::Result;
-
     Result checkState();
 
     void queueSubmission(AsyncEventLoop& eventLoop);
@@ -341,12 +338,12 @@ struct SC_ASYNC_EXPORT AsyncLoopTimeout : public AsyncRequest
     using AsyncRequest::start;
 
     /// @brief Sets async request members and calls AsyncEventLoop::start
-    Status start(AsyncEventLoop& eventLoop, TimeMs relativeTimeout);
+    SC::Result start(AsyncEventLoop& eventLoop, TimeMs relativeTimeout);
 
     /// @brief Synchronously removes an unsequenced timeout from the event loop schedule without invoking its callback.
     /// @note The caller must serialize this operation with event-loop submission, polling, and callback dispatch.
     /// @note The timeout is free on success. Native shared deadline maintenance may happen during a later poll.
-    Status unschedule(AsyncEventLoop& eventLoop);
+    SC::Result unschedule(AsyncEventLoop& eventLoop);
 
     Function<void(Result&)> callback; ///< Called after given expiration time since AsyncLoopTimeout::start has passed
 
@@ -356,7 +353,7 @@ struct SC_ASYNC_EXPORT AsyncLoopTimeout : public AsyncRequest
     TimeMs getExpirationTime() const { return expirationTime; }
 
   private:
-    Status validate(AsyncEventLoop&);
+    SC::Result validate(AsyncEventLoop&);
     friend struct AsyncEventLoop;
     TimeMs expirationTime;
 };
@@ -401,22 +398,22 @@ struct SC_ASYNC_EXPORT AsyncLoopWakeUp : public AsyncRequest
     using Result = AsyncResultOf<AsyncLoopWakeUp, CompletionData>;
 
     /// @brief Sets async request members and calls AsyncEventLoop::start
-    Status start(AsyncEventLoop& eventLoop, AsyncLoopWakeUpOptions options = {});
+    SC::Result start(AsyncEventLoop& eventLoop, AsyncLoopWakeUpOptions options = {});
 
     /// @brief Sets async request members and calls AsyncEventLoop::start
-    Status start(AsyncEventLoop& eventLoop, EventObject& eventObject, AsyncLoopWakeUpOptions options = {});
+    SC::Result start(AsyncEventLoop& eventLoop, EventObject& eventObject, AsyncLoopWakeUpOptions options = {});
 
     /// Wakes up event loop, scheduling AsyncLoopWakeUp::callback on next AsyncEventLoop::run (or its variations)
-    Status wakeUp(AsyncEventLoop& eventLoop);
+    SC::Result wakeUp(AsyncEventLoop& eventLoop);
 
     Function<void(Result&)> callback; ///< Callback called by SC::AsyncEventLoop::run after SC::AsyncLoopWakeUp::wakeUp
     EventObject* eventObject = nullptr; ///< Optional EventObject to let external threads wait for the callback to end
 
   private:
     friend struct AsyncEventLoop;
-    Status  validate(AsyncEventLoop&);
-    int32_t consumePendingWakeUps();
-    int32_t getPendingWakeUps() const;
+    SC::Result validate(AsyncEventLoop&);
+    int32_t    consumePendingWakeUps();
+    int32_t    getPendingWakeUps() const;
 
     AsyncLoopWakeUpOptions wakeUpOptions;
     Atomic<int32_t>        pendingWakeUps = 0;
@@ -633,8 +630,8 @@ struct SC_ASYNC_EXPORT AsyncSocketConnect : public AsyncRequest
     using AsyncRequest::start;
 
     /// @brief Sets async request members and calls AsyncEventLoop::start
-    Status start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketIPAddress address);
-    Status start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketAddress address);
+    SC::Result start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketIPAddress address);
+    SC::Result start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketAddress address);
 
     Function<void(Result&)> callback; ///< Called after socket is finally connected to endpoint
 
@@ -643,13 +640,13 @@ struct SC_ASYNC_EXPORT AsyncSocketConnect : public AsyncRequest
 
   private:
     friend struct AsyncEventLoop;
-    Status validate(AsyncEventLoop&);
+    SC::Result validate(AsyncEventLoop&);
 
 #if SC_PLATFORM_WINDOWS
     void (*pConnectEx)() = nullptr;
     detail::WinOverlappedOpaque overlapped;
 #else
-    Status immediateConnectResult{true};
+    SC::Result immediateConnectResult{true};
 #endif
 };
 
@@ -672,16 +669,16 @@ struct SC_ASYNC_EXPORT AsyncSocketSend : public AsyncRequest
     using AsyncRequest::start;
 
     /// @brief Sets async request members and calls AsyncEventLoop::start
-    Status start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, Span<const char> data);
+    SC::Result start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, Span<const char> data);
 
     /// @brief Sets async request members and calls AsyncEventLoop::start
-    Status start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, Span<Span<const char>> data);
+    SC::Result start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, Span<Span<const char>> data);
 
     Function<void(Result&)> callback; ///< Called when socket is ready to send more data.
 
     SocketDescriptor::Handle handle = SocketDescriptor::Invalid; ///< The socket to send data to
 
-    Status closeHandle() { return detail::SocketDescriptorDefinition::releaseHandle(handle); }
+    SC::Result closeHandle() { return detail::SocketDescriptorDefinition::releaseHandle(handle); }
 
     Span<const char>       buffer;              ///< Span of bytes to send (singleBuffer == true)
     Span<Span<const char>> buffers;             ///< Spans of bytes to send (singleBuffer == false)
@@ -690,7 +687,7 @@ struct SC_ASYNC_EXPORT AsyncSocketSend : public AsyncRequest
   protected:
     AsyncSocketSend(Type type) : AsyncRequest(type) {}
     friend struct AsyncEventLoop;
-    Status validate(AsyncEventLoop&);
+    SC::Result validate(AsyncEventLoop&);
 
     size_t totalBytesWritten = 0;
 #if SC_PLATFORM_WINDOWS
@@ -713,22 +710,22 @@ struct SC_ASYNC_EXPORT AsyncSocketSendTo : public AsyncSocketSend
 
     SocketAddress address;
 
-    Status start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketIPAddress ipAddress,
-                 Span<const char> data);
+    SC::Result start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketIPAddress ipAddress,
+                     Span<const char> data);
 
-    Status start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketIPAddress ipAddress,
-                 Span<Span<const char>> data);
+    SC::Result start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketIPAddress ipAddress,
+                     Span<Span<const char>> data);
 
-    Status start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketAddress socketAddress,
-                 Span<const char> data);
+    SC::Result start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketAddress socketAddress,
+                     Span<const char> data);
 
-    Status start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketAddress socketAddress,
-                 Span<Span<const char>> data);
+    SC::Result start(AsyncEventLoop& eventLoop, const SocketDescriptor& descriptor, SocketAddress socketAddress,
+                     Span<Span<const char>> data);
 
   private:
     using AsyncSocketSend::start;
     friend struct AsyncEventLoop;
-    Status validate(AsyncEventLoop&);
+    SC::Result validate(AsyncEventLoop&);
 #if SC_PLATFORM_LINUX
     AlignedStorage<56> typeErasedMsgHdr;
 #endif
@@ -1015,13 +1012,13 @@ struct SC_ASYNC_EXPORT AsyncFileReadiness : public AsyncRequest
     using Result         = AsyncResultOf<AsyncFileReadiness, CompletionData>;
 
     /// Starts a file descriptor poll operation, monitoring its readiness with appropriate OS API
-    Status start(AsyncEventLoop& eventLoop, FileDescriptor::Handle fileDescriptor);
+    SC::Result start(AsyncEventLoop& eventLoop, FileDescriptor::Handle fileDescriptor);
 
     Function<void(Result&)> callback;
 
   private:
     friend struct AsyncEventLoop;
-    Status validate(AsyncEventLoop&);
+    SC::Result validate(AsyncEventLoop&);
 
     FileDescriptor::Handle handle = FileDescriptor::Invalid;
 };
@@ -1040,23 +1037,23 @@ struct SC_ASYNC_EXPORT AsyncExternalCompletion : public AsyncRequest
     AsyncExternalCompletion() : AsyncRequest(Type::ExternalCompletion) {}
 
     /// Starts a manual external completion. The request remains active until postExternalCompletion() or stop().
-    Status start(AsyncEventLoop& eventLoop);
+    SC::Result start(AsyncEventLoop& eventLoop);
 
 #if SC_PLATFORM_WINDOWS
     /// Starts a Windows IOCP external completion bound to an externally-created overlapped file handle.
     /// The handle is associated with the loop before this returns, so native I/O may be submitted immediately.
     /// Each submitted operation must queue an IOCP packet. Keep the handle open until stop completes.
-    Status start(AsyncEventLoop& eventLoop, FileDescriptor::Handle fileDescriptor);
+    SC::Result start(AsyncEventLoop& eventLoop, FileDescriptor::Handle fileDescriptor);
 
     /// Returns the OVERLAPPED pointer to pass to the external Windows API submission.
     [[nodiscard]] void* getWindowsOverlapped();
 #endif
 
     /// Marks that a native/manual external operation has been submitted and must complete before reuse.
-    Status markSubmissionPending();
+    SC::Result markSubmissionPending();
 
     /// Clears a pending submission after an external submission failed synchronously.
-    Status clearSubmissionPending();
+    SC::Result clearSubmissionPending();
 
     [[nodiscard]] bool hasSubmissionPending() const { return submissionPending; }
 
@@ -1064,7 +1061,7 @@ struct SC_ASYNC_EXPORT AsyncExternalCompletion : public AsyncRequest
 
   private:
     friend struct AsyncEventLoop;
-    Status validate(AsyncEventLoop&);
+    SC::Result validate(AsyncEventLoop&);
 
     FileDescriptor::Handle handle            = FileDescriptor::Invalid;
     size_t                 bytesTransferred  = 0;
@@ -1100,7 +1097,7 @@ struct SC_ASYNC_EXPORT AsyncExternalCompletion : public AsyncRequest
 /// File sends use native `sendfile`; use a non-blocking socket for event-loop operation. Disk or system resource
 /// waits may still block, so configure a supplied thread pool when that is undesirable.
 ///
-/// **NetBSD, OpenBSD and FTLC without native sendfile:**
+/// **NetBSD, OpenBSD and FTLC on macOS:**
 /// File sends use a bounded `pread`/`send` buffer instead of zero-copy. File reads can block the event loop;
 /// configure a supplied thread pool when that is undesirable. `usedZeroCopy()` reports `false`.
 ///
@@ -1281,15 +1278,14 @@ struct SC_ASYNC_EXPORT AsyncLoopWork : public AsyncRequest
 
     /// @brief Sets the ThreadPool that will supply the thread to run the async work on
     /// @note Always call this method at least once before AsyncLoopWork::start
-    Status setThreadPool(ThreadPool& threadPool, AsyncThreadPoolMode mode = AsyncThreadPoolMode::NativePreferred);
+    SC::Result setThreadPool(ThreadPool& threadPool, AsyncThreadPoolMode mode = AsyncThreadPoolMode::NativePreferred);
 
-    Function<Status()>      work;     /// Called to execute the work in a background threadpool thread
+    Function<SC::Result()>  work;     /// Called to execute the work in a background threadpool thread
     Function<void(Result&)> callback; /// Called after work is done, on the thread calling EventLoop::run()
 
   private:
     friend struct AsyncEventLoop;
-    Status validate(AsyncEventLoop&);
-
+    SC::Result        validate(AsyncEventLoop&);
     AsyncTaskSequence task;
 };
 
@@ -1354,10 +1350,10 @@ struct SC_ASYNC_EXPORT AsyncFileSystemOperation : public AsyncRequest
     using Result         = AsyncResultOf<AsyncFileSystemOperation, CompletionData>;
 
     /// @brief Sets the thread pool to use for the operation
-    Status setThreadPool(ThreadPool& threadPool, AsyncThreadPoolMode mode = AsyncThreadPoolMode::NativePreferred);
+    SC::Result setThreadPool(ThreadPool& threadPool, AsyncThreadPoolMode mode = AsyncThreadPoolMode::NativePreferred);
 
     /// @brief Stops the operation, including the internal thread-pool work item when used.
-    Status stop(AsyncEventLoop& eventLoop, Function<void(AsyncResult&)>* afterStopped = nullptr);
+    SC::Result stop(AsyncEventLoop& eventLoop, Function<void(AsyncResult&)>* afterStopped = nullptr);
 
     Function<void(Result&)> callback; ///< Called after the operation is completed, on the event loop thread
 
@@ -1366,13 +1362,13 @@ struct SC_ASYNC_EXPORT AsyncFileSystemOperation : public AsyncRequest
     /// @param path The path to the file to open (encoded in UTF-8 on Posix and UTF-16 on Windows)
     /// @param mode The mode to open the file in (read, write, read-write, etc.)
     /// \snippet Tests/Libraries/Async/AsyncTestFileSystemOperation.inl AsyncFileSystemOperationOpenSnippet
-    Status open(AsyncEventLoop& eventLoop, StringSpan path, FileOpen mode);
+    SC::Result open(AsyncEventLoop& eventLoop, StringSpan path, FileOpen mode);
 
     /// @brief Closes a file descriptor asynchronously
     /// @param eventLoop The event loop to use
     /// @param handle The file descriptor to close
     /// \snippet Tests/Libraries/Async/AsyncTestFileSystemOperation.inl AsyncFileSystemOperationCloseSnippet
-    Status close(AsyncEventLoop& eventLoop, FileDescriptor::Handle handle);
+    SC::Result close(AsyncEventLoop& eventLoop, FileDescriptor::Handle handle);
 
     /// @brief Reads data from a file descriptor at a given offset
     /// @param eventLoop The event loop to use
@@ -1380,7 +1376,7 @@ struct SC_ASYNC_EXPORT AsyncFileSystemOperation : public AsyncRequest
     /// @param buffer The buffer to read into
     /// @param offset The offset in the file to read from
     /// \snippet Tests/Libraries/Async/AsyncTestFileSystemOperation.inl AsyncFileSystemOperationReadSnippet
-    Status read(AsyncEventLoop& eventLoop, FileDescriptor::Handle handle, Span<char> buffer, uint64_t offset);
+    SC::Result read(AsyncEventLoop& eventLoop, FileDescriptor::Handle handle, Span<char> buffer, uint64_t offset);
 
     /// @brief Writes data to a file descriptor at a given offset
     /// @param eventLoop The event loop to use
@@ -1388,7 +1384,8 @@ struct SC_ASYNC_EXPORT AsyncFileSystemOperation : public AsyncRequest
     /// @param buffer The buffer containing data to write
     /// @param offset The offset in the file to write to
     /// \snippet Tests/Libraries/Async/AsyncTestFileSystemOperation.inl AsyncFileSystemOperationWriteSnippet
-    Status write(AsyncEventLoop& eventLoop, FileDescriptor::Handle handle, Span<const char> buffer, uint64_t offset);
+    SC::Result write(AsyncEventLoop& eventLoop, FileDescriptor::Handle handle, Span<const char> buffer,
+                     uint64_t offset);
 
     /// @brief Copies a file from one location to another
     /// @param eventLoop The event loop to use
@@ -1396,8 +1393,8 @@ struct SC_ASYNC_EXPORT AsyncFileSystemOperation : public AsyncRequest
     /// @param destinationPath The path to the destination file
     /// @param copyFlags Flags to control the copy operation
     /// \snippet Tests/Libraries/Async/AsyncTestFileSystemOperation.inl AsyncFileSystemOperationCopySnippet
-    Status copyFile(AsyncEventLoop& eventLoop, StringSpan path, StringSpan destinationPath,
-                    FileSystemCopyFlags copyFlags = FileSystemCopyFlags());
+    SC::Result copyFile(AsyncEventLoop& eventLoop, StringSpan path, StringSpan destinationPath,
+                        FileSystemCopyFlags copyFlags = FileSystemCopyFlags());
 
     /// @brief Copies a directory from one location to another
     /// @param eventLoop The event loop to use
@@ -1405,28 +1402,28 @@ struct SC_ASYNC_EXPORT AsyncFileSystemOperation : public AsyncRequest
     /// @param destinationPath The path to the destination directory
     /// @param copyFlags Flags to control the copy operation
     /// \snippet Tests/Libraries/Async/AsyncTestFileSystemOperation.inl AsyncFileSystemOperationCopyDirectorySnippet
-    Status copyDirectory(AsyncEventLoop& eventLoop, StringSpan path, StringSpan destinationPath,
-                         FileSystemCopyFlags copyFlags = FileSystemCopyFlags());
+    SC::Result copyDirectory(AsyncEventLoop& eventLoop, StringSpan path, StringSpan destinationPath,
+                             FileSystemCopyFlags copyFlags = FileSystemCopyFlags());
 
     /// @brief Renames a file
     /// @param eventLoop The event loop to use
     /// @param path The path to the source file
     /// @param newPath The new path to the file
     /// \snippet Tests/Libraries/Async/AsyncTestFileSystemOperation.inl AsyncFileSystemOperationRenameSnippet
-    Status rename(AsyncEventLoop& eventLoop, StringSpan path, StringSpan newPath);
+    SC::Result rename(AsyncEventLoop& eventLoop, StringSpan path, StringSpan newPath);
 
     /// @brief Removes a directory asynchronously
     /// @param eventLoop The event loop to use
     /// @param path The path to the directory to remove
     /// @note The directory must be empty for this operation to succeed
     /// \snippet Tests/Libraries/Async/AsyncTestFileSystemOperation.inl AsyncFileSystemOperationRemoveEmptyFolderSnippet
-    Status removeEmptyDirectory(AsyncEventLoop& eventLoop, StringSpan path);
+    SC::Result removeEmptyDirectory(AsyncEventLoop& eventLoop, StringSpan path);
 
     /// @brief Removes a file asynchronously
     /// @param eventLoop The event loop to use
     /// @param path The path to the file to remove
     /// \snippet Tests/Libraries/Async/AsyncTestFileSystemOperation.inl AsyncFileSystemOperationRemoveFileSnippet
-    Status removeFile(AsyncEventLoop& eventLoop, StringSpan path);
+    SC::Result removeFile(AsyncEventLoop& eventLoop, StringSpan path);
 
   private:
     friend struct AsyncEventLoop;
@@ -1498,8 +1495,8 @@ struct SC_ASYNC_EXPORT AsyncFileSystemOperation : public AsyncRequest
 
     void destroy();
 
-    Status start(AsyncEventLoop& eventLoop, FileDescriptor::Handle fileDescriptor);
-    Status validate(AsyncEventLoop&);
+    SC::Result start(AsyncEventLoop& eventLoop, FileDescriptor::Handle fileDescriptor);
+    SC::Result validate(AsyncEventLoop&);
 };
 
 /// @brief Allows user to supply a block of memory that will store kernel I/O events retrieved from

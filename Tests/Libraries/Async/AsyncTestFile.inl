@@ -314,9 +314,9 @@ void SC::AsyncTest::fileWriteMultiple(bool useThreadPool)
 
     // TODO: Find a way to reliably test partial gather writes
     Span<const char> buffers1[] = {{"PING", 4}, {}, {"PONG", 4}, {}};
-    SC_TEST_EXPECT(fileWrite[0].start(eventLoop, Span<Span<const char>>(buffers1)));
+    SC_TEST_EXPECT(fileWrite[0].start(eventLoop, buffers1));
     Span<const char> buffers2[] = {{"PENG", 4}, {}, {"PANG", 4}, {}};
-    SC_TEST_EXPECT(fileWrite[1].start(eventLoop, Span<Span<const char>>(buffers2)));
+    SC_TEST_EXPECT(fileWrite[1].start(eventLoop, buffers2));
 
     SC_TEST_EXPECT(eventLoop.run());
 
@@ -333,8 +333,8 @@ void SC::AsyncTest::fileWriteMultiple(bool useThreadPool)
     // skip empty entries, and deliver exactly one terminal callback per request.
     fileWrite[0].setOffset(0);
     fileWrite[1].setOffset(8);
-    SC_TEST_EXPECT(fileWrite[0].start(eventLoop, Span<Span<const char>>(buffers1)));
-    SC_TEST_EXPECT(fileWrite[1].start(eventLoop, Span<Span<const char>>(buffers2)));
+    SC_TEST_EXPECT(fileWrite[0].start(eventLoop, buffers1));
+    SC_TEST_EXPECT(fileWrite[1].start(eventLoop, buffers2));
     SC_TEST_EXPECT(eventLoop.run());
     SC_TEST_EXPECT(eventLoop.runNoWait());
     SC_TEST_EXPECT(completionCount[0] == 2 and completionCount[1] == 2);

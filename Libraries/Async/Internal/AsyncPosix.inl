@@ -762,12 +762,7 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
             }
             else
             {
-#if defined(__FTLC__)
-                // posixTryWrite advances to the first non-empty suffix after each partial write.
-                return writeSingle(fd, static_cast<const char*>(vec->iov_base), vec->iov_len, totalBytesWritten);
-#else
                 return ::pwritev(fd, vec, remainingVectors, offset + static_cast<off_t>(totalBytesWritten));
-#endif
             }
         }
     };
@@ -1213,7 +1208,7 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
     //-------------------------------------------------------------------------------------------------------
     struct PosixSendFile
     {
-#if SC_PLATFORM_NETBSD || SC_PLATFORM_OPENBSD || defined(__FTLC__)
+#if SC_PLATFORM_NETBSD || SC_PLATFORM_OPENBSD || (SC_PLATFORM_APPLE && defined(__FTLC__))
 #define SC_ASYNC_COPY_FILE_SEND 1
 #else
 #define SC_ASYNC_COPY_FILE_SEND 0
