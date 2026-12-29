@@ -87,6 +87,35 @@ cryptographic primitives, but SC owns that record path. A compatible soname
 alone does not establish unchanged behavior. Record versions and failures;
 withhold the affected support claim until essential checks pass.
 
+# Release checks
+
+From the repository root, use an OpenSSL-backed Python with TLS 1.3 support
+(tested with Python 3.12). On Windows use an MSVC developer shell.
+
+```sh
+python3 Support/SingleFileLibs/python/amalgamate_single_file_libs.py
+python3 Support/Scripts/CheckNetworkingDistribution.py
+```
+
+The distribution check requires regular and standalone headers for Http,
+HttpClient, Tls and Https. It builds standalone consumers and checks HTTP
+and verified HTTPS on loopback, including wrong trust, split chunk framing
+and truncated responses. Before publishing, run the same check with
+`--check-only DIR` on the staged header directory to check names and banners.
+This last step does not run consumers or verify uploaded assets.
+
+Run `python3 Support/Scripts/CheckHttpsRotation.py Release` on Linux and
+macOS. On Windows use the temporary CurrentUser test identity below. This
+checks certificate renewal using the same key, not private-key rollover.
+
+```powershell
+. ./Support/Scripts/TlsWindowsTestFixture.ps1
+Invoke-TlsWindowsTestFixture -IncludeChain -IncludeRenewal -Run {
+    python Support/Scripts/CheckHttpsRotation.py Release
+    if ($LASTEXITCODE) { throw "HTTPS renewal failed: $LASTEXITCODE" }
+}
+```
+
 # Report security problems privately
 
 Contact Stefano Cristiano, the maintainer listed in `CONTRIBUTING.md`, using its

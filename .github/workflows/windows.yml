@@ -326,6 +326,24 @@ jobs:
     - name: compile SCSingleFileLibs
       shell: cmd
       run: SC.bat build compile "SCSingleFileLibs:" ${{ matrix.config }} ${{ matrix.params.generator }} %WINDOWS_LONG_PATH_ARGS%
+    - name: Set up Python for loopback peers
+      if: matrix.config == 'Release' && matrix.params.os == 'windows-2025'
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - name: Check standalone networking and live HTTPS renewal
+      if: matrix.config == 'Release' && matrix.params.os == 'windows-2025'
+      timeout-minutes: 6
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        python Support/Scripts/CheckNetworkingDistribution.py
+        if ($LASTEXITCODE) { throw "Standalone networking failed: $LASTEXITCODE" }
+        . ./Support/Scripts/TlsWindowsTestFixture.ps1
+        Invoke-TlsWindowsTestFixture -IncludeChain -IncludeRenewal -Run {
+          python Support/Scripts/CheckHttpsRotation.py Release
+          if ($LASTEXITCODE) { throw "HTTPS renewal failed: $LASTEXITCODE" }
+        }
     - name: compile SCAsyncExecutionTest
       shell: cmd
       env:
