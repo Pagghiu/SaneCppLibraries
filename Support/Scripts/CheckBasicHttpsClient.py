@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from CheckPortablePem import BUILD, ROOT, FIXTURES, fixture
 
 
-def exercise(context, command, root, *, trusted=True, short_body=False):
+def exercise(context, command, root, *, trusted=True, short_body=False, chunked=False):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -37,9 +37,18 @@ def exercise(context, command, root, *, trusted=True, short_body=False):
                             if trusted:
                                 if not request.startswith(b"GET /test HTTP/1.1\r\n"):
                                     raise RuntimeError("Expected HTTP/1.1 request")
-                                length = 13 if short_body else 12
-                                peer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n"
-                                             b"Content-Length: %d\r\n\r\nSC-verified!" % length)
+                                headers = b"HTTP/1.1 200 OK\r\nConnection: close\r\n"
+                                if chunked:
+                                    # Split framing and payload across TLS writes. Even after all
+                                    # payload bytes, the zero chunk is required for completion.
+                                    peer.sendall(headers + b"Transfer-Encoding: chunked\r\n\r\n3\r")
+                                    peer.sendall(b"\nSC-\r\n9\r\nver")
+                                    peer.sendall(b"ified!\r\n")
+                                    if not short_body:
+                                        peer.sendall(b"0\r\n\r\n")
+                                else:
+                                    length = 13 if short_body else 12
+                                    peer.sendall(headers + b"Content-Length: %d\r\n\r\nSC-verified!" % length)
                                 if short_body:
                                     # Send close_notify. A reciprocal alert is not required for this check.
                                     peer.setblocking(False)
@@ -104,12 +113,13 @@ def main():
             chain = root = Path(tmp) / "localhost.pem"
             chain.write_bytes(fixture("HttpsTestAppleCertificate"))
         context.load_cert_chain(chain, key)
-        exercise(context, command, root)
-        exercise(context, command, root, short_body=True)
+        for chunked in (False, True):
+            exercise(context, command, root, chunked=chunked)
+            exercise(context, command, root, chunked=chunked, short_body=True)
         unrelated = Path(tmp) / "unrelated.pem"
         unrelated.write_bytes(fixture("HttpsTestWrongHostCertificate"))
         exercise(context, command, unrelated, trusted=False)
-    print(target, "verified response, short body and untrusted rejection passed")
+    print(target, "verified fixed and chunked responses, truncation and untrusted rejection passed")
 
 
 if __name__ == "__main__":
