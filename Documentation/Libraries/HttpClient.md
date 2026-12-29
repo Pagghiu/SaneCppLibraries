@@ -1,6 +1,6 @@
 @page library_http_client Http Client
 
-@brief 🟥 Allocation-free HTTP client over the operating system's native transport
+@brief 🟨 Streaming HTTP client with caller-owned buffers and native backends
 
 [TOC]
 
@@ -29,8 +29,13 @@ platforms. `HttpClient::getCapabilities()` makes policy differences queryable, a
 request startup fails when a requested protocol, TLS, or proxy policy is unsupported; it does not
 quietly weaken an explicit requirement.
 
-The API is 🟥 **Draft** and still highly experimental. In particular, applications should expect API
-changes while backend behavior and the streaming adapters converge.
+The core API is 🟨 **MVP** on macOS, Windows and Linux. It covers HTTP and verified HTTPS requests,
+fixed and streamed uploads, bounded blocking responses, and poll-driven downloads. Applications can
+inspect the final response, cancel a transfer and reuse an operation after terminal delivery.
+Native timeouts, proxy controls and protocol selection vary by backend as described below.
+
+The optional session, scheduler and async stream adapters remain outside the core MVP scope.
+BSD support remains experimental. Native transports can allocate internally.
 
 The neighboring [Http](@ref library_http) library solves a different problem: it implements HTTP/1.1
 parsing, servers, WebSockets, and an `AsyncStreams` client over caller-selected socket transports.
