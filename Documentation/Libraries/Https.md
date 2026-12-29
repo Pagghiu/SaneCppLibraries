@@ -1,6 +1,6 @@
 @page library_https Https
 
-@brief 🟥 Build HTTP/1.1 clients and servers over TLS
+@brief 🟨 Build HTTP/1.1 clients and servers over TLS
 
 [TOC]
 
@@ -12,7 +12,7 @@ For example, an application can expose a small HTTPS service with four connectio
 with `HttpConnection`, and send a response with `sendText()`. Https handles the TLS connection underneath;
 your request handler continues to work with HTTP messages.
 
-The API is 🟥 **Draft**, with a bounded support scope covering Windows, macOS, and Linux. Start with the
+The API is 🟨 **MVP**, with a bounded support scope covering Windows, macOS, and Linux. Start with the
 example below; the platform requirements and detailed ownership rules follow the tutorials.
 
 # How it works
@@ -344,7 +344,7 @@ Release in the tested Windows 11 user context. This remains experimental and lim
 LocalMachine keys and older Windows versions are not established support. Windows PKCS#12 imports are unsupported.
 Do not disable certificate verification to work around a failure.
 
-The macOS Draft covers Apple Silicon on macOS 27.2.1 only. Linux validation includes Ubuntu 24 ARM64 with GnuTLS 3.8.3 and OpenSSL 3.0.13.
+The macOS MVP covers Apple Silicon on macOS 27.2.1 only. Linux validation includes Ubuntu 24 ARM64 with GnuTLS 3.8.3 and OpenSSL 3.0.13.
 
 In plain terms:
 
@@ -367,7 +367,7 @@ The experimental PEM path converts the certificate chain to DER and checks the n
 
 Native Windows and macOS servers support TLS 1.2, one default identity, and HTTP/1.1
 fallback without ALPN. Explicit Secure Transport selection accepts memory-only PEM or PKCS#12 and does
-not silently substitute an external provider. Older-macOS OpenSSL compatibility is outside this native Draft scope.
+not silently substitute an external provider. Older-macOS OpenSSL compatibility is outside this native MVP scope.
 
 Schannel does not create, import, replace or delete the persisted key. The application owns its provisioning,
 permissions and rotation; keep the key accessible until all borrowing server/connection state has drained. Use a
@@ -508,7 +508,7 @@ internet-facing hardening is required.
 
 # Design and test details
 
-- [Draft support, updates and security reporting](@ref tls_https_draft_policy)
+- [Support, updates and security reporting](@ref tls_https_draft_policy)
 - `Architecture/Https/https-architecture.md`
 - `Architecture/Https/https-0001-compose-http-and-tls-without-reversing-dependencies.md`
 - `Architecture/Https/https-0002-defer-http-until-transport-setup-completes.md`

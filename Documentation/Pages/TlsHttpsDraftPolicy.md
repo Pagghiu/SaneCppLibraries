@@ -1,8 +1,8 @@
 @page tls_https_draft_policy TLS And HTTPS Support Policy
 
-**Tls is MVP** for authenticated channels on the configurations below.
-**Https remains Draft** for HTTP/1.1 clients and servers. Neither status
-implies browser-equivalent policy or a production support SLA.
+**Tls and Https are MVP** for authenticated channels and HTTP/1.1 clients
+and servers on the configurations below. MVP does not imply
+browser-equivalent policy or a production support SLA.
 Runtime provider discovery never weakens verification
 or substitutes plaintext when setup fails.
 

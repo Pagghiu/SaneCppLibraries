@@ -1,6 +1,6 @@
 @page library_http Http
 
-@brief 🟥 Build HTTP/1.1 clients and servers with caller-owned storage
+@brief 🟨 Build HTTP/1.1 clients and servers with caller-owned storage
 
 [TOC]
 
@@ -12,7 +12,7 @@ For example, a local service can accept a request for `/health`, return a JSON r
 storage for the next client. An upload handler can process the incoming body in pieces instead of allocating enough
 memory for the entire file. Your application chooses the limits and handles errors when they are reached.
 
-The API is 🟥 **Draft**. It provides HTTP/1.1 mechanisms; application policy such as authentication, retries and
+The API is 🟨 **MVP**. It provides HTTP/1.1 mechanisms; application policy such as authentication, retries and
 redirect following remains yours. Start with the runnable example and basic lifecycle below. Storage limits,
 protocol helpers and deployment details follow later.
 
@@ -294,7 +294,7 @@ The focused executable examples are useful complements to the snippets:
 - `Examples/AsyncWebServer` shows static files, uploads, and WebSocket connection pumping.
 - [SCExample](@ref page_examples) contains the GUI-integrated `WebServerExample`.
 
-The implementation is still marked draft. Before adopting it for an exposed service, evaluate the supported protocol
+Before adopting it for an exposed service, evaluate the supported protocol
 surface against your threat model and put a production proxy in front where appropriate. The bounded
 `HttpStressTest` exercises repeated keep-alive requests, chunked request bursts, and WebSocket fan-out; it is a regression
 signal, not a claim of protocol conformance or internet hardening.
