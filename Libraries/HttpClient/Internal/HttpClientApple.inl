@@ -204,11 +204,10 @@ struct SC::HttpClientAppleCallbacks
 
     static id createBodyStream(SC::HttpClientOperation& operation)
     {
-        id stream       = sc_objc_msgSend<id>(reinterpret_cast<id>(getBodyStreamClass()), sel_getUid("alloc"));
-        stream          = sc_objc_msgSend<id>(stream, sel_getUid("init"));
-        Ivar statusIvar = class_getInstanceVariable(getBodyStreamClass(), "sc_status");
+        id stream = sc_objc_msgSend<id>(reinterpret_cast<id>(getBodyStreamClass()), sel_getUid("alloc"));
+        stream    = sc_objc_msgSend<id>(stream, sel_getUid("init"));
         setBodyStreamOperation(stream, &operation);
-        *reinterpret_cast<long*>(reinterpret_cast<char*>(stream) + ivar_getOffset(statusIvar)) = NSStreamStatusNotOpen;
+        setBodyStreamStatus(stream, NSStreamStatusNotOpen);
         return stream;
     }
 
@@ -252,9 +251,16 @@ struct SC::HttpClientAppleCallbacks
         return *reinterpret_cast<id*>(reinterpret_cast<char*>(self) + ivar_getOffset(ivar));
     }
 
-    static void bodyStreamOpen(id self, SEL) { getBodyStreamStatusRef(self) = NSStreamStatusOpen; }
+    // CFNetwork can close the stream concurrently with operation teardown. Status
+    // is independent of the operation pointer protected by the callback lock.
+    static void setBodyStreamStatus(id self, long status)
+    {
+        __atomic_store_n(&getBodyStreamStatusRef(self), status, __ATOMIC_RELAXED);
+    }
 
-    static void bodyStreamClose(id self, SEL) { getBodyStreamStatusRef(self) = NSStreamStatusClosed; }
+    static void bodyStreamOpen(id self, SEL) { setBodyStreamStatus(self, NSStreamStatusOpen); }
+
+    static void bodyStreamClose(id self, SEL) { setBodyStreamStatus(self, NSStreamStatusClosed); }
 
     static long bodyStreamRead(id self, SEL, char* buffer, unsigned long maxLength)
     {
@@ -262,7 +268,7 @@ struct SC::HttpClientAppleCallbacks
         SC::HttpClientOperation*    operation = getBodyStreamOperation(self);
         if (operation == nullptr)
         {
-            getBodyStreamStatusRef(self) = NSStreamStatusError;
+            setBodyStreamStatus(self, NSStreamStatusError);
             return -1;
         }
 
@@ -272,16 +278,16 @@ struct SC::HttpClientAppleCallbacks
             operation->readRequestBodyChunk({buffer, static_cast<size_t>(maxLength)}, bodyError, endReached);
         if (not bodyError)
         {
-            operation->requestBodyError  = bodyError;
-            getBodyStreamStatusRef(self) = NSStreamStatusError;
+            operation->requestBodyError = bodyError;
+            setBodyStreamStatus(self, NSStreamStatusError);
             return -1;
         }
         if (endReached)
         {
-            getBodyStreamStatusRef(self) = NSStreamStatusAtEnd;
+            setBodyStreamStatus(self, NSStreamStatusAtEnd);
             return 0;
         }
-        getBodyStreamStatusRef(self) = NSStreamStatusOpen;
+        setBodyStreamStatus(self, NSStreamStatusOpen);
         return static_cast<long>(bytesRead);
     }
 
@@ -289,11 +295,14 @@ struct SC::HttpClientAppleCallbacks
 
     static bool bodyStreamHasBytesAvailable(id self, SEL)
     {
-        const long status = getBodyStreamStatusRef(self);
+        const long status = bodyStreamStatus(self, nullptr);
         return status != NSStreamStatusAtEnd and status != NSStreamStatusClosed and status != NSStreamStatusError;
     }
 
-    static long bodyStreamStatus(id self, SEL) { return getBodyStreamStatusRef(self); }
+    static long bodyStreamStatus(id self, SEL)
+    {
+        return __atomic_load_n(&getBodyStreamStatusRef(self), __ATOMIC_RELAXED);
+    }
 
     static id bodyStreamError(id, SEL) { return nullptr; }
 

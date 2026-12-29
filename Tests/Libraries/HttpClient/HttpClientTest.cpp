@@ -42,6 +42,18 @@ using AsyncClientOperation = SC::HttpClientAsyncT<SC::AsyncEventLoop, SC::AsyncS
 
 struct SC::HttpClientTest : public SC::TestCase
 {
+    // Both the loopback server and blocking client report expectations.
+    HttpClientLocalMutex expectationMutex;
+
+    template <typename T>
+    bool recordExpectation(StringSpan expression, T status)
+    {
+        expectationMutex.lock();
+        const bool passed = TestCase::recordExpectation(expression, status);
+        expectationMutex.unlock();
+        return passed;
+    }
+
     HttpClientTest(SC::TestReport& report) : TestCase(report, "HttpClientTest")
     {
 #if SC_PLATFORM_LINUX || SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
