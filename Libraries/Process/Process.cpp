@@ -36,19 +36,18 @@ SC::ResultProcess SC::ProcessChain::internalLaunch(const Process::StdOut& stdOut
             if (process == processes.back)
             {
                 // single item in the list
-                SC_TRY(process->launchWithStreams(stdOut, stdIn, stdErr));
+                SC_TRY(process->launch(stdOut, stdIn, stdErr));
             }
             else
             {
                 // stdout and stderr are chained from previous process
-                SC_TRY(process->launchWithStreams(Process::StdOut::AlreadySetup(), stdIn,
-                                                  Process::StdErr::AlreadySetup()));
+                SC_TRY(process->launch(Process::StdOut::AlreadySetup(), stdIn, Process::StdErr::AlreadySetup()));
             }
         }
         else if (process == processes.back)
         {
             // Gets stdin from previous process in the chain
-            SC_TRY(process->launchWithStreams(stdOut, Process::StdIn::AlreadySetup(), stdErr));
+            SC_TRY(process->launch(stdOut, Process::StdIn::AlreadySetup(), stdErr));
         }
         else
         {
@@ -151,7 +150,7 @@ SC::Process::Options::Options()
     windowsCreateNewProcessGroup = false;
 }
 
-SC::ResultProcess SC::Process::launchWithStreams(const StdOut& stdOutput, const StdIn& stdInput, const StdErr& stdError)
+SC::ResultProcess SC::Process::launch(const StdOut& stdOutput, const StdIn& stdInput, const StdErr& stdError)
 {
     auto setupInput = [](const StdIn& inputObject, PipeDescriptor& pipe,
                          FileDescriptor& fileDescriptor) -> ResultProcess

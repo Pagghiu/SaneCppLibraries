@@ -67,7 +67,7 @@ struct SC_FOUNDATION_EXPORT Span
 
     /// @brief Span specialized constructor (mainly used for converting const char* to StringView)
     /// @param list an initializer list of elements
-    // Keep the constraint out of the list element type. FTLC recurses resolving {pointer, size} otherwise.
+    // Keep the constraint out of the element type so overload resolution can reject unrelated argument types.
     template <typename U = Type, typename = TypeInitializerList<U>>
     constexpr Span(std::initializer_list<Type> list) : items(nullptr), sizeElements(0)
     {
