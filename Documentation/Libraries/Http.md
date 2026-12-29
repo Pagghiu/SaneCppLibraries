@@ -159,9 +159,15 @@ not require the entire message body to be resident, and bodies remain streams. T
 - `HttpConnectionBase` holds the active streams and buffer pool. Server-side `HttpConnection` adds the request/response
   pair; `HttpAsyncClient` owns the inverse request/response pair over caller-provided connection storage.
 
-This symmetry makes streaming explicit. Receiving response headers is not request completion: attach body listeners to
-`HttpAsyncClientResponse::getReadableStream()` and treat its `eventEnd` as completion. Likewise, a server callback may
-start a response while the request body is still arriving; it must consume, pipe, or deliberately reject that body.
+Attach listeners to `HttpAsyncClientResponse::getReadableStream()` for each message. Headers arrive before body
+completion. The stream emits `eventEnd` on success, while premature EOF during a fixed-length or chunked body reports
+an error. A close-delimited response ends at EOF and always retires the connection. Transport metadata remains
+available during the end callback. To start another request after a close, let the loop drain pending cancellation.
+
+On the server, consume or pipe the request body before finishing a response if you want to reuse the connection.
+A request with an explicit zero length ends immediately after the request callback. If a response finishes while
+the upload is incomplete, the server retires the connection and reports `ServerRequestIncomplete` to the body
+stream. A peer can still half-close after a complete request and receive its response.
 
 The incremental design has a cost. Parsed URL and header views exposed by an active connection point into its header
 storage. They are meaningful only for the current message and must not be retained after the connection is reused. Spans
@@ -213,9 +219,14 @@ The library includes focused pieces that can also be used below the client/serve
 - `HttpWebSocketHandshake`, frame reader/writer, endpoint, stream pump, and small hub cover RFC 6455 handshakes, framing,
   control frames, and bounded fan-out without turning WebSockets into a separate networking runtime.
 
-Unsupported input is generally rejected explicitly. Current boundaries include one in-flight client request, no HTTP
-pipelining or client redirect-following policy, no HTTP/2 or HTTP/3, no WebSocket extension negotiation, and limited
-trailer support. Server responses do have a checked `HttpResponse::sendRedirect` formatting helper.
+Use a single `Content-Length` or `Transfer-Encoding: chunked`. The parser rejects repeated framing fields, even
+identical lengths, and messages that combine the two. Nonempty chunk trailers are unsupported. The client rejects
+interim responses such as 100 and 103. Status 101 is reserved for upgrade handling. A `close` token anywhere in
+the Connection fields prevents reuse, including when another token requests keep-alive.
+
+The client supports one in-flight request. HTTP pipelining, automatic redirects, HTTP/2, HTTP/3 and WebSocket
+extension negotiation are outside this scope. Servers can format redirects with `HttpResponse::sendRedirect`.
+
 DNS and sockets belong to `Socket`; asynchronous byte ownership and backpressure belong to `AsyncStreams`. Keeping those seams visible avoids pulling transport and policy concerns into the HTTP message layer,
 but it also means an application integrates more pieces itself.
 
@@ -265,6 +276,11 @@ only after requests, keep-alive connections and pending cancellation have fully 
 callback. A server must be fully stopped, not merely stopping. Existing unowned setters use the default null token,
 but their results must now be checked. The ownership decision is recorded in
 `Architecture/Http/http-0008-own-transport-hooks-as-an-exclusive-group.md`.
+
+A close hook must discard the connection's setup, failure and shutdown callbacks. Keep the adapter, streams and
+Http storage alive until native cancellation and stream closure finish. Http checks the connection generation before
+dispatching delayed callbacks while the objects are alive. See
+`Architecture/Http/http-0011-retire-transport-callbacks-with-their-connection.md`.
 
 # Operational notes
 
