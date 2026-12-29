@@ -463,10 +463,9 @@ struct SC::FileSystemWatcherTest : public SC::TestCase
             FileSystemWatcher::FolderWatcher watcher(subFolderRelativePathsBuffer);
             // We save the results and expect them after the wait to avoid Thread Sanitizer issues
             // due to the SC_TEST_EXPECT calls inside the lambda that runs in the thread
-            watcher.notifyCallback = lambda;
-            const Result res       = fileEventsWatcher.watch(watcher, path.view());
-            const bool   fsWriteRes =
-                static_cast<bool>(fs.write("FileSystemWatcherThreadRunner/test.txt", Span<const char>("content")));
+            watcher.notifyCallback  = lambda;
+            const Result res        = fileEventsWatcher.watch(watcher, path.view());
+            const bool   fsWriteRes = static_cast<bool>(fs.write("FileSystemWatcherThreadRunner/test.txt", "content"));
             SC_TEST_EXPECT(fsWriteRes);
             SC_TEST_EXPECT(res);
             params.eventObject.wait();

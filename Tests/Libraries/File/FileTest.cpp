@@ -361,7 +361,7 @@ void SC::FileTest::structuredProducerFailures()
     SC_TEST_EXPECT(pipe.readPipe.read(drainedStorage, drained));
     SC_TEST_EXPECT(drained.sizeInBytes() > 0);
     char largeWrite[65536] = {};
-    result                 = pipe.writePipe.write(Span<const char>(largeWrite));
+    result                 = pipe.writePipe.write(largeWrite);
     SC_TEST_EXPECT(result.isError(FileError::IncompleteWrite));
     SC_TEST_EXPECT(result.detail == FileErrorDetail::WriteDescriptor);
     SC_TEST_EXPECT(result.contextKind == FileErrorContextKind::ActualBytes);
