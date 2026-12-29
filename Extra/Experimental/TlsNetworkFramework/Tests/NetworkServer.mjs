@@ -29,9 +29,14 @@ const server = createServer({
     assert.equal(req.method, 'GET');
     assert.equal(req.url, '/');
     ++requests;
-    res.writeHead(200, {'Content-Length': 11, Connection: 'close'});
+    // Let the client verify the complete response and initiate teardown.
+    // This test checks TLS metadata, not concurrent peer shutdown.
+    assert.notEqual(req.headers.connection?.toLowerCase(), 'close');
+    res.writeHead(200, {'Content-Length': 11});
     res.end('INDEPENDENT');
 });
+server.keepAliveTimeout = 0; // The client's watchdog bounds the exchange.
+server.on('tlsClientError', error => console.error('Network HTTPS peer:', error.message));
 
 server.listen(port, '127.0.0.1');
 await once(server, 'listening');
@@ -39,8 +44,8 @@ try {
     const client = spawn('./SC.sh', ['build', 'run', 'SCTlsNetworkTest', config, '--',
         '--test', 'HttpsTest', '--test-section', 'Network framework client verifies independent TLS13 server',
         '--port-offset', offset], {stdio: 'inherit'});
-    const [code] = await once(client, 'exit');
-    assert.equal(code, 0);
+    const [code, signal] = await once(client, 'exit');
+    assert.equal(code, 0, `Network HTTPS client failed: exit=${code}, signal=${signal}, requests=${requests}`);
     assert.equal(requests, 1);
 } finally {
     server.close();

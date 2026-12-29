@@ -224,7 +224,9 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
     }
     if (runResult)
     {
-        runResult = client.get(url.view());
+        // The peer keeps the connection open until onBodyEnd checks the
+        // negotiated metadata and stops this client.
+        runResult = client.get(url.view(), true);
     }
     if (runResult)
     {
@@ -235,16 +237,19 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port)
     SC_TRY(client.close());
     SC_TRY(loop.close());
 
-    SC_TRY(SC::Result::Explicit(runResult));
-    SC_TRY(SC::Result::Explicit(collector.valid and collector.ended and collector.used == 11 and
-                                memcmp(body, "INDEPENDENT", 11) == 0));
-    SC_TRY(SC::Result::Explicit(context.clientError));
-    SC_TRY(SC::Result::Explicit(context.responses == 1));
-    SC_TRY(SC::Result::Explicit(context.completed));
-    SC_TRY(SC::Result::Explicit(not context.timedOut));
-    SC_TRY(SC::Result::Explicit(context.usedTls13));
-    SC_TRY(SC::Result::Explicit(context.usedAlpn));
-    return SC::Result(true);
+    const bool bodyMatches = collector.used == 11 and memcmp(body, "INDEPENDENT", 11) == 0;
+    const bool valid       = collector.valid and collector.ended and bodyMatches and context.responses == 1 and
+                       context.completed and not context.timedOut and context.usedTls13 and context.usedAlpn;
+    if (not runResult or not context.clientError or not valid)
+    {
+        printf("Network HTTPS client: responses=%d status200=%d bytes=%zu bodyMatches=%d valid=%d ended=%d "
+               "timeout=%d tls13=%d alpn=%d\n",
+               context.responses, context.completed, collector.used, bodyMatches, collector.valid, collector.ended,
+               context.timedOut, context.usedTls13, context.usedAlpn);
+    }
+    SC_TRY(runResult);
+    SC_TRY(context.clientError);
+    return SC::Result::Explicit(valid);
 }
 
 template <typename Server>
