@@ -1592,7 +1592,7 @@ SC::StringSpan SC::FileSystem::Operations::getApplicationRootDirectory(StringPat
 #include <sys/attr.h>
 #include <sys/clonefile.h>
 #endif
-#elif SC_PLATFORM_LINUX && !defined(__FTLC__)
+#elif SC_PLATFORM_LINUX
 #include <sys/sendfile.h>
 #elif SC_PLATFORM_NETBSD || SC_PLATFORM_FREEBSD || SC_PLATFORM_OPENBSD
 #if !SC_PLATFORM_OPENBSD
@@ -2241,7 +2241,7 @@ SC::ResultFileSystem SC::FileSystem::Operations::Internal::copyFile(StringSpan s
     auto closeOutput = MakeDeferred([&] { ::close(outputDescriptor); });
 
     bool useBufferedCopy = true;
-#if SC_PLATFORM_LINUX && !defined(__FTLC__)
+#if SC_PLATFORM_LINUX
     off_t remaining = inputStat.st_size;
     while (remaining > 0)
     {
