@@ -15,7 +15,7 @@
 #include "AsyncFibersError.h"
 
 //! @defgroup group_async_fibers AsyncFibers
-//! Experimental stackful fiber bridge over AsyncEventLoop.
+//! Stackful fiber bridge over AsyncEventLoop.
 
 //! @addtogroup group_async_fibers
 //! @{

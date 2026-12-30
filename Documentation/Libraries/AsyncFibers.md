@@ -1,6 +1,6 @@
 @page library_async_fibers AsyncFibers
 
-@brief 🟥 Stackful fiber I/O bridge over Async
+@brief 🟨 Stackful fiber I/O bridge over Async
 
 [TOC]
 
@@ -54,13 +54,11 @@ buffer owned by the caller:
 
 @snippet Examples/AsyncFibersFileCopy/AsyncFibersFileCopy.cpp AsyncFibersFileCopyLoop
 
-The loop makes the partial-operation contract visible: `fileReadAt` sizes its result span to the bytes received, while
-`fileWriteAllAt` repeats writes at an explicit destination offset until that span is consumed. Explicit offsets keep
-multi-chunk behavior independent of platform file-cursor semantics. An empty non-EOF read is rejected as no progress. The
-destination is opened without truncation until descriptor identities prove that a symlink or hard link does not alias
-the source. It is then reopened once as the nonblocking write descriptor, which also performs the truncation. The
-executable demonstrates the required shutdown order: finish the task, destroy the bridge, close both descriptors, then
-close the event loop. Run it with
+`fileReadAt` sizes its result span to the bytes received. The example passes that span to `fileWriteAllAt` and
+checks the completed byte count before advancing the offset. It rejects an empty non-EOF read. The
+copier opens an existing destination for reading and writing or creates a new file exclusively. It checks the
+descriptor against the source before truncating that same descriptor. This rejects aliases through hard links
+or symbolic links. A later I/O error can leave a partial destination. Run it with
 `./SC.sh build run AsyncFibersFileCopy -- <source> <destination>`.
 
 Using the API in this consumer exposes one intentional boundary: opening and associating descriptors is still explicit
@@ -77,9 +75,11 @@ small explicit output records:
 - file-to-socket transfer reports bytes transferred and whether the backend used zero-copy;
 - process and signal waits report exit or delivery information.
 
-One-shot calls such as `send` and `fileWrite` may complete only part of the input. Use `sendAll` or `fileWriteAll` when
-the whole span is required. Likewise, `fileReadExact` repeats reads until the buffer is full or EOF is reached. Offset
-variants keep the position explicit rather than advancing the descriptor's shared position.
+Use `sendAll` to continue a short socket send. Both `fileWrite` and `fileWriteAll` submit the same
+`AsyncFileWrite` request for the entire span. A backend can report an incomplete write as an error.
+`fileReadExact` repeats reads and returns `UnexpectedEndOfFile` with the partial span if EOF arrives early.
+Use the `At` variants to specify the position explicitly. Buffered file I/O can still block the owner on
+backends that perform synchronous filesystem calls.
 
 The bridge currently covers timers, TCP and datagram sockets, files and readiness, file-to-socket transfer, process
 exit, and one-shot signal waits. It is not a stream protocol, buffered reader, DNS resolver, or general blocking-call
@@ -112,10 +112,11 @@ The source-backed worker-pool example shows the division of responsibilities:
 
 @snippet Examples/FibersDemo/FibersDemo.cpp AsyncFibersWorkerPoolSnippet
 
-Only the owner thread calls `runOwnerUntilComplete`; worker threads execute fibers. Command storage is a bounded queue,
-not scratch space sized only for one call. If simultaneous cross-thread starts and cancellation stops can fill it, the
-operation fails rather than allocating. Size it from the intended concurrency or impose producer backpressure. For a
-single-threaded scheduler, command storage can be omitted.
+Construct the bridge on the event-loop owner. Only that thread calls `runOwnerUntilComplete()` while workers
+execute fibers. Provide command storage whenever a task can run off the owner thread. A worker posting an I/O start gets
+`CommandStorageEmpty` for zero slots or `CommandQueueFull` when all slots are occupied. A worker stopping an active
+request waits cooperatively for space and retries when the owner pops a command. Size the queue for the expected
+concurrency. A scheduler driven entirely on the owner needs no command slots.
 
 All `run*`, `runOwner*`, and `cancelAll()` methods are event-loop-owner calls. Every I/O operation method, including a
 zero-length fast path, must be called by a currently running fiber of the bridge's scheduler. The bridge rejects an
@@ -129,10 +130,13 @@ underlying request when necessary and resumes the call with an error `Result`. S
 scheduler to cancel all active fibers. Their pending bridge operations are then stopped through the same cooperative
 path; callback-style requests sharing the event loop are not selected by this call.
 
-Cancellation does not relax lifetime rules. The owner loop still has to process the stop/completion path, the fiber must
-resume, and its task, stack, buffers, and request dependencies must remain alive until that happens. Treat
-`runUntilComplete`/`runOwnerUntilComplete`, task result collection, and `AsyncEventLoop::close` as an ordered shutdown
-sequence.
+Completion can win a race with cancellation. The call returns only after the owner has finished using the request
+and its callbacks. Cancellation cannot undo bytes already transferred.
+
+Stop submitting new work before shutdown. Request cancellation if needed, then keep driving `runUntilComplete()`
+or `runOwnerUntilComplete()` until the tasks and commands drain. Join any workers and check task results separately.
+A loop error alone does not establish that the bridge has drained. Keep all borrowed state alive through recovery.
+Destroy the bridge before releasing its storage and close the event loop after its users finish.
 
 `AsyncFiberIO` is a non-copyable, non-movable borrowed wrapper. The scheduler, event loop, command storage, operation
 buffers, and descriptors must outlive every operation that uses them. Destroying the wrapper with a pending operation
@@ -149,7 +153,7 @@ or must suspend through existing call layers. Each concurrent fiber then needs i
 [Await](@ref library_await) offers another sequential syntax over the same `AsyncEventLoop`. It uses C++20 `co_await`
 and allocator-backed coroutine frames; `AsyncFibers` uses stackful switching and caller-provided stacks. Await generally
 fits code designed around coroutines. AsyncFibers fits code that needs to suspend through ordinary non-coroutine helper
-functions, at the cost of coarser stack reservations and a draft runtime surface.
+functions, at the cost of coarser stack reservations and explicit stack lifetimes.
 
 [Fibers](@ref library_fibers) remains the scheduling and synchronization layer. It is useful without I/O, while
 `AsyncFibers` is specifically the adapter from its tasks to `Async`. Neither library turns arbitrary blocking system
@@ -157,13 +161,16 @@ calls into cooperative waits.
 
 # Status and practical limits
 
-🟥 Draft
+🟨 MVP
 
-The implementation has focused tests for same-thread and worker-pool waits, sockets, datagrams, files, `fileSend`,
-process exit, signals, cancellation races, and command-queue overflow on macOS, Linux, Windows, NetBSD, FreeBSD, and
-OpenBSD. The BSD implementations belong to the lower experimental platform tier. The API is still draft: DNS and stream
-conveniences are absent, backend coverage follows what `Async` supports on each platform, and the run-loop/cancellation
-surface may evolve as larger applications exercise it.
+The concrete `AsyncFiberIO` bridge covers owner-driven and worker-pool waits on macOS, Linux and Windows.
+Qualification used ARM64 on all three. The core includes timers, TCP accept/connect/send/receive, UDP,
+file reads and writes with explicit offsets, bounded command posting, cooperative cancellation and draining.
+Rebuild callers against matching headers when updating the bridge.
+
+Readiness, file-to-socket transfer, process and signal helpers follow the selected Async backend and remain
+outside this baseline. BSD ports and the thread-pinned Fil-C prototype remain experimental. DNS, stream
+buffering and a backend-neutral facade are outside the current API.
 
 For the exact operation list and result fields, see [SC::AsyncFiberIO](@ref SC::AsyncFiberIO) and the
 [AsyncFibers module](@ref group_async_fibers). `Examples/FibersDemo` is the smallest end-to-end example;
@@ -193,6 +200,6 @@ payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 208		| 775		| 983	|
-| Single File | 925		| 929		| 1854	|
-| Standalone  | 12140		| 25533		| 37673	|
+| Library     | 209		| 790		| 999	|
+| Single File | 926		| 946		| 1872	|
+| Standalone  | 12184		| 25781		| 37965	|
