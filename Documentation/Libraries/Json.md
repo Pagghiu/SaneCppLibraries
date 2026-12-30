@@ -52,6 +52,28 @@ You can reuse `stack` as soon as parsing finishes. Keep `source` and `tokens` al
 using `document`. Copying a document copies the view. Any raw text you take from it still points into
 the original input.
 
+## Read a profile over HTTP
+
+[HttpClientJson](https://github.com/Pagghiu/SaneCppLibraries/tree/main/Examples/HttpClientJson)
+uses [HttpClient](@ref library_http_client) to fetch the profile above. Try it offline from the repository root
+with Python 3 and the project build tool. On Windows use `SC.bat` in place of `./SC.sh`.
+
+```shell
+./SC.sh build configure HttpClientJson
+./SC.sh build compile HttpClientJson Debug
+python3 Examples/HttpClientJson/test.py Debug
+```
+
+The script serves fixed replies on a free loopback port and checks the program's output and exit status.
+The first request prints `Second score: 18, active: yes`. To query your own endpoint, run
+`./SC.sh build run HttpClientJson Debug -- http://127.0.0.1:8080/profile` with its URL.
+
+The example requires a complete HTTP 200 response. It passes exactly the received UTF-8 bytes to
+`JsonDocument::parse`, then calls `asInt64("scores[1]", score)` and `asBool("active", active)`.
+A 4096-byte body fits exactly. One extra byte fails the request, so the parser never sees a truncated
+profile. The example budgets 64 tokens and eight levels of nesting. It reports capacity failures
+separately from malformed JSON, missing fields and invalid values.
+
 ## Look up a field or visit every element
 
 Use a path when you know which field you want. Array indexes start at zero.

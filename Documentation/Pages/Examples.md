@@ -81,6 +81,8 @@ Use `SC.bat` instead of `./SC.sh` on Windows. Project generation, IDE setup, and
   health, query, and streaming echo endpoints.
 - [SaneHttpGet](https://github.com/Pagghiu/SaneCppLibraries/tree/main/Examples/SaneHttpGet) is the shortest blocking
   `HttpClient` example.
+- [HttpClientJson](https://github.com/Pagghiu/SaneCppLibraries/tree/main/Examples/HttpClientJson) reads a player
+  profile with `HttpClient` and checks two fields with `JsonDocument`. See [Json](@ref library_json) for an offline run.
 - [HttpClientPollSession](https://github.com/Pagghiu/SaneCppLibraries/tree/main/Examples/HttpClientPollSession) shows a
   poll-driven client session with caller-owned storage.
 - [HttpClientAsyncGet](https://github.com/Pagghiu/SaneCppLibraries/tree/main/Examples/HttpClientAsyncGet) connects
