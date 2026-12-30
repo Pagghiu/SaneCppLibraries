@@ -147,7 +147,7 @@ SC::ResultFileSystemIterator SC::FileSystemIterator::enumerateNextInternal(Entry
         }
         break;
     }
-#if SC_PLATFORM_APPLE && !defined(__FTLC__)
+#if SC_PLATFORM_APPLE
     entry.name = StringSpan({item->d_name, item->d_namlen}, true, StringEncoding::Utf8);
 #else
     entry.name = StringSpan({item->d_name, strlen(item->d_name)}, true, StringEncoding::Utf8);

@@ -23,7 +23,7 @@
 #endif
 #include <DbgHelp.h> // For stack trace symbol resolution
 #else
-#if !defined(__FTLC__) && (!SC_PLATFORM_LINUX || defined(__GLIBC__))
+#if SC_PLATFORM_APPLE || (!defined(__FTLC__) && (!SC_PLATFORM_LINUX || defined(__GLIBC__)))
 #define SC_ASSERT_HAS_EXECINFO 1
 #include <execinfo.h> // backtrace
 #endif
