@@ -165,7 +165,6 @@
     {
       "value": 26,
       "owner": "Json",
-      "status": "experimental",
       "declaration": "Libraries/Json/JsonCommon.h",
       "constant": "JsonResultCategory"
     }

@@ -1,6 +1,6 @@
 @page library_json Json
 
-@brief 🟥 Read, write and edit JSON in caller-owned buffers
+@brief 🟨 Read and write JSON in caller-owned buffers
 
 [TOC]
 
@@ -17,10 +17,20 @@ or a way to change the player's name while keeping every other field.
 | Write a reply | `JsonWriter` | An output buffer and a stack for open objects and arrays |
 | Change a name and keep the rest | `JsonTree` (experimental) | A separate copy in node and text buffers |
 
-The reader and writer are independent. Both are 🟥 **Draft**. Their public storage layouts may change.
-The optional tree lives in `Extra/Experimental/JsonTree`. All three use storage you supply and make no
-heap allocations. If you already have a reflected C++ type and want to map its fields automatically,
-start with [Serialization Text](@ref library_serialization_text).
+The core API is 🟨 **MVP** on macOS, Windows and Linux. It covers one-shot reads with `JsonDocument`,
+incremental validation with `JsonParser` and output with `JsonWriter`. The reader and writer work
+independently and use caller-owned storage. The optional editor in `Extra/Experimental/JsonTree`
+remains experimental. For automatic mapping to a reflected C++ type, start with
+[Serialization Text](@ref library_serialization_text).
+
+## Limits
+
+- Budget for the entire input, one token per value and a stack entry per level. Incremental parsing
+  still retains the complete prefix. Token offsets, lengths and indexes are 32-bit unsigned values.
+- Parsing validates number syntax. Conversion happens on demand. For example, `asInt64` rejects
+  `18.0` and `18e0` even though both represent 18. An integer outside the target range returns
+  `IntegerOverflow`. Keep the raw number when you need its exact spelling.
+- Storage layouts may change. Rebuild consumers when updating headers and implementation together.
 
 # Read a value
 
@@ -288,12 +298,15 @@ To include the optional JSONTestSuite corpus in `JsonTest`, run these commands f
 ```shell
 ./SC.sh package install json-test-suite
 ./SC.sh build compile SCTest Debug
-./SC.sh build run SCTest Debug -- --test "JsonTest"
+./SC.sh build run SCTest Debug -- --test JsonTest
+./SC.sh build run SCTest Debug -- --test JsonFuzzTest
 ```
 
-The suite requires acceptance of `y_` cases and rejection of `n_` cases. Implementation-defined `i_`
-cases are recorded separately. `JsonFuzzTest` also compares one-shot and incremental parsing on arbitrary
-bytes and mutations of valid inputs.
+The [corpus policy](https://github.com/Pagghiu/SaneCppLibraries/tree/main/Tests/Libraries/Json/JsonTestSuite)
+covers all 318 cases, including explicit expectations for implementation-defined inputs. The tests
+compare the token graph at every split of the 107 accepted inputs. `JsonFuzzTest` runs without the
+package and compares one-shot and incremental parsing on 1024 deterministic byte sequences and
+1024 mutations of valid inputs.
 
 # Dependencies
 
