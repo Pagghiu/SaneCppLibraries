@@ -863,7 +863,7 @@ static Result configureQuotedMessageProgram(Build::Definition& definition, const
 {
     SC_TRY(configureTinyConsoleProgram(definition, parameters));
     SC_TRY(definition.workspaces[0].projects[0].files.compile.addDefines(
-        {"SC_FIXTURE_MESSAGE=\"SCBuildTest tiny console program\""}));
+        {"SC_FIXTURE_MESSAGE=\"SCBuildTest quoted message\""}));
     return Result(true);
 }
 
@@ -2847,10 +2847,7 @@ struct SCBuildFixtureTest : public SC::TestCase
             String stdoutOutput = StringEncoding::Utf8;
             SC_TEST_EXPECT(runBuiltProgram(executablePath.view(), stdoutOutput));
 
-            String expectedOutput = StringEncoding::Utf8;
-            SC_TRUST_RESULT(fs.read("Tests/SCBuildTest/Fixture/TinyConsoleProgram/stdout.txt", expectedOutput));
-            SC_TRUST_RESULT(normalizeConsoleOutput(expectedOutput));
-            SC_TEST_EXPECT(stdoutOutput == expectedOutput.view());
+            SC_TEST_EXPECT(stdoutOutput == "SCBuildTest quoted message\n"_a8);
 
             Build::Action missingCustomRunner                = action;
             missingCustomRunner.action                       = Build::Action::Run;
