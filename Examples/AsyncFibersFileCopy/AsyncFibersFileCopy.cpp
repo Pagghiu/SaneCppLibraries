@@ -213,22 +213,24 @@ static Result runAsyncFibersFileCopy(int argc, const char* const* argv)
                                     FileCopyExampleError::SourceNotFile));
     SC_TRY(eventLoop.associateExternallyCreatedFileDescriptor(source));
 
-    // AppendRead creates a missing destination without truncating an existing alias of the source.
-    FileOpen       destinationInspectionOpen(FileOpen::AppendRead);
+    // Check and truncate the same descriptor. An exclusive create cannot replace a racing alias.
+    FileOpen destinationOpen(FileOpen::ReadWrite);
+    destinationOpen.blocking = false;
     FileDescriptor destination;
-    SC_TRY(destination.open(destinationPath.view(), destinationInspectionOpen));
+    if (not destination.open(destinationPath.view(), destinationOpen))
+    {
+        destinationOpen.mode      = FileOpen::Write;
+        destinationOpen.exclusive = true;
+        SC_TRY(destination.open(destinationPath.view(), destinationOpen));
+    }
     auto               closeDestination = MakeDeferred([&destination] { (void)destination.close(); });
     FileDescriptorStat destinationStat;
     SC_TRY(destination.stat(destinationStat));
     SC_TRY(AsyncFibersFileCopyCheck(destinationStat.entryType == FileDescriptorEntryType::File,
                                     FileCopyExampleError::DestinationNotFile));
     SC_TRY(AsyncFibersFileCopyCheck(not areSameFile(sourceStat, destinationStat), FileCopyExampleError::SameFile));
-    SC_TRY(destination.close());
-
-    FileOpen destinationOpen(FileOpen::Write);
-    destinationOpen.blocking = false;
-    SC_TRY(destination.open(destinationPath.view(), destinationOpen));
     SC_TRY(eventLoop.associateExternallyCreatedFileDescriptor(destination));
+    SC_TRY(destination.truncate(0));
 
     static constexpr size_t BufferSize             = 64 * 1024;
     char                    buffer[BufferSize]     = {};
@@ -247,9 +249,16 @@ static Result runAsyncFibersFileCopy(int argc, const char* const* argv)
     AsyncFibersFileCopyState* statePointer = &state;
     SC_TRY(scheduler.spawn(task, stack,
                            FiberTask::Procedure([statePointer](FiberScheduler&) { return statePointer->copy(); })));
-    SC_TRY(io.runUntilComplete());
+    const Result runResult = io.runUntilComplete();
+    if (not runResult)
+    {
+        SC_TRY(io.cancelAll());
+        SC_TRY(io.runUntilComplete());
+        return runResult;
+    }
     SC_TRY(task.result());
 
+    SC_TRY(destination.close());
     console.print("Copied {} bytes from {} to {}\n", state.copiedBytes, sourcePath.view(), destinationPath.view());
     return Result(true);
 }

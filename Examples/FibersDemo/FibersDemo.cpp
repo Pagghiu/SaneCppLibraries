@@ -40,7 +40,12 @@ static Result runCpuFibers(Console& console)
             }
             return Result(true);
         };
-        SC_TRY(group.spawn(pool, move(task)));
+        const Result spawnResult = group.spawn(pool, move(task));
+        if (not spawnResult)
+        {
+            SC_TRY(scheduler.shutdown());
+            return spawnResult;
+        }
     }
 
     SC_TRY(group.waitAll());
@@ -86,10 +91,24 @@ static Result runAsyncFibers(Console& console)
         state.completed++;
         return Result(true);
     };
-    SC_TRY(group.spawn(pool, proc));
-    SC_TRY(group.spawn(pool, proc));
+    for (size_t index = 0; index < NumTasks; ++index)
+    {
+        const Result spawnResult = group.spawn(pool, proc);
+        if (not spawnResult)
+        {
+            SC_TRY(io.cancelAll());
+            SC_TRY(io.runUntilComplete());
+            return spawnResult;
+        }
+    }
 
-    SC_TRY(io.runUntilComplete());
+    const Result runResult = io.runUntilComplete();
+    if (not runResult)
+    {
+        SC_TRY(io.cancelAll());
+        SC_TRY(io.runUntilComplete());
+        return runResult;
+    }
 
     size_t              numErrors = 0;
     FiberTaskGroupError errors[NumTasks];
@@ -140,9 +159,21 @@ static Result runWorkerPoolAsyncFibers(Console& console)
 
     SC_TRY(scheduler.spawn(task, stack, proc));
 
-    SC_TRY(workerPool.start(scheduler, workers, threads));
-    SC_TRY(io.runOwnerUntilComplete());
+    const Result startResult = workerPool.start(scheduler, workers, threads);
+    if (not startResult)
+    {
+        SC_TRY(io.cancelAll());
+        SC_TRY(io.runUntilComplete());
+        return startResult;
+    }
+    const Result runResult = io.runOwnerUntilComplete();
+    if (not runResult)
+    {
+        SC_TRY(io.cancelAll());
+        SC_TRY(io.runOwnerUntilComplete());
+    }
     SC_TRY(workerPool.join());
+    SC_TRY(runResult);
     SC_TRY(task.result());
 
     console.print("Worker-pool AsyncFibers sleeps completed: {}\n", state.completed);
