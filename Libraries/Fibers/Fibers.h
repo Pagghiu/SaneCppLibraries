@@ -20,7 +20,7 @@
 #include "FibersError.h"
 
 //! @defgroup group_fibers Fibers
-//! Experimental cooperative runtime for stackful fibers and stackless jobs.
+//! Cooperative stackful task runtime with an experimental stackless job scheduler.
 
 //! @addtogroup group_fibers
 //! @{
