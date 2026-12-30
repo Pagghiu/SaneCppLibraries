@@ -1,71 +1,445 @@
 @page library_fibers Fibers
 
-@brief 🟨 Stackful cooperative task runtime
+@brief 🟨 Run tasks that can pause inside ordinary C++ functions and resume where they left off
+
+Imagine walking a large directory tree while a second task updates a progress display. Halfway through a recursive
+call, the walker gives the display a turn. When the walker resumes, its local variables, loop position and chain
+of function calls are still there. You can write the traversal as an ordinary recursive function.
+
+That saved call stack is what makes a fiber **stackful**. Each task gets its own stack. You choose how many tasks
+can be active and how much stack space each gets. One thread can take turns running them. A pool of threads can
+also run them in parallel.
+
+[Download SaneCppFibers.h](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppFibers.h)
+or try the example below. The native stackful runtime is MVP on macOS, Linux and Windows.
 
 [TOC]
 
-[SaneCppFibers.h](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppFibers.h) provides a
-stackful task runtime. Code can suspend from an ordinary nested call stack without blocking the OS thread that runs it.
-Tasks, stacks, workers, and bounded queues remain explicit program-owned resources.
+# Pause a function and resume it
 
-For CPU work that never suspends, the library also includes an early `FiberJob` prototype. Jobs are stackless,
-run-to-completion records with a separately bounded scheduler, so they do not pay for fiber stacks or weaken the
-stackful scheduling contract.
+Suppose you want to show progress while scanning a large block of text. Here the input is just two lines
+and we give the caller a turn at each newline. Save this example next to `SaneCppFibers.h` and watch
+`lines` in a debugger. The `SC_TRY` macro returns early if a call fails.
 
-The MVP covers native stackful tasks on macOS, Linux and Windows. Start with fixed stacks and one scheduler.
-Add worker threads only when every suspended call can safely resume on another thread.
+```cpp
+#define SANE_CPP_IMPLEMENTATION
+#include "SaneCppFibers.h"
 
-# Dependencies
-- Dependencies: *(none)*
-- All dependencies: *(none)*
+using namespace SC;
 
-![Dependency Graph](Fibers.svg)
+Result scan(FiberScheduler& scheduler, const char* text, int& lines)
+{
+    for (const char* cursor = text; *cursor; ++cursor)
+    {
+        if (*cursor == '\n')
+        {
+            ++lines;
+            SC_TRY(scheduler.yield());
+        }
+    }
+    return Result(true);
+}
 
+Result example()
+{
+    int  lines = 0;
+    char storage[64 * 1024] = {};
 
-# Where Fibers Fits
+    FiberStack     stack(storage);
+    FiberTask      task;
+    FiberScheduler scheduler;
 
-`Fibers` is a CPU/tasking runtime for code that wants synchronous-looking control flow without blocking an OS thread.
-A fiber owns a stack, can call normal C++ functions, and can cooperatively suspend with `FiberScheduler::yield()` or by
-waiting on fiber primitives. Later it can resume on the same worker or on another worker.
+    auto work = [&lines](FiberScheduler& current) { return scan(current, "red\nblue\n", lines); };
+    SC_TRY(scheduler.spawn(task, stack, work));
+    SC_TRY(scheduler.runOnce()); // First newline. The caller can display lines == 1.
+    SC_TRY(scheduler.run());     // Finish the scan. Now lines == 2.
+    return task.result();
+}
 
-It is aimed at bounded micro-tasking workloads: many short jobs over time, reusable task and stack slots, optional work
-stealing between worker threads, and memory budgets selected in advance by the caller. It is not an I/O library,
-preemptive thread scheduler, or transparent replacement for `std::thread`.
+int main()
+{
+    return example() ? 0 : 1;
+}
+```
 
-Use `Fibers` when you want:
+After the first yield, `scan` is still partway through its loop. When the scheduler resumes the task, execution
+continues just after `yield()` and the loop advances `cursor` to the letter `b`. The caller never has to store a
+restart position. For a real file, you might yield every few thousand lines to spend less time switching tasks.
 
-- stackful tasks that can suspend from ordinary call stacks;
-- caller-owned task, stack, worker, and queue storage;
-- cooperative synchronization primitives such as events, semaphores, mutexes, counters, and task groups;
-- a runtime that can run on one thread or on a caller-provided worker pool when parallelism is useful;
-- no dependency on [Async](@ref library_async), [Await](@ref library_await), or [Threading](@ref library_threading).
+`spawn` makes the task ready. `runOnce` gives a ready task one turn. `yield` puts the current task back on
+the ready queue, so another task can run. `run` keeps taking turns until the work finishes or the scheduler
+reports an error. Check `task.result()` for the outcome of the function itself.
 
-# The Scheduling Model
+**The task chooses when to give up the thread.** A long calculation needs explicit breaks. A blocking system call
+still blocks the thread. For a socket or timer wait that lets another fiber run, see
+[AsyncFibers](@ref library_async_fibers).
 
-`FiberScheduler` owns the logical scheduling state, but not the storage of the things it schedules. A task is made from:
+# Try three tasks on one thread
 
-- a caller-owned `FiberTask`;
-- a caller-owned `FiberStack`, or a slot acquired through `FiberTaskPool`;
-- a `FiberTask::Procedure` returning plain `Result`;
-- optional cancellation, counter, and user-data inputs through `FiberTaskSpawnOptions`.
+From the repository root, build and run the demo. On Windows use `SC.bat` in place of `./SC.sh`.
 
-The scheduler runs a ready task until it completes, explicitly yields, or waits on a fiber primitive. This is cooperative:
-a task that neither returns nor suspends monopolizes its worker. When a task becomes runnable again, intrusive links in
-`FiberTask` put it back on a ready queue without allocating.
+```sh
+./SC.sh build configure
+./SC.sh build compile FibersDemo Debug
+./SC.sh build run FibersDemo Debug
+```
 
-`runOnce()` and the other scheduler-driving calls are useful for a single-threaded owner. `FiberWorkerPool` instead owns
-OS threads while it is running and lets workers steal ready tasks. Parallel workers do not change the cooperative rule
-inside each task, and they mean resumed code must be safe to run on a different OS thread.
-
-# A Representative CPU Workload
-
-`FiberTaskPool` is the ergonomic way to run many bounded tasks without manually pairing each task with a stack. The
-pool does not grow: if all slots are active, producers can wait for capacity and try again.
+Look for `CPU fibers completed: partials=[10, 20, 30], total=60`. Three tasks each add the numbers 0 through 4
+with a different multiplier. Each yields after every addition. Try removing the yield. The sums stay the same,
+but each task now finishes its loop in a single turn.
 
 @snippet Examples/FibersDemo/FibersDemo.cpp FibersCpuTasksSnippet
 
-This is still ordinary C++ control flow. The call to `yield()` cooperatively gives another ready fiber a chance to run,
-but no OS thread is blocked waiting for preemption.
+The demo uses a **pool** to supply three task records and three 64 KiB stacks. A **group** tracks which tasks
+belong to this calculation. Here `group.waitAll()` drives the scheduler from the calling thread and reports a task
+failure if one occurred. The partial sums live in the caller, so they are still available after the tasks finish.
+
+# How many tasks fit?
+
+The demo budgets 192 KiB for stack storage, plus the task records and scheduler. With that same budget you can
+process thousands of items in batches of three. For each batch, spawn the tasks, wait for the group, inspect
+the results and call `group.reset()` before submitting the next batch.
+
+A group retains completed task records so `countErrors()` and `collectErrors()` can identify the tasks that
+failed. `reset()` releases the records and fails if work is still pending. If all three records belong to the
+current group, waiting for a fourth slot before resetting the group can leave the producer waiting forever.
+
+| What happened | What to do |
+|---|---|
+| A fixed pool returned `SlotUnavailable` | Finish a batch or have a producing fiber call `waitForSpawnCapacity()` and retry. A wake reserves no slot. |
+| A later spawn failed after earlier ones succeeded | Drain the accepted work before leaving its storage scope. The demo uses `scheduler.shutdown()`. |
+| The scheduler returned `NoProgress` | Check which event, counter or external operation must wake the waiting tasks. |
+| A task returned an error | Inspect `task.result()` or collect group errors before reusing the records. |
+
+An external producer must drive the scheduler or coordinate with workers. Use one producer for a fixed pool,
+or serialize access to its slot selection. Workers can still run the selected tasks concurrently.
+
+# Wait for another task
+
+A yield asks for another turn as soon as the scheduler is ready. A wait takes a task out of circulation until
+something happens. Pick the primitive that describes what the task needs.
+
+| The task needs to… | Use |
+|---|---|
+| Finish a set of child tasks and inspect their results | `FiberTaskGroup` |
+| Wait for a count to reach zero | `FiberCounter` |
+| Wake everyone waiting for the same condition | `FiberEvent` |
+| Wake one waiter or retain a single signal | `FiberAutoResetEvent` |
+| Limit concurrent users of a resource | `FiberSemaphore` |
+| Give one fiber exclusive access | `FiberMutex` |
+
+Event, semaphore and mutex waits belong inside a fiber on the supplied scheduler. A counter wait can also drive
+ready tasks from the calling thread. Another thread can signal an event or semaphore through the same scheduler.
+
+This example lets up to four tasks call `doWork()` at once. Release the permit even when the work fails.
+
+```cpp
+FiberSemaphore limit(4);
+
+SC_TRY(group.spawn(pool, FiberTask::Procedure(
+                             [&limit](FiberScheduler& scheduler)
+                             {
+                                 SC_TRY(limit.wait(scheduler));
+                                 Result result = doWork();
+                                 SC_TRY(limit.signal(scheduler));
+                                 return result;
+                             })));
+```
+
+## Cancel work and drain the scheduler
+
+Cancellation is cooperative. `FiberCancellationTokenSource` can request cancellation for a group of spawned tasks, and
+the scheduler wakes interruptible waits so tasks can return an error `Result`.
+
+```cpp
+FiberCancellationTokenSource cancelSource;
+FiberTaskSpawnOptions        options;
+options.cancellationToken = cancelSource.token();
+
+SC_TRY(pool.spawn(scheduler, makeCancellableJob(), options));
+SC_TRY(scheduler.requestCancel(cancelSource));
+```
+
+Keep driving the scheduler after requesting cancellation. A task in a long calculation must check its token or
+reach a cancellation-aware yield or wait. `scheduler.shutdown()` requests cancellation for all active tasks and
+drives them to completion. You can submit new work afterward.
+
+# Run tasks in parallel
+
+Use a `FiberWorkerPool` when you have independent work that can run on multiple cores. The pool starts OS threads
+that share a scheduler. An idle worker can take a ready task from another worker. A task can therefore resume on
+a different thread after any yield or wait. Keep thread-affine work on a scheduler driven by a single thread.
+
+The example below shows the lifetime of one task. Submit more tasks before `start()` to use the other workers.
+
+```cpp
+static constexpr size_t NumWorkers = 4;
+
+FiberScheduler    scheduler;
+FiberWorker       workers[NumWorkers];
+FiberWorkerThread threads[NumWorkers];
+FiberWorkerPool   workerPool;
+
+char       storage[64 * 1024] = {};
+FiberStack stack(storage);
+FiberTask  task;
+SC_TRY(scheduler.spawn(task, stack, FiberTask::Procedure([](FiberScheduler& current) { return current.yield(); })));
+const Result started = workerPool.start(scheduler, workers, threads);
+if (not started)
+{
+    SC_TRY(scheduler.shutdown());
+    return started;
+}
+SC_TRY(workerPool.join());
+SC_TRY(task.result());
+```
+
+Submit the initial work before starting the pool. Workers may exit once the scheduler has no active tasks or
+pending publications. If an external producer needs to submit more tasks, keep a task active until submissions
+finish or join and restart for the next wave. Check task results separately from the result of `join()`.
+
+Stop external submissions before calling `requestStop()`. Workers wake and request cooperative cancellation.
+`shutdown()` combines that request with `join()`. Uninterruptible waits still need their normal wake, so keep
+any required I/O owner running until the tasks drain. If `start()` fails, the pool rolls back its own resources.
+The caller still owns any work submitted to the scheduler.
+
+## What must stay alive?
+
+`FiberTask` execution is not pinned to the OS thread that first started the task. A task may yield, become ready again,
+and later resume on a different worker thread, for example after work stealing or when another thread drives the same
+`FiberScheduler`.
+
+Do not use C++ `thread_local` variables or platform TLS to store logical fiber task state. Those values belong to the
+current OS thread, not to the fiber, so a resumed task may observe a different value than it wrote before suspension.
+Use explicit task state instead, such as captured state in the task procedure, caller-owned objects, or
+`FiberTask::userData()`.
+
+During `Completing`, the procedure has returned and `isCompleted()` can already be true, but the worker still
+uses the stack. For a directly owned task, wait for `FiberTaskStatus::Completed` before reuse. For pooled tasks,
+use the pool's capacity and group reset rules. A pointer to a recycled slot no longer identifies the earlier task.
+
+The task object, its stack, procedure captures, `userData`, synchronization primitives, and any state reached through
+them must remain alive and at stable addresses until the task completes. A `FiberTaskGroup` helps join related work but
+does not make borrowed state owning. Destroying a scheduler or storage class while work is active is a programming
+error diagnosed by the library.
+
+Cancellation tokens borrow their `FiberCancellationTokenSource`; the source must outlive every token and every task
+spawned with one. Treat `FiberCancellationTokenSource::reset()` as a between-wave lifecycle operation after all prior
+token users have completed, not as a way to revoke cancellation from active work.
+
+# Which library should I use?
+
+| If you need… | Start with |
+|---|---|
+| Nested calls that can yield or wait for other tasks | `Fibers` |
+| The same style of code with socket, file or timer waits | [AsyncFibers](@ref library_async_fibers) |
+| An event loop with explicit completion callbacks | [Async](@ref library_async) |
+| C++20 coroutines with `co_await` | [Await](@ref library_await) |
+| A dedicated OS thread for blocking calls or thread-affine code | [Threading](@ref library_threading) |
+
+# Status
+
+🟨 MVP
+
+The native stackful core targets macOS, Linux and Windows. Qualification used ARM64 on all three.
+Rebuild callers with matching headers when updating. Caller-sized records have no stable binary layout.
+
+| Area | MVP scope |
+|---|---|
+| Storage | Caller-provided or virtual stacks, bounded task and stack classes, fixed and class-backed pools |
+| Scheduling | Single-thread execution, worker pools, migration, work stealing and optional worker queues |
+| Coordination | Yield, counter waits, task groups, events, semaphores, mutexes and cooperative cancellation |
+| Diagnostics | No-progress detection, scheduler and storage counters, allocation-free tracing hooks |
+
+## Outside the MVP
+
+- The stackless `FiberJob` scheduler, pools, groups and workers remain prototypes.
+- Incremental stack commitment is opt-in. It requires fault handling and separate lifecycle tests.
+- The Fil-C/glibc prototype uses runtime-owned stacks with a thread-pinned scheduler. It excludes migration,
+  worker pools and caller-owned stacks.
+- NetBSD, FreeBSD and OpenBSD remain experimental.
+
+# How much stack space do I need?
+
+For small fixed workloads, `FiberTaskPool(Span<FiberTask>, Span<char>, stackSize)` partitions one buffer into stack
+slots. Budget the full stack size for each slot. A stack overflow is unrecoverable, so include space for nested
+calls, local buffers and the deepest error path.
+
+For larger systems, the API also has reusable allocator-backed task records and virtual-memory-backed stack slots:
+
+```cpp
+FiberAllocator allocator;
+FiberAllocatorVirtualOptions allocatorOptions;
+allocatorOptions.reserveBytes       = 8 * 1024 * 1024;
+allocatorOptions.initialCommitBytes = 64 * 1024;
+SC_TRY(allocator.createVirtual(allocatorOptions));
+
+FiberTaskClass taskClass;
+FiberTaskClassOptions taskOptions;
+taskOptions.maxTasks = 1024;
+SC_TRY(taskClass.create(allocator, taskOptions));
+
+FiberStackClass stackClass;
+FiberStackClassOptions stackOptions;
+stackOptions.stackSizeInBytes = FiberStackSize::ThirtyTwoKiB;
+stackOptions.maxStacks        = 1024;
+stackOptions.guardPage        = true;
+SC_TRY(stackClass.reserve(stackOptions));
+
+FiberTaskPool pool;
+SC_TRY(pool.create(taskClass, stackClass));
+```
+
+`FiberStackClass` reserves fixed-size virtual slots, optionally with guard pages, and reports committed and high-water
+usage. `FiberTaskClass` bounds reusable task records. Both must outlive every slot acquired from them, and close-time
+validation rejects live allocations or task/stack slots. A class-backed `FiberTaskPool::spawn()` owns both a task and
+a stack or neither: failed stack acquisition or scheduler publication returns every acquired slot, clears a provided
+`outTask`, and leaves the pool reusable.
+
+## Measure stack use
+
+`FiberStackSize` names common requested sizes for virtual stacks: `FourKiB`, `EightKiB`, `ThirtyTwoKiB`, and
+`SixtyFourKiB`. These are inputs to `FiberVirtualStackOptions` and `FiberStackClassOptions`, not runtime-selected
+profiles. The OS rounds requested stack and guard sizes to its page size, so `FiberStackClassDiagnostics` is the source
+of truth for actual reservation and committed bytes.
+
+Use 4 KiB or 8 KiB only for shallow, measured procedures. 32 KiB is a reasonable starting point for dense cooperative
+workloads, while 64 KiB remains the conservative default. Stack requirements include ordinary nested calls, C++
+temporaries, and any library work below a suspension point. Measure high-water use with `fillHighWaterMarks()` before
+reducing a production stack class, and retain enough margin for platform and build-mode variation.
+
+## Allocation policy
+
+`Fibers` follows the Sane C++ allocation rules:
+
+- no hidden dynamic allocation in normal scheduling paths;
+- tasks, stacks, workers, and thread handles are caller-owned;
+- queue/deque storage is explicit through `FiberAllocator` when enabled;
+- `FiberAllocator::createMalloc()` exists only as an explicit opt-in mode;
+- virtual stack storage uses explicit reservation and capacity limits;
+- close-time validation catches live allocations or live task/stack slots.
+
+This means the runtime applies backpressure instead of silently growing. Producers provide enough capacity, wait for
+capacity, or handle setup/allocation failure. `FiberAllocator::createMalloc()` is an explicit interoperability escape
+hatch; choosing it gives up the fixed-memory property even though allocation remains visible in configuration and
+statistics.
+
+# Tune worker queues
+
+For higher-throughput scheduling, explicit deque storage can be provided through `FiberAllocator`. The fixed allocator
+uses a caller buffer; the virtual allocator reserves a caller-selected address-space budget and commits pages on demand.
+
+```cpp
+char           allocatorStorage[64 * 1024] = {};
+FiberAllocator allocator;
+SC_TRY(allocator.createFixed(allocatorStorage));
+
+FiberWorkerPoolOptions options;
+options.dequeAllocator         = &allocator;
+options.dequeCapacityPerWorker = 256;
+options.injectionAllocator     = &allocator;
+options.injectionCapacity      = 256;
+
+SC_TRY(workerPool.start(scheduler, workers, threads, options));
+SC_TRY(workerPool.join());
+SC_TRY(allocator.close());
+```
+
+The injection queue accepts work from external producers. If it fills, a new `spawn()` can return
+`QueueUnavailable`. An active task that needs to wake can still use links in its own task record. Workers
+check this overflow path first. Budget `injectionCapacity * FiberInjectionSlotStorageSize` bytes in addition
+to worker queues and alignment.
+
+If you submit work in batches, `waitForAvailableTasks(scheduler, minimumAvailable)` lets a producing fiber wait
+for several reusable task and stack pairs. Choose a minimum between one and the pool's capacity. Waiters
+are served in arrival order, so a large request at the front can delay smaller ones. Cancellation removes
+a waiting fiber from the queue.
+
+Before increasing a queue's capacity, check `FiberSchedulerDiagnostics`. Peak occupancy and the number of
+overflow events remain available after `join()`. Workers can move several tasks into a local queue at once.
+`injectionClaimBatchPeak` records the largest such transfer. To see how often a wake required an OS signal,
+compare `wakeNotifications` with `wakeSignals` in `FiberWorkerPool::wakeDiagnostics()`. Several notifications
+can share one signal, and broadcasts only count toward notifications.
+
+# Incremental stack growth (Draft)
+
+Incremental execution is an opt-in Draft capability with growth, migration, teardown, and isolated fault
+coverage on the supported CPU/OS paths. Full commitment remains the simpler portable choice for configurations that
+cannot give Fibers ownership of process fault handling.
+
+Full commitment remains the `FiberStackClass` default. Opt-in `FiberStackCommitMode::Incremental` classes take explicit
+non-zero `initialCommitSizeInBytes` and `growthCommitSizeInBytes`; both are page-rounded, bounded by the usable stack,
+and exposed through `FiberStackClassDiagnostics`. Windows rounds the effective growth interval to at least two pages,
+leaving one writable page below the native guard for exception dispatch. Acquisition commits only the initial high end
+of the downward-growing stack, release decommits its actual committed interval, and committed-byte diagnostics include
+metadata plus active slot commitment rather than virtual reservation.
+
+The scheduler publishes the active incremental slot in thread-local execution state immediately before entering it and
+clears that state immediately after returning to the worker root. A valid fault commits one bounded growth increment;
+yielding and migration republish the same slot on the resuming OS thread. Completion and cancellation release the
+slot's actual committed interval before it becomes reusable. On Windows, the first dispatch may commit one growth
+increment while preparing the native guard page, so diagnostics rather than the requested initial size remain the
+source of truth for physical commitment. Exhausting the reservation is always fatal; Windows can report either native
+stack overflow when no further guard can be created or native access violation when the final stack probe crosses the
+reservation boundary.
+
+High-water diagnostics remain exact for fully committed classes. For an incremental stack they scan the initial
+interval until growth occurs, then conservatively report its committed boundary; diagnostics never read a live guard
+or uncommitted page and may therefore overestimate actual use within the committed interval.
+
+The POSIX growth handler relies on the validated macOS and Linux signal-context behavior of page protection changes
+and lock-free native accounting. Incremental execution is therefore supported only on the CPU/OS paths explicitly
+qualified by the library rather than being implied by generic POSIX availability.
+
+The POSIX action permits same-signal re-entry so a fault raised inside growth handling reaches the re-entrancy guard
+and is forwarded to the previously installed handler. Windows uses native guard-page growth and leaves nested native
+faults under OS exception dispatch.
+
+One `FiberStackGrowthRuntime` owns the process-wide fault-handler integration. Every OS thread that may execute an
+incremental stack will register one thread-affine `FiberStackGrowthThread`. On POSIX, registration requires at least
+`FiberStackGrowthSignalStackSize` bytes of caller-owned alternate signal-stack storage; Windows accepts an empty span.
+The thread registration and its storage must remain alive until `close()` runs on that same OS thread.
+
+```cpp
+FiberStackGrowthRuntime growthRuntime;
+FiberStackGrowthThread  growthThread;
+
+SC_TRY(growthRuntime.create());
+
+#if SC_PLATFORM_WINDOWS
+SC_TRY(growthThread.create(growthRuntime, {}));
+#else
+char signalStack[FiberStackGrowthSignalStackSize] = {};
+SC_TRY(growthThread.create(growthRuntime, signalStack));
+#endif
+
+// Class-backed incremental tasks may execute while this registration is alive.
+
+SC_TRY(growthThread.close());
+SC_TRY(growthRuntime.close());
+```
+
+The runtime rejects shutdown while threads remain registered, competing process owners, foreign-thread registration
+teardown, and replacement of a registered POSIX alternate signal stack. Creation is unavailable under AddressSanitizer
+or an attached debugger because those tools also own fault handling. Full stack commitment remains the compatible
+default, including under those tools. Dispatching an incremental class without a matching thread registration finishes
+that task with an error before entering its stack.
+
+Close every incremental growth runtime before attaching a debugger to the process. Attaching after incremental
+execution starts is outside the supported tooling contract.
+
+Incremental commitment is available on ARM64 and x86_64 NetBSD, FreeBSD, and OpenBSD. NetBSD reserves inaccessible
+pages with future read/write protection so stack commits work under PaX MPROTECT. OpenBSD uses registered stack mappings
+and validates the interrupted stack pointer against those mappings. All three BSD ports belong to the lower experimental
+platform tier described in [Platforms](@ref page_platforms).
+
+`FiberWorkerPool` can register and close all of its worker threads through `FiberWorkerPoolOptions`. Set
+`stackGrowthRuntime` to the open process owner. On POSIX, also provide one flat
+`stackGrowthSignalStackStorage` span containing at least `workerCount * FiberStackGrowthSignalStackSize` bytes; the
+pool partitions it into stable per-worker spans without allocating. Startup rejects the complete configuration before
+launching a worker if the budget is insufficient, and partial OS-thread startup rollback closes every registration
+that was already created. `join()` leaves the runtime with zero registered threads, so the same worker/thread/storage
+objects can start another wave immediately or the runtime can close.
 
 # Stackless Jobs (Prototype)
 
@@ -190,349 +564,12 @@ stable record to its row in caller-owned sidecar storage. This preserves compact
 but is less direct than per-record payload fields; keep that tradeoff in mind when choosing between one shared batch
 procedure and individually captured job procedures.
 
-# Capacity Is Part of Control Flow
+# Dependencies
+- Dependencies: *(none)*
+- All dependencies: *(none)*
 
-A fixed pool returns `SlotUnavailable` when every task record is active or retained. A producing fiber can call
-`waitForSpawnCapacity()` and retry. The wake grants no reservation. An external producer must drive the scheduler
-or coordinate with workers. Size each task group wave to fit the pool. Waiting for a record held by the same
-group until `reset()` can prevent the wave from finishing.
+![Dependency Graph](Fibers.svg)
 
-# Adding Worker Threads
-
-`FiberWorkerPool` runs one `FiberScheduler` on caller-provided OS thread storage. Workers can steal ready fibers from
-each other, and optional allocator-backed worker deques avoid placing worker queue storage on the heap.
-
-```cpp
-static constexpr size_t NumWorkers = 4;
-
-FiberScheduler    scheduler;
-FiberWorker       workers[NumWorkers];
-FiberWorkerThread threads[NumWorkers];
-FiberWorkerPool   workerPool;
-
-char       storage[64 * 1024] = {};
-FiberStack stack(storage);
-FiberTask  task;
-SC_TRY(scheduler.spawn(task, stack, FiberTask::Procedure([](FiberScheduler& current) { return current.yield(); })));
-const Result started = workerPool.start(scheduler, workers, threads);
-if (not started)
-{
-    SC_TRY(scheduler.shutdown());
-    return started;
-}
-SC_TRY(workerPool.join());
-SC_TRY(task.result());
-```
-
-Submit the initial work before starting the pool. Workers may exit once the scheduler has no active tasks or
-pending publications. If an external producer needs to submit more tasks, keep a task active until submissions
-finish or join and restart for the next wave. Check task results separately from the result of `join()`.
-
-For higher-throughput scheduling, explicit deque storage can be provided through `FiberAllocator`. The fixed allocator
-uses a caller buffer; the virtual allocator reserves a caller-selected address-space budget and commits pages on demand.
-
-```cpp
-char           allocatorStorage[64 * 1024] = {};
-FiberAllocator allocator;
-SC_TRY(allocator.createFixed(allocatorStorage));
-
-FiberWorkerPoolOptions options;
-options.dequeAllocator         = &allocator;
-options.dequeCapacityPerWorker = 256;
-options.injectionAllocator     = &allocator;
-options.injectionCapacity      = 256;
-
-SC_TRY(workerPool.start(scheduler, workers, threads, options));
-SC_TRY(workerPool.join());
-SC_TRY(allocator.close());
-```
-
-Stop external submissions before calling `requestStop()`. Workers wake and request cooperative cancellation.
-`shutdown()` combines that request with `join()`. Uninterruptible waits still need their normal wake, so keep
-any required I/O owner running until the tasks drain. If `start()` fails, the pool rolls back its own resources.
-The caller still owns any work submitted to the scheduler.
-
-The optional injection queue is the bounded entry point for tasks submitted from external threads and for cross-worker
-wakeups. A new `spawn()` reports an error if that queue is full. A fiber that is already active never fails merely
-because the queue is full: its wakeup uses the scheduler's intrusive spill path, and workers prioritize that spill so
-existing work continues to make progress. `FiberSchedulerDiagnostics` exposes the configured capacity, current and
-peak occupancy, in-progress publications, spill count, and injection-control contention separately from scheduler
-coordination; peak and spill values remain available after `join()`. Ordinary counter-free external spawns publish
-through a slot-sequenced bounded queue, so producers and workers do not serialize on queue indices. Before publication,
-each ordinary task receives a stable worker-registry home distributed by its injection position. Claiming or migrating
-the task does not transfer that control-plane ownership. Injection control remains for coordinated fallback submissions
-that use the global pre-claim registry. Fixed allocator budgets should include
-`injectionCapacity * FiberInjectionSlotStorageSize` bytes in addition to worker deque storage and allocator alignment.
-
-`FiberTaskPool::waitForAvailableTask()` provides one-slot backpressure. Producers that refill in batches can instead
-call `waitForAvailableTasks(scheduler, minimumAvailable)` to suspend until that many task/stack pairs are reusable,
-reducing wake/resuspend churn without allocating. The minimum must be between one and the pool capacity. Multiple
-waiters remain FIFO, so a larger threshold at the head preserves arrival order rather than allowing a later smaller
-request to bypass it. Cancellation removes a waiting fiber through the same cooperative waiter path.
-
-Configured pools with peer workers transfer a bounded injection backlog into local stealable deques in larger batches
-than the latency-sensitive spill path. Workers claim these slot-sequenced batches without taking the scheduler-global
-ready lock. Ordinary externally submitted tasks already have stable cancellation-registry ownership, so claiming them
-does not take injection control. A worker reserves the published contiguous prefix of each bounded batch with one head
-transition and updates ready accounting once for the batch; claimed capacity is released to producers only after that
-accounting is visible. The intrusive spill and coordinated fallback paths retain scheduler coordination.
-`injectionClaimBatchPeak` exposes the observed transfer size for tuning and regression analysis.
-
-# Choosing Task and Stack Storage
-
-For small fixed workloads, `FiberTaskPool(Span<FiberTask>, Span<char>, stackSize)` partitions one buffer into stack
-slots. Every slot reserves its entire stack in physical memory, which is simple but can become expensive at high
-capacities. Stack size is a hard correctness limit, not just a performance knob; overflowing it is not recoverable.
-
-For larger systems, the API also has reusable allocator-backed task records and virtual-memory-backed stack slots:
-
-```cpp
-FiberAllocator allocator;
-FiberAllocatorVirtualOptions allocatorOptions;
-allocatorOptions.reserveBytes       = 8 * 1024 * 1024;
-allocatorOptions.initialCommitBytes = 64 * 1024;
-SC_TRY(allocator.createVirtual(allocatorOptions));
-
-FiberTaskClass taskClass;
-FiberTaskClassOptions taskOptions;
-taskOptions.maxTasks = 1024;
-SC_TRY(taskClass.create(allocator, taskOptions));
-
-FiberStackClass stackClass;
-FiberStackClassOptions stackOptions;
-stackOptions.stackSizeInBytes = FiberStackSize::ThirtyTwoKiB;
-stackOptions.maxStacks        = 1024;
-stackOptions.guardPage        = true;
-SC_TRY(stackClass.reserve(stackOptions));
-
-FiberTaskPool pool;
-SC_TRY(pool.create(taskClass, stackClass));
-```
-
-`FiberStackClass` reserves fixed-size virtual slots, optionally with guard pages, and reports committed and high-water
-usage. `FiberTaskClass` bounds reusable task records. Both must outlive every slot acquired from them, and close-time
-validation rejects live allocations or task/stack slots. A class-backed `FiberTaskPool::spawn()` owns both a task and
-a stack or neither: failed stack acquisition or scheduler publication returns every acquired slot, clears a provided
-`outTask`, and leaves the pool reusable.
-
-# Stack Class Sizing
-
-`FiberStackSize` names common requested sizes for virtual stacks: `FourKiB`, `EightKiB`, `ThirtyTwoKiB`, and
-`SixtyFourKiB`. These are inputs to `FiberVirtualStackOptions` and `FiberStackClassOptions`, not runtime-selected
-profiles. The OS rounds requested stack and guard sizes to its page size, so `FiberStackClassDiagnostics` is the source
-of truth for actual reservation and committed bytes.
-
-Use 4 KiB or 8 KiB only for shallow, measured procedures. 32 KiB is a reasonable starting point for dense cooperative
-workloads, while 64 KiB remains the conservative default. Stack requirements include ordinary nested calls, C++
-temporaries, and any library work below a suspension point. Measure high-water use with `fillHighWaterMarks()` before
-reducing a production stack class, and retain enough margin for platform and build-mode variation.
-
-# Incremental Stack Lifecycle
-
-Incremental execution is an opt-in Draft capability with growth, migration, teardown, and isolated fault
-coverage on the supported CPU/OS paths. Full commitment remains the simpler portable choice for configurations that
-cannot give Fibers ownership of process fault handling.
-
-Full commitment remains the `FiberStackClass` default. Opt-in `FiberStackCommitMode::Incremental` classes take explicit
-non-zero `initialCommitSizeInBytes` and `growthCommitSizeInBytes`; both are page-rounded, bounded by the usable stack,
-and exposed through `FiberStackClassDiagnostics`. Windows rounds the effective growth interval to at least two pages,
-leaving one writable page below the native guard for exception dispatch. Acquisition commits only the initial high end
-of the downward-growing stack, release decommits its actual committed interval, and committed-byte diagnostics include
-metadata plus active slot commitment rather than virtual reservation.
-
-The scheduler publishes the active incremental slot in thread-local execution state immediately before entering it and
-clears that state immediately after returning to the worker root. A valid fault commits one bounded growth increment;
-yielding and migration republish the same slot on the resuming OS thread. Completion and cancellation release the
-slot's actual committed interval before it becomes reusable. On Windows, the first dispatch may commit one growth
-increment while preparing the native guard page, so diagnostics rather than the requested initial size remain the
-source of truth for physical commitment. Exhausting the reservation is always fatal; Windows can report either native
-stack overflow when no further guard can be created or native access violation when the final stack probe crosses the
-reservation boundary.
-
-High-water diagnostics remain exact for fully committed classes. For an incremental stack they scan the initial
-interval until growth occurs, then conservatively report its committed boundary; diagnostics never read a live guard
-or uncommitted page and may therefore overestimate actual use within the committed interval.
-
-The POSIX growth handler relies on the validated macOS and Linux signal-context behavior of page protection changes
-and lock-free native accounting. Incremental execution is therefore supported only on the CPU/OS paths explicitly
-qualified by the library rather than being implied by generic POSIX availability.
-
-The POSIX action permits same-signal re-entry so a fault raised inside growth handling reaches the re-entrancy guard
-and is forwarded to the previously installed handler. Windows uses native guard-page growth and leaves nested native
-faults under OS exception dispatch.
-
-One `FiberStackGrowthRuntime` owns the process-wide fault-handler integration. Every OS thread that may execute an
-incremental stack will register one thread-affine `FiberStackGrowthThread`. On POSIX, registration requires at least
-`FiberStackGrowthSignalStackSize` bytes of caller-owned alternate signal-stack storage; Windows accepts an empty span.
-The thread registration and its storage must remain alive until `close()` runs on that same OS thread.
-
-```cpp
-FiberStackGrowthRuntime growthRuntime;
-FiberStackGrowthThread  growthThread;
-
-SC_TRY(growthRuntime.create());
-
-#if SC_PLATFORM_WINDOWS
-SC_TRY(growthThread.create(growthRuntime, {}));
-#else
-char signalStack[FiberStackGrowthSignalStackSize] = {};
-SC_TRY(growthThread.create(growthRuntime, signalStack));
-#endif
-
-// Class-backed incremental tasks may execute while this registration is alive.
-
-SC_TRY(growthThread.close());
-SC_TRY(growthRuntime.close());
-```
-
-The runtime rejects shutdown while threads remain registered, competing process owners, foreign-thread registration
-teardown, and replacement of a registered POSIX alternate signal stack. Creation is unavailable under AddressSanitizer
-or an attached debugger because those tools also own fault handling. Full stack commitment remains the compatible
-default, including under those tools. Dispatching an incremental class without a matching thread registration finishes
-that task with an error before entering its stack.
-
-Close every incremental growth runtime before attaching a debugger to the process. Attaching after incremental
-execution starts is outside the supported tooling contract.
-
-Incremental commitment is available on ARM64 and x86_64 NetBSD, FreeBSD, and OpenBSD. NetBSD reserves inaccessible
-pages with future read/write protection so stack commits work under PaX MPROTECT. OpenBSD uses registered stack mappings
-and validates the interrupted stack pointer against those mappings. All three BSD ports belong to the lower experimental
-platform tier described in [Platforms](@ref page_platforms).
-
-`FiberWorkerPool` can register and close all of its worker threads through `FiberWorkerPoolOptions`. Set
-`stackGrowthRuntime` to the open process owner. On POSIX, also provide one flat
-`stackGrowthSignalStackStorage` span containing at least `workerCount * FiberStackGrowthSignalStackSize` bytes; the
-pool partitions it into stable per-worker spans without allocating. Startup rejects the complete configuration before
-launching a worker if the budget is insufficient, and partial OS-thread startup rollback closes every registration
-that was already created. `join()` leaves the runtime with zero registered threads, so the same worker/thread/storage
-objects can start another wave immediately or the runtime can close.
-
-# Waiting, Coordination, and Cancellation
-
-Fiber primitives suspend the current fiber instead of blocking the OS thread:
-
-- `FiberCounter` waits for a counted set of operations to complete.
-- `FiberEvent` wakes all waiters when signaled.
-- `FiberAutoResetEvent` wakes one waiter per signal.
-- `FiberSemaphore` controls access to a fixed number of logical slots.
-- `FiberMutex` protects cooperative fiber critical sections and diagnoses recursive or wrong-owner use.
-- `FiberTaskGroup` spawns child tasks and collects errors without dynamic allocation.
-
-Cooperative event, auto-reset event, semaphore, and mutex waits must run inside a fiber owned by the supplied scheduler.
-`FiberCounter` is the deliberate exception: its scheduler wait can also drive ready work from the root caller. Event and
-semaphore signals may be published from another thread through that scheduler. Mutex ownership transfers to the chosen
-waiter before its wake is published, so the previous owner cannot unlock twice or let another fiber enter during the
-handoff window. If a selected waiter is canceled before resuming, one-shot ownership from an auto-reset event,
-semaphore, or mutex is transferred to another waiter or retained for the next wait rather than being lost.
-
-A task group retains the completed task records from one wave so `countErrors()` and `collectErrors()` can report stable
-task identities even when the tasks came from a reusable pool. After waiting and inspecting results, call
-`FiberTaskGroup::reset()` to release those records back to fixed or class-backed pools. Reset fails while tasks are
-pending, and a group does not accept a new wave until the completed wave has been reset. Stack slots are released at
-normal root-context completion; only the smaller task records remain retained for result inspection.
-
-For example, a semaphore can bound how many fibers enter a cooperative region:
-
-```cpp
-FiberSemaphore limit(4);
-
-SC_TRY(group.spawn(pool, FiberTask::Procedure(
-                             [&limit](FiberScheduler& scheduler)
-                             {
-                                 SC_TRY(limit.wait(scheduler));
-                                 Result result = doWork();
-                                 SC_TRY(limit.signal(scheduler));
-                                 return result;
-                             })));
-```
-
-Cancellation is cooperative. `FiberCancellationTokenSource` can request cancellation for a group of spawned tasks, and
-the scheduler wakes interruptible waits so tasks can return an error `Result`.
-
-```cpp
-FiberCancellationTokenSource cancelSource;
-FiberTaskSpawnOptions        options;
-options.cancellationToken = cancelSource.token();
-
-SC_TRY(pool.spawn(scheduler, makeCancellableJob(), options));
-SC_TRY(scheduler.requestCancel(cancelSource));
-```
-
-Tasks should still return plain `Result`; there is no exception dependency and no hidden cancellation object allocation.
-Cancellation cannot interrupt arbitrary computation: task code must reach a cancellation-aware wait or explicitly
-check its token.
-
-# Lifetime and Thread-Local State
-
-`FiberTask` execution is not pinned to the OS thread that first started the task. A task may yield, become ready again,
-and later resume on a different worker thread, for example after work stealing or when another thread drives the same
-`FiberScheduler`.
-
-Do not use C++ `thread_local` variables or platform TLS to store logical fiber task state. Those values belong to the
-current OS thread, not to the fiber, so a resumed task may observe a different value than it wrote before suspension.
-Use explicit task state instead, such as captured state in the task procedure, caller-owned objects, or
-`FiberTask::userData()`.
-
-During `Completing`, the procedure has returned and `isCompleted()` can already be true, but the worker still
-uses the stack. For a directly owned task, wait for `FiberTaskStatus::Completed` before reuse. For pooled tasks,
-use the pool's capacity and group reset rules. A pointer to a recycled slot no longer identifies the earlier task.
-
-The task object, its stack, procedure captures, `userData`, synchronization primitives, and any state reached through
-them must remain alive and at stable addresses until the task completes. A `FiberTaskGroup` helps join related work but
-does not make borrowed state owning. Destroying a scheduler or storage class while work is active is a programming
-error diagnosed by the library.
-
-Cancellation tokens borrow their `FiberCancellationTokenSource`; the source must outlive every token and every task
-spawned with one. Treat `FiberCancellationTokenSource::reset()` as a between-wave lifecycle operation after all prior
-token users have completed, not as a way to revoke cancellation from active work.
-
-`FiberScheduler` serializes task publication, cancellation, and wake operations used by external producers. A fixed
-span-backed `FiberTaskPool` does not serialize its slot scan or `nextTask` cursor, so calls that acquire/spawn pool slots
-must come from one producer or be externally serialized; task execution and completion may still happen on many
-workers. Class acquire/release operations have their own internal serialization. Reserve/create/close/release and
-worker-pool start/join are quiescent lifecycle operations; `FiberWorkerPool::requestStop()` is the cross-thread stop
-signal.
-
-`FiberScheduler::shutdown()` is a reusable cancellation drain, not a permanent close. It requests cancellation for the
-currently active tasks and drives them back to completion. Calling it again with no active work succeeds, and new tasks
-may be spawned afterward. A worker pool has a separate lifecycle: `requestStop()` wakes its workers and `join()` must
-finish before worker, thread, deque, or injection storage is reused or destroyed.
-
-Normal ready publication logically requests one worker wake. The pool coalesces redundant operating-system signals
-while an earlier signal is still pending, and skips the condition-variable mutex entirely when no worker has published
-park intent. Every publication still atomically advances the wake generation so publication racing with parking cannot
-be lost. Shutdown and the transition to no active fibers remain wake-all operations. Use
-`FiberWorkerPool::wakeDiagnostics()` to compare logical `wakeNotifications` with the individual `wakeSignals` that
-remain after coalescing; broadcasts are included only in `wakeNotifications`.
-
-# Allocation Policy
-
-`Fibers` follows the Sane C++ allocation rules:
-
-- no hidden dynamic allocation in normal scheduling paths;
-- tasks, stacks, workers, and thread handles are caller-owned;
-- queue/deque storage is explicit through `FiberAllocator` when enabled;
-- `FiberAllocator::createMalloc()` exists only as an explicit opt-in mode;
-- virtual stack storage uses explicit reservation and capacity limits;
-- close-time validation catches live allocations or live task/stack slots.
-
-This means the runtime applies backpressure instead of silently growing. Producers provide enough capacity, wait for
-capacity, or handle setup/allocation failure. `FiberAllocator::createMalloc()` is an explicit interoperability escape
-hatch; choosing it gives up the fixed-memory property even though allocation remains visible in configuration and
-statistics.
-
-# Relationship to Neighboring Libraries
-
-[Async](@ref library_async) is the low-level callback I/O library. [Await](@ref library_await) is a C++20 coroutine
-wrapper over `Async`. `Fibers` is different: it is stackful, does not require C++20 coroutines, and can suspend through
-ordinary nested function calls because each fiber has an explicit stack.
-
-I/O integration is intentionally not part of `Fibers`; it lives in [AsyncFibers](@ref library_async_fibers), which
-depends on both `Fibers` and `Async`.
-
-[Threading](@ref library_threading) is the lower-level choice when work naturally maps to OS threads or must block in
-foreign code. Fibers trade a per-task stack and cooperative scheduling discipline for the ability to suspend through
-ordinary nested functions. Await trades that stack for compiler-generated coroutine frames and requires C++20.
 
 # API Reference
 
@@ -573,38 +610,6 @@ diagnostics types.
   avoiding a benchmark-only global allocation counter in both SC backends.
 - `Tests/Libraries/Fibers/FibersTest.cpp` is the best source of focused examples for cancellation, primitives,
   task pools, worker pools, work stealing, diagnostics, virtual stacks, and allocator-backed storage.
-
-# Status
-
-🟨 MVP
-
-The native stackful core targets macOS, Linux and Windows. Qualification used ARM64 on all three.
-Rebuild callers with matching headers when updating. Caller-sized records have no stable binary layout.
-
-The MVP covers the following features.
-
-- caller-provided `FiberStack` memory;
-- virtual stack reservation and fixed-size `FiberStackClass` pools;
-- native context switching and migration between workers on supported 64-bit targets;
-- caller-owned `FiberTask` objects and allocator-backed `FiberTaskClass` storage;
-- fixed-storage and class-backed `FiberTaskPool`;
-- single-threaded `FiberScheduler` spawn, run, yield, and no-progress detection;
-- worker-pool execution with work stealing and optional allocator-backed worker deques;
-- scheduler, worker, stack, pool, and allocator diagnostics;
-- optional tracing hooks with no allocation on the hot path;
-- `FiberCounter` wait from both fibers and the root caller;
-- `FiberTaskGroup` convenience spawning, wait-all result reporting, cancel-on-error, and pool-backed bounded fan-out;
-- cooperative `FiberEvent`, `FiberAutoResetEvent`, `FiberSemaphore`, and `FiberMutex` primitives;
-- cooperative task cancellation, including waking tasks suspended on counters and primitives;
-- focused `SCTest` coverage for the raw context switch layer, scheduler primitives, worker pools, and storage classes.
-
-## Outside the MVP
-
-- The stackless `FiberJob` scheduler, pools, groups and workers remain prototypes.
-- Incremental stack commitment is opt-in. It requires fault handling and separate lifecycle tests.
-- The Fil-C/glibc prototype uses runtime-owned stacks with a thread-pinned scheduler. It excludes migration,
-  worker pools and caller-owned stacks.
-- NetBSD, FreeBSD and OpenBSD remain experimental.
 
 # Blog
 

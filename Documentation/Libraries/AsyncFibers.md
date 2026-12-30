@@ -1,12 +1,158 @@
 @page library_async_fibers AsyncFibers
 
-@brief 🟨 Stackful fiber I/O bridge over Async
+@brief 🟨 Wait for sockets, files and timers inside ordinary C++ functions
+
+Suppose you want to copy a large file while your program keeps responding to other requests. The copy itself
+is easy to describe. Read a chunk, write it, advance the offset and repeat. The tricky part is letting other
+work run while you wait, then picking up the loop with the right buffer and offset.
+
+AsyncFibers lets you keep that loop. A **fiber** is a task with its own call stack. When a read is pending, the fiber can
+pause inside the read call. The event loop handles other work. Once the data is ready, the fiber resumes and
+the next line of C++ can use the bytes it received.
+
+The core is MVP on macOS, Linux and Windows. Each concurrent task needs a stack, and you decide how much
+storage to set aside. You can start with one thread.
+
+[Download SaneCppAsyncFibers.h](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppAsyncFibers.h)
+and follow the [single-file setup](@ref page_single_file_libs), or try the example in the repository.
 
 [TOC]
 
-[SaneCppAsyncFibers.h](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppAsyncFibers.h)
-lets a [Fibers](@ref library_fibers) task wait for [Async](@ref library_async) I/O using ordinary function calls. It is
-for code that benefits from blocking-shaped control flow but must not block the event-loop thread.
+# Try a file copy
+
+Run these commands from the repository root. On Windows use `SC.bat` in place of `./SC.sh`.
+Choose a fresh destination if you want to keep an existing `_Build/fiber-copy.md`.
+
+```sh
+./SC.sh build configure
+./SC.sh build compile AsyncFibersFileCopy Debug
+./SC.sh build run AsyncFibersFileCopy Debug -- README.md _Build/fiber-copy.md
+```
+
+Compare the two files. Then try a source larger than 64 KiB. The same 64 KiB buffer handles the entire
+copy, one chunk at a time. Here is the loop from the executable.
+
+@snippet Examples/AsyncFibersFileCopy/AsyncFibersFileCopy.cpp AsyncFibersFileCopyLoop
+
+Follow a single chunk through the loop.
+
+1. `fileReadAt` reads at `copiedBytes`. Its result is a view into the caller's buffer. A short read gives
+   you a shorter view.
+2. `fileWriteAllAt` takes that view. The fiber can pause again, so the buffer must stay intact until the
+   write returns.
+3. The loop checks the byte count, advances the offset and reuses the buffer. An empty read without an
+   end-of-file indication is an error because another iteration would make no progress.
+
+The example opens both files for nonblocking I/O and associates their descriptors with the event loop.
+It checks that the destination is a different file before truncating the same descriptor it checked.
+That protects the source even if the two names are links to the same file. **The copy can overwrite an
+existing destination.** An I/O error can leave it partially written.
+
+# How a wait works on one thread
+
+Three objects do different jobs.
+
+| Object | Responsibility |
+|---|---|
+| [FiberScheduler](@ref SC::FiberScheduler) | Chooses which ready task gets the next turn. |
+| [AsyncEventLoop](@ref SC::AsyncEventLoop) | Receives I/O and timer completions on its owner thread. |
+| [AsyncFiberIO](@ref SC::AsyncFiberIO) | Starts an operation, suspends the calling fiber and makes it ready when the operation finishes. |
+
+Create the loop and the scheduler, then pass both to `AsyncFiberIO`. Construct the bridge on the thread
+that drives the loop. Call I/O methods from a fiber running on that scheduler, even for an empty buffer.
+
+For a small example with two waits, run `FibersDemo`.
+
+```sh
+./SC.sh build compile FibersDemo Debug
+./SC.sh build run FibersDemo Debug
+```
+
+Look for `AsyncFibers sleeps completed: 2`. Both tasks call `sleep`. While the first timer is pending, the
+second task can start its own timer on the same thread. Each resumes after its own wait and increments
+`completed`. The tasks take turns on one thread, so this example needs no lock around the increment.
+
+@snippet Examples/FibersDemo/FibersDemo.cpp AsyncFibersSleepSnippet
+
+Notice the two checks after spawning. `io.runUntilComplete()` drives the scheduler and the event loop.
+When it succeeds, the tasks and bridge operations have finished. `group.collectErrors()` tells you whether the tasks succeeded.
+For a single task, check `task.result()`. A failed operation can propagate through `SC_TRY` just like a
+failure in any other function.
+
+# Choose the right operation
+
+Each call returns an SC::Result. Pass an output record for data such as a byte count or a view of the bytes
+received. Keep the underlying storage alive while you use that view.
+
+| Goal | Call | What to check |
+|---|---|---|
+| Receive available socket data | `receive` | Use the returned span and check `disconnected`. One receive may hold only part of a message. |
+| Send a buffer | `send` or `sendAll` | Check the count for `send`. Use `sendAll` to continue after short sends. |
+| Read up to a buffer's capacity | `fileRead` | Use the returned span and check `endOfFile`. |
+| Fill the entire buffer | `fileReadExact` | Early EOF returns `UnexpectedEndOfFile` with the partial span. |
+| Write a file buffer | `fileWrite` or `fileWriteAll` | Both submit the same `AsyncFileWrite` request. A backend can report an incomplete write as an error. |
+
+The file methods ending in `At` take an explicit offset. Opening files and associating descriptors are still
+the caller's responsibility. Buffered file operations can block the owner on backends that perform synchronous
+filesystem calls. A blocking call in unrelated code also blocks the thread that runs it.
+
+# When to add worker threads
+
+Start with the single-threaded loop for tasks that mostly wait. If a task spends a long time computing between
+waits, other tasks on that thread have to wait for it to yield. You can split the calculation into shorter turns
+or run the fibers on a worker pool. The event loop stays on its original thread in both cases.
+
+| Who runs the fibers? | What the owner calls | Command storage |
+|---|---|---|
+| The event-loop owner | `runUntilComplete()` | Can be omitted. |
+| A `FiberWorkerPool` | `runOwnerUntilComplete()` | Supply an array of `AsyncFiberCommand` that outlives the bridge. |
+
+For an application with its own main loop, `runOnce` and `runOwnerOnce` can wait for an event. Use
+`runNoWait` or `runOwnerNoWait` to poll. Only the owner calls the bridge's `run*` methods or `cancelAll()`.
+
+A worker posts a command to the owner and suspends the fiber. The owner starts or stops the request.
+The task can resume on a different worker, so keep its state on the fiber stack or in an object it owns.
+Synchronize access to shared state when several workers can update it.
+
+The last part of `FibersDemo` runs one task on a pool of two workers. Notice that the owner drives I/O
+**before** joining the workers. Joining first could leave the workers waiting for a timer that nobody services.
+
+@snippet Examples/FibersDemo/FibersDemo.cpp AsyncFibersWorkerPoolSnippet
+
+## What if the command queue fills?
+
+Count the starts and stops that workers might post before the owner can drain the queue. The queue holds
+pending commands. Once the owner takes a start command, that slot can be reused while the I/O is still active.
+
+- A new worker request returns `CommandStorageEmpty` if no slots were provided, or `CommandQueueFull` if
+  all slots are occupied. Limit submissions or retry after the owner has made progress.
+- A worker cancelling an active request waits for space and retries when the owner takes a command.
+  Keep the owner running even during shutdown.
+
+# Cancel and shut down safely
+
+The request and callback state live on the suspended fiber's stack. This is why a request can survive a
+wait without a separate heap allocation. It is also why you cannot free the stack as soon as you request
+cancellation. Completion may win the race, and cancellation cannot undo bytes already transferred.
+
+1. Stop submitting tasks. To cancel one, call `scheduler.requestCancel(task)`. To cancel every active task on
+   that scheduler, call `io.cancelAll()` on the owner. This leaves unrelated callback requests on the loop alone.
+2. Keep driving the appropriate loop until the tasks and commands drain. A loop error alone does not establish
+   that draining finished. During recovery keep tasks, stacks, captures, descriptors, buffers and output records
+   at stable addresses.
+3. Join any workers and inspect task results. You can release a buffer once its operation has returned and
+   nobody needs its contents.
+4. Destroy the bridge before releasing the scheduler, command storage or event loop. Close the loop after its
+   users finish. Destroying a bridge with outstanding operations or queued commands triggers a release assertion.
+
+# Which library fits?
+
+- Choose [Fibers](@ref library_fibers) for cooperative tasks that only need to coordinate with each other.
+- Choose [Async](@ref library_async) when you want to handle completion callbacks directly and avoid a stack
+  for each waiting task.
+- Choose [Await](@ref library_await) when your code already uses C++20 coroutines and `co_await`.
+- Choose `AsyncFibers` when a wait belongs inside an ordinary helper several calls deep and you want to
+  preserve that call stack across the wait.
 
 # Dependencies
 - Dependencies: [Async](@ref library_async), [Fibers](@ref library_fibers)
@@ -14,150 +160,6 @@ for code that benefits from blocking-shaped control flow but must not block the 
 
 ![Dependency Graph](AsyncFibers.svg)
 
-
-# The bridge, not another runtime
-
-`AsyncFibers` does not own an I/O runtime or a scheduler. Its central object, SC::AsyncFiberIO, joins a caller-owned
-SC::AsyncEventLoop to a caller-owned SC::FiberScheduler. A fiber calls `sleep`, `receive`, `fileRead`, or another helper;
-the bridge starts the corresponding `AsyncRequest`, suspends that fiber, and makes it ready again when the request
-completes. Other fibers and callbacks can continue on the same loop in the meantime.
-
-This is the useful mental model:
-
-1. operation state and the underlying async request live on the current fiber's stable stack;
-2. the fiber waits on a `FiberCounter`, yielding its OS thread;
-3. the async callback records a plain SC::Result and wakes the fiber;
-4. the original call resumes and returns that result.
-
-There is no coroutine transformation and no second hidden event loop. The price is that every call must run inside a
-scheduled fiber, and the application must explicitly drive both the scheduler and the event loop.
-
-# A complete wait
-
-The demo's sleep example is compiled as part of the `FibersDemo` executable:
-
-@snippet Examples/FibersDemo/FibersDemo.cpp AsyncFibersSleepSnippet
-
-SC::AsyncFiberIO::runUntilComplete drives ready fibers and async completions until neither remains. The shorter
-`runOnce`, `runNoWait`, and `runUntilIdle` variants exist for embedding the bridge in a larger application loop. A
-successful wait does not mean that an OS thread slept: only the calling fiber was suspended.
-
-The example also exposes the storage model. The caller supplies the event loop, scheduler, command slots, tasks, stacks,
-task group, and error collection. `AsyncFiberIO` itself borrows the event loop, scheduler, and command span; the
-scheduler and task group use the remaining storage.
-
-# A bounded file-copy consumer
-
-`Examples/AsyncFibersFileCopy` is a complete command-line file copier rather than a sleep demonstration. It resolves
-two input paths, opens non-blocking descriptors, associates them with the event loop, and copies through a fixed 64 KiB
-buffer owned by the caller:
-
-@snippet Examples/AsyncFibersFileCopy/AsyncFibersFileCopy.cpp AsyncFibersFileCopyLoop
-
-`fileReadAt` sizes its result span to the bytes received. The example passes that span to `fileWriteAllAt` and
-checks the completed byte count before advancing the offset. It rejects an empty non-EOF read. The
-copier opens an existing destination for reading and writing or creates a new file exclusively. It checks the
-descriptor against the source before truncating that same descriptor. This rejects aliases through hard links
-or symbolic links. A later I/O error can leave a partial destination. Run it with
-`./SC.sh build run AsyncFibersFileCopy -- <source> <destination>`.
-
-Using the API in this consumer exposes one intentional boundary: opening and associating descriptors is still explicit
-`File`/`Async` setup. `AsyncFibers` adapts waits on an existing descriptor; it does not hide resource creation or turn
-filesystem metadata operations into fiber calls.
-
-# What the I/O calls return
-
-Operations return SC::Result for success, cancellation, or an OS/backend error. Values produced by an operation use
-small explicit output records:
-
-- socket sends report a byte count; receives report a span into the supplied buffer and whether the peer disconnected;
-- file reads report a span into the supplied buffer and EOF; writes report the byte count;
-- file-to-socket transfer reports bytes transferred and whether the backend used zero-copy;
-- process and signal waits report exit or delivery information.
-
-Use `sendAll` to continue a short socket send. Both `fileWrite` and `fileWriteAll` submit the same
-`AsyncFileWrite` request for the entire span. A backend can report an incomplete write as an error.
-`fileReadExact` repeats reads and returns `UnexpectedEndOfFile` with the partial span if EOF arrives early.
-Use the `At` variants to specify the position explicitly. Buffered file I/O can still block the owner on
-backends that perform synchronous filesystem calls.
-
-The bridge currently covers timers, TCP and datagram sockets, files and readiness, file-to-socket transfer, process
-exit, and one-shot signal waits. It is not a stream protocol, buffered reader, DNS resolver, or general blocking-call
-adapter; framing, buffering, retries, and higher-level protocols remain application or neighboring-library policy.
-
-# Memory and lifetime are part of the API
-
-Normal operation does not allocate a coroutine frame or heap-backed request. That predictability requires several hard
-lifetime rules:
-
-- SC::AsyncEventLoop and SC::FiberScheduler must outlive SC::AsyncFiberIO;
-- each SC::FiberTask and its SC::FiberStack must remain alive and memory-stable until the task completes;
-- descriptors, input spans, receive buffers, and output records must remain valid until their call resumes;
-- cross-thread SC::AsyncFiberCommand storage must outlive the bridge and any operation using it.
-
-The request and callback state are stack-local, which is safe specifically because a suspended fiber retains its stack.
-Destroying or moving any referenced storage early is a correctness bug, not an operation the bridge copies around.
-
-Capacity is similarly explicit. The application chooses the number and size of fiber stacks and, for worker-pool I/O,
-the number of command slots. This makes peak memory visible, but it also means exhaustion is possible and must be
-designed for.
-
-# Worker threads and the event-loop owner
-
-SC::AsyncEventLoop remains owner-thread-affine. A fiber may nevertheless resume on a worker thread. In that case the
-bridge queues the request's start or stop procedure in caller-provided SC::AsyncFiberCommand storage, wakes the owner,
-and waits for the owner to execute it.
-
-The source-backed worker-pool example shows the division of responsibilities:
-
-@snippet Examples/FibersDemo/FibersDemo.cpp AsyncFibersWorkerPoolSnippet
-
-Construct the bridge on the event-loop owner. Only that thread calls `runOwnerUntilComplete()` while workers
-execute fibers. Provide command storage whenever a task can run off the owner thread. A worker posting an I/O start gets
-`CommandStorageEmpty` for zero slots or `CommandQueueFull` when all slots are occupied. A worker stopping an active
-request waits cooperatively for space and retries when the owner pops a command. Size the queue for the expected
-concurrency. A scheduler driven entirely on the owner needs no command slots.
-
-All `run*`, `runOwner*`, and `cancelAll()` methods are event-loop-owner calls. Every I/O operation method, including a
-zero-length fast path, must be called by a currently running fiber of the bridge's scheduler. The bridge rejects an
-operation before creating pending state or starting an `AsyncRequest` when that fiber context is absent; this keeps its
-stack-local request and callback state valid for the entire suspension.
-
-# Cancellation and shutdown
-
-Cancellation is cooperative. SC::FiberScheduler::requestCancel wakes an interruptible fiber wait; the bridge stops the
-underlying request when necessary and resumes the call with an error `Result`. SC::AsyncFiberIO::cancelAll asks the
-scheduler to cancel all active fibers. Their pending bridge operations are then stopped through the same cooperative
-path; callback-style requests sharing the event loop are not selected by this call.
-
-Completion can win a race with cancellation. The call returns only after the owner has finished using the request
-and its callbacks. Cancellation cannot undo bytes already transferred.
-
-Stop submitting new work before shutdown. Request cancellation if needed, then keep driving `runUntilComplete()`
-or `runOwnerUntilComplete()` until the tasks and commands drain. Join any workers and check task results separately.
-A loop error alone does not establish that the bridge has drained. Keep all borrowed state alive through recovery.
-Destroy the bridge before releasing its storage and close the event loop after its users finish.
-
-`AsyncFiberIO` is a non-copyable, non-movable borrowed wrapper. The scheduler, event loop, command storage, operation
-buffers, and descriptors must outlive every operation that uses them. Destroying the wrapper with a pending operation
-or queued owner-thread command is a programming error diagnosed by a release assertion. Command exhaustion is a normal
-bounded-capacity error: it does not consume a slot permanently, and the same wrapper remains usable after the owner
-drains previously queued work.
-
-# Choosing between the neighboring libraries
-
-Use [Async](@ref library_async) directly when callbacks fit the state machine, minimizing per-operation stack memory and
-making every suspension point explicit. Add `AsyncFibers` when a workflow is easier to express as nested ordinary calls
-or must suspend through existing call layers. Each concurrent fiber then needs its own explicitly sized stack.
-
-[Await](@ref library_await) offers another sequential syntax over the same `AsyncEventLoop`. It uses C++20 `co_await`
-and allocator-backed coroutine frames; `AsyncFibers` uses stackful switching and caller-provided stacks. Await generally
-fits code designed around coroutines. AsyncFibers fits code that needs to suspend through ordinary non-coroutine helper
-functions, at the cost of coarser stack reservations and explicit stack lifetimes.
-
-[Fibers](@ref library_fibers) remains the scheduling and synchronization layer. It is useful without I/O, while
-`AsyncFibers` is specifically the adapter from its tasks to `Async`. Neither library turns arbitrary blocking system
-calls into cooperative waits.
 
 # Status and practical limits
 
