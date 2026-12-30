@@ -1744,8 +1744,24 @@ struct SC::Build::NativeBuild
         if (responsePath.isEmpty())
             return Result(true);
         const size_t inlineCommandBytes = commandLine.totalCharacters() + commandLine.size() + 1;
-        if (not(commandLine.size() > 48 or commandLine.totalCharacters() > 4096 or
-                inlineCommandBytes >= Process::InlineCommandStorageCapacity))
+        bool         useResponseFile    = commandLine.size() > 48 or commandLine.totalCharacters() > 4096 or
+                               inlineCommandBytes >= Process::InlineCommandStorageCapacity;
+#if SC_PLATFORM_WINDOWS
+        // Inline Windows arguments lose literal quotes in /DNAME="value". Use the same escaping as long commands.
+        if (not useResponseFile and adapter.isMSVCStyle())
+        {
+            for (const String& argument : commandLine.arguments)
+            {
+                const StringView value = argument.view();
+                if (value.startsWith("/D") and value.containsCodePoint('"'))
+                {
+                    useResponseFile = true;
+                    break;
+                }
+            }
+        }
+#endif
+        if (not useResponseFile)
             return Result(true);
 
         String contents = StringEncoding::Utf8;

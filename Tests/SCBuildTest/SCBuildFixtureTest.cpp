@@ -859,6 +859,14 @@ static Result configureTinyConsoleProgram(Build::Definition& definition, const B
     return Result(true);
 }
 
+static Result configureQuotedMessageProgram(Build::Definition& definition, const Build::Parameters& parameters)
+{
+    SC_TRY(configureTinyConsoleProgram(definition, parameters));
+    SC_TRY(definition.workspaces[0].projects[0].files.compile.addDefines(
+        {"SC_FIXTURE_MESSAGE=\"SCBuildTest tiny console program\""}));
+    return Result(true);
+}
+
 #if SC_PLATFORM_LINUX or SC_PLATFORM_NETBSD or SC_PLATFORM_FREEBSD
 static Result configureNativeExportsProgram(Build::Definition& definition, const Build::Parameters& parameters)
 {
@@ -2827,7 +2835,7 @@ struct SCBuildFixtureTest : public SC::TestCase
 
             Build::Action action = makeNativeCompileAction(directories, FixtureProjectName);
 
-            SC_TEST_EXPECT(Build::Action::execute(action, configureTinyConsoleProgram));
+            SC_TEST_EXPECT(Build::Action::execute(action, configureQuotedMessageProgram));
 
             String executablePath = StringEncoding::Utf8;
             SC_TRUST_RESULT(computeExecutablePath(action, FixtureProjectName, executablePath));
@@ -2848,7 +2856,7 @@ struct SCBuildFixtureTest : public SC::TestCase
             missingCustomRunner.action                       = Build::Action::Run;
             missingCustomRunner.parameters.runner.type       = Build::RunnerSpec::Custom;
             missingCustomRunner.parameters.runner.executable = "";
-            SC_TEST_EXPECT(Build::Action::execute(missingCustomRunner, configureTinyConsoleProgram)
+            SC_TEST_EXPECT(Build::Action::execute(missingCustomRunner, configureQuotedMessageProgram)
                                .isError(BuildResultCategory, BuildError::CustomRunnerExecutableMissing));
         }
 
