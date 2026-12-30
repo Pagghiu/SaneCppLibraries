@@ -7557,10 +7557,6 @@ Result FiberScheduler::spawn(FiberTask& task, FiberStack& stack, FiberTask::Proc
     {
         return Result::Error(FibersResultCategory, FibersError::OperationUnsupported);
     }
-    if (task.originGroup != nullptr)
-    {
-        return Result::Error(FibersResultCategory, FibersError::InvalidState);
-    }
     if (task.isActive())
     {
         return Result::Error(FibersResultCategory, FibersError::InvalidState);
@@ -7572,6 +7568,13 @@ Result FiberScheduler::spawn(FiberTask& task, FiberStack& stack, FiberTask::Proc
     FiberTaskStatus previousStatus = FiberTaskStatus::Invalid;
     if (not fiberTaskStatusReserveForSpawn(task.taskStatus, previousStatus))
     {
+        return Result::Error(FibersResultCategory, FibersError::InvalidState);
+    }
+
+    // Only the producer holding the reservation may read metadata another spawn initializes.
+    if (task.originGroup != nullptr)
+    {
+        fiberTaskStatusStore(task.taskStatus, previousStatus);
         return Result::Error(FibersResultCategory, FibersError::InvalidState);
     }
 
@@ -7624,12 +7627,7 @@ Result FiberScheduler::spawn(FiberTask& task, FiberStack& stack, FiberTask::Proc
 
     LockGuard          guard(*this, LockCategory::Spawn);
     InjectionLockGuard injectionGuard(*this);
-    if (task.originGroup != nullptr)
-    {
-        fiberTaskStatusStore(task.taskStatus, previousStatus);
-        return Result::Error(FibersResultCategory, FibersError::InvalidState);
-    }
-    size_t injectionPosition = 0;
+    size_t             injectionPosition = 0;
     if (injectionQueue != nullptr and not tryReserveInjection(injectionPosition))
     {
         fiberTaskStatusStore(task.taskStatus, previousStatus);
@@ -7720,10 +7718,11 @@ Result FiberScheduler::initializeTaskForSpawn(FiberTask& task, FiberStack& stack
         task.activeRegistryWorker = nullptr;
         task.runningWorker        = nullptr;
         task.stackOwner           = nullptr;
-        fiberTaskStatusStore(task.taskStatus, FiberTaskStatus::Invalid);
-        task.suspendAction = FiberTaskSuspendAction::None;
+        task.suspendAction        = FiberTaskSuspendAction::None;
         fiberTaskCancellationStore(task.cancelRequested, false);
         task.suspendInterruptible = false;
+        // A retry can acquire the record as soon as Invalid is visible.
+        fiberTaskStatusStore(task.taskStatus, FiberTaskStatus::Invalid);
         return createResult;
     }
 

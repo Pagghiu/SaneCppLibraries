@@ -5061,6 +5061,9 @@ struct SC::FibersTest : public SC::TestCase
                 SC_TEST_EXPECT(not scheduler.spawn(task, directStack,
                                                    FiberTask::Procedure([](FiberScheduler&) { return Result(true); })));
 
+                SC_TEST_EXPECT(task.status() == FiberTaskStatus::Completed);
+                SC_TEST_EXPECT(not task.result());
+
                 FiberTask* nextWaveTask = &task;
                 SC_TEST_EXPECT(
                     group.spawn(pool, FiberTask::Procedure([](FiberScheduler&) { return Result(true); }), &nextWaveTask)
@@ -7048,6 +7051,8 @@ struct SC::FibersTest : public SC::TestCase
         }
         const size_t successfulSpawns = (producers[0].result ? 1u : 0u) + (producers[1].result ? 1u : 0u);
         SC_TEST_EXPECT(successfulSpawns == 1);
+        const Result rejected = producers[0].result ? producers[1].result : producers[0].result;
+        SC_TEST_EXPECT(rejected.isError(FibersResultCategory, FibersError::InvalidState));
 
         state.entered.acquire();
         state.release.release();
