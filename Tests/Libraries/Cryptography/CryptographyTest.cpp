@@ -502,6 +502,8 @@ void CryptographyTest::testFeatures()
 #if SC_PLATFORM_APPLE or SC_PLATFORM_WINDOWS
     if (backend == Cryptography::Backend::Native)
     {
+        SC_TEST_EXPECT(features.aes128Gcm);
+        SC_TEST_EXPECT(features.aes256Gcm);
         SC_TEST_EXPECT(features.aes128CbcPkcs7);
         SC_TEST_EXPECT(features.aes256CbcPkcs7);
         SC_TEST_EXPECT(features.hmacSha256);
@@ -1825,10 +1827,23 @@ void CryptographyTest::testExplicitReset()
     {
         SC_TEST_EXPECT(cipher.start(Cryptography::CipherType::AES128CBCPKCS7, Cryptography::Cipher::Operation::Encrypt,
                                     zeroKey16, zeroIV16));
+        uint8_t output[32] = {};
+        size_t  written    = 0;
+        SC_TEST_EXPECT(cipher.update(Span<const uint8_t>(zeroPlain16, 7), output, written));
+        SC_TEST_EXPECT(written == 0);
         cipher.reset();
-        size_t bytesWritten = 77;
-        SC_TEST_EXPECT(not cipher.update(zeroPlain16, {}, bytesWritten));
-        SC_TEST_EXPECT(bytesWritten == 0);
+        cipher.reset();
+        written = 77;
+        SC_TEST_EXPECT(cipher.update(zeroPlain16, output, written).isError(CryptographyError::SessionNotInitialized));
+        SC_TEST_EXPECT(written == 0);
+
+        SC_TEST_EXPECT(cipher.start(Cryptography::CipherType::AES128CBCPKCS7, Cryptography::Cipher::Operation::Encrypt,
+                                    zeroKey16, zeroIV16));
+        SC_TEST_EXPECT(cipher.update(zeroPlain16, output, written));
+        SC_TEST_EXPECT(written == 16);
+        SC_TEST_EXPECT(cipher.finish(Span<uint8_t>(output + 16, 16), written));
+        SC_TEST_EXPECT(written == 16);
+        SC_TEST_EXPECT(sameBytes(output, aes128CbcExpected));
     }
 
     Cryptography::Hmac hmac(backend);
@@ -1841,7 +1856,14 @@ void CryptographyTest::testExplicitReset()
         SC_TEST_EXPECT(hmac.setKey(zeroKey16));
         SC_TEST_EXPECT(hmac.add(zeroPlain16));
         hmac.reset();
+        hmac.reset();
         SC_TEST_EXPECT(not hmac.add(zeroPlain16));
+
+        // Reset retains the selected hash family.
+        SC_TEST_EXPECT(hmac.setKey({}));
+        Cryptography::MacResult result;
+        SC_TEST_EXPECT(hmac.getMac(result));
+        SC_TEST_EXPECT(sameBytes(result.toBytesSpan(), hmacSha256EmptyExpected));
     }
 }
 
