@@ -5,80 +5,105 @@
 @warning **Unaudited.** There has been no formal cryptographic or side-channel audit. MVP describes functionality
 only and provides no security assurance, certification or guarantee of suitability for any application.
 
+Suppose your application saves a private note. You want to hide the text, but you still need to read the
+file's version number before opening it. What happens if someone changes the version or alters the encrypted text?
+
+With AES-GCM you can encrypt the note and authenticate both the note and the visible version number in one call.
+When you read it back, the library checks both before you use the text. The example below lets you try this by
+changing one byte.
+
+[Download SaneCppCryptography.h](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppCryptography.h)
+for a synchronous C++ API on macOS, Windows and Linux. You supply the buffers and choose a backend.
+The same calls work across providers that support the requested operation. The API and inline storage sizes
+may still change at MVP.
+
 [TOC]
 
-# Functional MVP
+# Encrypt a note and check its version
 
-[SaneCppCryptography.h](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppCryptography.h)
-provides synchronous operations on caller-owned buffers. The MVP covers OS random bytes, HMAC and HKDF with SHA-256
-or SHA-384, one-message AES-GCM and legacy AES-CBC with PKCS#7. Both AES modes accept 128-bit and 256-bit keys.
-The API and inline storage sizes may still change.
+Save this program as `note.cpp` next to `SaneCppCryptography.h`. On macOS, compile it with
+`clang++ -std=c++14 note.cpp -o note`. The program keeps everything in memory and generates a fresh key for
+one message. In a real application you need a way to store or obtain that key again.
 
-On macOS, Windows and Linux, query the selected backend before using a primitive. Windows uses CNG. On macOS,
-Sane implements the GCM composition, including GHASH, over CommonCrypto AES. Linux uses `getrandom()` and exposes
-only the symmetric operations available through AF_ALG. Native Linux GCM is conditional and outside the tested
-MVP baseline. Select the optional, allocating OpenSSL 3 backend explicitly if you need GCM there and it reports
-support. There is no automatic fallback. Random bytes always come from the OS.
-
-Prefer authenticated encryption. Reserve unauthenticated CBC for compatibility with existing protocols that
-provide authentication. Applications own key management, nonce uniqueness and protocol design.
-
-# Dependencies
-- Dependencies: *(none)*
-- All dependencies: *(none)*
-
-![Dependency Graph](Cryptography.svg)
-
-
-# Choosing a primitive
-
-| Requirement | API | Important boundary |
-|:------------|:----|:-------------------|
-| Generate keys, nonces, IVs, or salts | `SC::Cryptography::Random` | Random bytes still need protocol-specific length and reuse rules |
-| Encrypt and authenticate one message | `SC::Cryptography::Aead` | Query AES-GCM support on the selected backend. Never reuse a nonce with the same key |
-| Authenticate a byte stream | `SC::Cryptography::Hmac` | Compare MACs with a constant-time comparison supplied by the protocol/application |
-| Derive independent keys | `SC::Cryptography::Hkdf` | `info` should identify the protocol, purpose, and key role |
-| Interoperate with legacy AES-CBC | `SC::Cryptography::Cipher` | CBC is unauthenticated; use only inside a correctly specified authenticated protocol |
-
-This library does not provide password hashing, signatures, public-key cryptography, certificate validation, key
-storage, nonce allocation, protocol framing, or constant-time comparison.
-
-# Capability discovery
-
-Backend availability is part of the API. The overload without a backend always queries `Backend::Native`:
+- The **key** is the secret you need to encrypt and reopen the note.
+- The **nonce** identifies this encryption under that key. Never reuse a nonce with the same key.
+- The **associated data** (AAD) is the version byte. It stays readable and must match when you reopen the note.
+- The **ciphertext** holds the encrypted text. The **tag** lets the reader check the ciphertext and associated data.
 
 ```cpp
-SC::Cryptography::Features features;
-SC_TRY(SC::Cryptography::queryFeatures(features));
-if (features.aes256Gcm)
+#define SANE_CPP_IMPLEMENTATION
+#include "SaneCppCryptography.h"
+
+using namespace SC;
+
+int main()
 {
-    // The AES-256-GCM backend is available in this process.
+    using Crypto = SC::Cryptography;
+    const auto backend = Crypto::Backend::Native;
+
+    Crypto::Features features;
+    if (not Crypto::queryFeatures(backend, features) or not features.aes256Gcm)
+        return 2;
+
+    uint8_t key[32], nonce[12];
+    if (not Crypto::Random::fill(key) or not Crypto::Random::fill(nonce))
+        return 1;
+
+    Crypto::Aead session(backend);
+    if (not session.init(Crypto::AeadType::AES256GCM, key))
+        return 1;
+
+    uint8_t version[] = {1};
+    const uint8_t note[] = {'H', 'i'};
+    uint8_t ciphertext[sizeof(note)], tag[16];
+    size_t written = 0;
+    if (not session.seal(nonce, version, note, ciphertext, tag, written))
+        return 1;
+
+    uint8_t text[sizeof(note)];
+    auto result = session.open(nonce, version, ciphertext, tag, text, written);
+    if (not result)
+        return result.isError(CryptographyError::AuthenticationFailed) ? 3 : 1;
+
+    return written == sizeof(note) and text[0] == 'H' and text[1] == 'i' ? 0 : 1;
 }
 ```
 
-Applications that prefer OpenSSL can query and select it explicitly:
+Run `./note` followed by `echo $?` to see the exit code. You should see `0` when the program recovers
+both letters. Now add `version[0] = 2;` just before `session.open()`, recompile and run it again.
+The ciphertext is intact, but the version no longer matches. The program exits with `3`. On authentication
+failure, `open()` sets `written` to zero and clears the whole output buffer.
 
-```cpp
-SC::Cryptography::Features openSSLFeatures;
-SC_TRY(SC::Cryptography::queryFeatures(SC::Cryptography::Backend::OpenSSL, openSSLFeatures));
-if (openSSLFeatures.aes256Gcm)
-{
-    SC::Cryptography::Aead aead(SC::Cryptography::Backend::OpenSSL);
-    // aead.init(...), aead.seal(...), or aead.open(...)
-}
-```
+Exit code `2` means the program could not confirm AES-256-GCM support. To try the optional OpenSSL 3 backend,
+change `Crypto::Backend::Native` to `Crypto::Backend::OpenSSL`. This changes both the query and the session.
+The library never switches providers automatically. Other failures return `1`. These exit codes belong to the example.
 
-Default constructors, the original `queryFeatures()` overload, and the original `Hkdf::derive()` overload all use
-`Backend::Native`. On Linux this means AF_ALG. On NetBSD, FreeBSD, and OpenBSD, native coverage consists of secure random
-generation. Select `Backend::OpenSSL` for symmetric operations there. `Aead`, `Cipher`, and `Hmac` bind their backend at construction;
-`Hkdf::derive()` has a backend-taking overload because it constructs HMAC sessions internally. OpenSSL remains
-optional on every platform: if a suitable OpenSSL 3 shared library cannot be loaded, its cryptographic features report
-unavailable without affecting the native backend.
+# Choose an operation
 
-`queryFeatures()` reports primitive availability, not whether a chosen key, nonce, IV, message size, or surrounding
-protocol is secure. `maximumAeadAssociatedDataSize` is zero when AES-GCM is unavailable or when the active backend has
-no AAD-specific limit below its general maximum message size. Linux `Backend::Native` reports 4096 when either AF_ALG
-AES-GCM variant is available; `Backend::OpenSSL` reports zero because it has no AF_ALG-specific AAD ceiling.
+| What do you need to do? | API | What you get |
+|:-----------------------|:----|:-------------|
+| Fill a key or salt buffer | `Random::fill()` | Random bytes from the operating system |
+| Keep a message private and detect changes | `Aead` | AES-GCM ciphertext and a separate authentication tag |
+| Authenticate a file as you read it in chunks | `Hmac` | A keyed message authentication code (MAC). The file stays readable |
+| Derive keys for different purposes from a shared secret | `Hkdf` | Key bytes specific to the context you supply |
+| Read or write an existing format that requires AES-CBC | `Cipher` | Legacy CBC with PKCS#7 padding. The protocol must provide authentication |
+
+Your application owns key management, nonce allocation and the message format. The library does not provide
+password hashing, signatures, public-key cryptography, certificate validation or constant-time comparison.
+
+# Check what the backend supports
+
+The example checks `features.aes256Gcm` because a successful query can still report an unavailable operation.
+Check the flag for the exact algorithm and key size you intend to use. Check the result of each operation too.
+
+`Aead`, `Cipher` and `Hmac` keep the backend you select at construction. Pass the backend directly to
+`Hkdf::derive()`. Omitting the backend selects `Native` for all of these calls and for `queryFeatures()`.
+`Random::fill()` always uses the operating system, even when your session uses OpenSSL.
+
+Linux native GCM depends on the running kernel and falls outside the qualified MVP baseline. If either native
+GCM key size is available, `maximumAeadAssociatedDataSize` is 4096 bytes on Linux. A zero value can mean that
+GCM is unavailable or that the provider has no separate AAD limit below its general message size limit.
+Check the GCM flags first.
 
 # Secure random bytes
 
@@ -86,7 +111,8 @@ AES-GCM variant is available; `Backend::OpenSSL` reports zero because it has no 
 keys and for protocol values that are required to be random; do not use predictable counters where a specification
 requires an unpredictable IV.
 
-The compiled test demonstrates the call:
+The remaining code excerpts come from the test suite. Each `SC_TEST_EXPECT` checks that an operation succeeded
+or that its result matches a known value.
 
 \snippet Tests/Libraries/Cryptography/CryptographyTest.cpp CryptographyRandomSnippet
 
@@ -127,9 +153,13 @@ official NIST CAVP vectors plus deterministic boundary and corruption stress for
 The vectors come from the
 [NIST GCM validation corpus](https://csrc.nist.gov/Projects/Cryptographic-Algorithm-Validation-Program/CAVP-TESTING-BLOCK-CIPHER-MODES).
 
-# HMAC
+# Authenticate a stream with HMAC
 
-`Hmac` is an incremental HMAC-SHA256 or HMAC-SHA384 session:
+Suppose you receive a large file and a MAC from a sender who shares a secret key with you. You can compute
+the MAC while reading the file one buffer at a time. The file stays readable. Before trusting it, compare
+your result with the sender's MAC using a constant-time comparison supplied by your application.
+
+For HMAC-SHA256 or HMAC-SHA384, use the same session for all chunks of one message.
 
 1. Call `setType()` to select and reset the hash family. Every attempt discards any active computation, even on failure.
 2. Call `setKey()` to install a key and start a fresh message.
@@ -143,10 +173,13 @@ the selected hash family, so a new computation still requires `setKey()`.
 
 \snippet Tests/Libraries/Cryptography/CryptographyTest.cpp CryptographyHmacSnippet
 
-The snippet is an RFC known-answer test. Production code should use a secret key of the size and origin required by its
-protocol and should compare received MACs in constant time.
+The key in this test comes from an RFC example. Use the key size and source your protocol requires.
 
-# HKDF
+# Derive keys from a shared secret with HKDF
+
+A protocol may need separate keys for sending and receiving. The `info` input identifies the purpose of each
+derived key. Both peers must use the same bytes for the same purpose. Follow the protocol’s encoding for
+the version, context and key role.
 
 `Hkdf::derive()` implements RFC 5869 extract-and-expand with HMAC-SHA256 or HMAC-SHA384. Output is written directly to
 the caller span and is limited to `255 * HashLen` bytes. An empty salt means the RFC-defined `HashLen` zero octets; an
@@ -154,8 +187,7 @@ empty output span succeeds.
 
 \snippet Tests/Libraries/Cryptography/CryptographyTest.cpp CryptographyHkdfSnippet
 
-Use `info` for domain separation: encode the protocol version, algorithm suite, application context, and purpose of the
-derived key. HKDF is not a password hash and does not make low-entropy passwords suitable key material. See
+HKDF does not turn a low-entropy password into suitable key material. See
 [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) for the construction and guidance.
 
 # Legacy AES-CBC with PKCS#7
@@ -186,7 +218,7 @@ key, IV, block, and padding state owned by the library.
 
 Again, the zero values in this snippet are a known-answer vector, not acceptable production key or IV generation.
 
-# Composing CBC And HMAC With Async Streams
+# Use CBC or HMAC with Async Streams
 
 [Async Streams](@ref library_async_streams) provides header-only `AsyncCipherTransformStreamT` and
 `AsyncHmacWritableStreamT` adapters. They are templates specifically so Cryptography remains synchronous and neither
@@ -221,20 +253,25 @@ The library does not lock caller key buffers into RAM, prevent callers from copy
 compiler, kernel, crash dump, swap configuration, or debugger removes all historical copies. Applications with stronger
 key-erasure requirements need platform-specific memory and process controls in addition to this API.
 
-# Platform support
+# What each backend provides
 
-`queryFeatures()` is the runtime source of truth.
+The native backend uses the operating system for random bytes and cryptographic operations. Sane manages
+the session lifecycle and buffer checks, handles CBC padding and implements HKDF over the selected HMAC.
+On macOS, Sane also implements the GCM construction over CommonCrypto AES. The audit warning applies to
+the entire library, including this integration code.
 
-| Platform target | Secure random | AES-CBC PKCS#7 | AES-GCM | HMAC / HKDF |
-|:----------------|:--------------|:----------------|:--------|:------------|
-| macOS 13+ | CommonCrypto | AES-128 / AES-256 | AES-128 / AES-256 over CommonCrypto AES | SHA-256 / SHA-384 |
-| macOS, `OpenSSL` | CommonCrypto | OpenSSL 3 AES-128 / AES-256 CBC | OpenSSL 3 AES-128 / AES-256 GCM | OpenSSL 3 HMAC SHA-256 / SHA-384 |
-| Windows 10+ | CNG | AES-128 / AES-256 | AES-128 / AES-256 | SHA-256 / SHA-384 |
-| Windows, `OpenSSL` | CNG | OpenSSL 3 AES-128 / AES-256 CBC | OpenSSL 3 AES-128 / AES-256 GCM | OpenSSL 3 HMAC SHA-256 / SHA-384 |
-| Linux, `Native` | `getrandom()` | `AF_ALG cbc(aes)` when available | `AF_ALG gcm(aes)` when available | `AF_ALG hmac(sha256)` / `hmac(sha384)` when available |
-| Linux, `OpenSSL` | `getrandom()` | OpenSSL 3 AES-128 / AES-256 CBC | OpenSSL 3 AES-128 / AES-256 GCM | OpenSSL 3 HMAC SHA-256 / SHA-384 |
-| NetBSD, FreeBSD and OpenBSD, `Native` | `getentropy()` | Unavailable | Unavailable | Unavailable |
-| NetBSD, FreeBSD and OpenBSD, `OpenSSL` | `getentropy()` | OpenSSL 3 AES-128 / AES-256 CBC | OpenSSL 3 AES-128 / AES-256 GCM | OpenSSL 3 HMAC SHA-256 / SHA-384 |
+| Platform | OS random | Native AES-CBC and AES-GCM | Native HMAC and HKDF |
+|:---------|:----------|:---------------------------|:---------------------|
+| macOS 13+ | CommonCrypto | CommonCrypto AES with Sane GCM | CommonCrypto HMAC |
+| Windows 10+ | CNG | CNG | CNG HMAC |
+| Linux | `getrandom()` | AF_ALG `cbc(aes)` and `gcm(aes)` when available | AF_ALG `hmac(sha256)` and `hmac(sha384)` when available |
+| NetBSD, FreeBSD and OpenBSD (experimental) | `getentropy()` | Unavailable | Unavailable |
+
+Both AES modes support 128-bit and 256-bit keys. HMAC and HKDF support SHA-256 and SHA-384.
+On every platform in the table you can explicitly select OpenSSL 3 for these operations if it reports support.
+OpenSSL can allocate memory even during a feature query.
+
+## Linux kernel support
 
 Linux capability reporting probes the running kernel. A Linux build can therefore compile successfully while a
 particular primitive reports unavailable at runtime. AES-GCM additionally requires the kernel's AF_ALG AEAD interface
@@ -245,6 +282,8 @@ Use `algif_aead` only on a security-updated kernel. The interface was affected b
 [CVE-2026-31431](https://ubuntu.com/security/CVE-2026-31431), and some distributions disable its module on affected
 kernels. `queryFeatures()` can detect whether the interface is usable, but it cannot prove that a vendor kernel contains
 all relevant security fixes.
+
+## Finding OpenSSL at runtime
 
 The optional OpenSSL backend loads only an OpenSSL 3 `libcrypto` ABI, requires no OpenSSL headers or link-time
 `libcrypto` dependency, and probes actual provider algorithm initialization. Linux probes `libcrypto.so.3`. NetBSD and
@@ -274,6 +313,12 @@ The tests use shared known answers and compare native and OpenSSL GCM when both 
 The Async Streams tests exercise CBC and HMAC with real sessions. These checks do not establish production use.
 NetBSD, FreeBSD, OpenBSD and Fil-C remain experimental. Further qualification needs native Linux GCM coverage
 on a supported kernel, continued provider testing and feedback from applications using the API.
+
+# Dependencies
+- Dependencies: *(none)*
+- All dependencies: *(none)*
+
+![Dependency Graph](Cryptography.svg)
 
 # Blog
 
