@@ -276,7 +276,10 @@ void SC::CryptographyAsyncStreamsTest::hmacPipelineFanOut()
         { *finishContext->macReady = static_cast<bool>(finishContext->sink->hmac.getMac(*finishContext->mac)); });
 
     bool          pipelineSucceeded = true;
-    AsyncPipeline pipeline          = {&source, {}, {&copySink, &hmacSink}};
+    AsyncPipeline pipeline;
+    pipeline.source   = &source;
+    pipeline.sinks[0] = &copySink;
+    pipeline.sinks[1] = &hmacSink;
     (void)pipeline.eventError.addListener([pipelineSucceeded = &pipelineSucceeded](Result)
                                           { *pipelineSucceeded = false; });
     SC_TEST_EXPECT(pipeline.pipe());

@@ -535,7 +535,9 @@ void SC::AsyncRequestStreamsTest::fileToFile()
 
     // Create Pipeline
 
-    AsyncPipeline pipeline = {&readable, {}, {&writable}};
+    AsyncPipeline pipeline;
+    pipeline.source   = &readable;
+    pipeline.sinks[0] = &writable;
     SC_TEST_EXPECT(pipeline.pipe());
     SC_TEST_EXPECT(pipeline.start());
     //! [AsyncStreamsFilePipelineSnippet]
@@ -721,7 +723,10 @@ void SC::AsyncRequestStreamsTest::fileCompressRemote(AsyncEventLoop& eventLoop, 
     setThreadPoolFor(compressStream, eventLoop, compressionThreadPool, "CompressStream");
 
     // Create first Async Pipeline (file to socket)
-    AsyncPipeline pipeline0 = {&readFileStream, {&compressStream}, {&writeSideStream}};
+    AsyncPipeline pipeline0;
+    pipeline0.source        = &readFileStream;
+    pipeline0.transforms[0] = &compressStream;
+    pipeline0.sinks[0]      = &writeSideStream;
     (void)pipeline0.eventError.addListener([this](Result res) { SC_TEST_EXPECT(res); });
     SC_TEST_EXPECT(pipeline0.pipe());
 
@@ -734,7 +739,10 @@ void SC::AsyncRequestStreamsTest::fileCompressRemote(AsyncEventLoop& eventLoop, 
     setThreadPoolFor(decompressStream, eventLoop, compressionThreadPool, "DecompressStream");
 
     // Create second Async Pipeline (socket to file)
-    AsyncPipeline pipeline1 = {&readSideStream, {&decompressStream}, {&writeFileStream}};
+    AsyncPipeline pipeline1;
+    pipeline1.source        = &readSideStream;
+    pipeline1.transforms[0] = &decompressStream;
+    pipeline1.sinks[0]      = &writeFileStream;
     (void)pipeline1.eventError.addListener([this](Result res) { SC_TEST_EXPECT(res); });
     SC_TEST_EXPECT(pipeline1.pipe());
 
