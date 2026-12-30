@@ -158,6 +158,8 @@ struct SC_ASYNC_FIBERS_EXPORT AsyncFiberIO
     size_t                  commandCount = 0;
     mutable Atomic<int32_t> commandLock  = 0;
 
+    FiberCounter commandSpace;
+
     Atomic<int32_t> pendingOperations = 0;
     uint64_t        ownerThreadID     = 0;
 
@@ -167,7 +169,7 @@ struct SC_ASYNC_FIBERS_EXPORT AsyncFiberIO
     void   operationFinished();
     void   lockCommands() const;
     void   unlockCommands() const;
-    Result enqueueCommand(AsyncFiberCommand& command);
+    Result enqueueCommand(AsyncFiberCommand& command, bool waitForSpace = false);
     Result drainCommandQueue();
     bool   hasPendingCommands() const;
     Result fileReadImpl(const FileDescriptor& file, Span<char> buffer, AsyncFiberFileReadResult& outResult,

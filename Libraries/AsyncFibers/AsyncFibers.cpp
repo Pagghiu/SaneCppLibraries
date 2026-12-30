@@ -659,7 +659,7 @@ void AsyncFiberIO::lockCommands() const
 
 void AsyncFiberIO::unlockCommands() const { commandLock.store(0); }
 
-Result AsyncFiberIO::enqueueCommand(AsyncFiberCommand& command)
+Result AsyncFiberIO::enqueueCommand(AsyncFiberCommand& command, bool waitForSpace)
 {
     if (commands.empty())
     {
@@ -671,10 +671,22 @@ Result AsyncFiberIO::enqueueCommand(AsyncFiberCommand& command)
     }
 
     lockCommands();
-    if (commandCount == commands.sizeInElements())
+    while (commandCount == commands.sizeInElements())
     {
+        if (not waitForSpace)
+        {
+            unlockCommands();
+            return Result::Error(AsyncFibersResultCategory, AsyncFibersError::CommandQueueFull);
+        }
+        // A stop cannot depend on the original operation ever completing. Arm the wake under the queue
+        // lock so a concurrent pop cannot miss it. Several cancelled fibers can compete for one slot.
+        if (commandSpace.value() == 0)
+        {
+            scheduler.add(commandSpace);
+        }
         unlockCommands();
-        return Result::Error(AsyncFibersResultCategory, AsyncFibersError::CommandQueueFull);
+        SC_TRY(scheduler.waitUninterruptible(commandSpace));
+        lockCommands();
     }
 
     const size_t index = (commandHead + commandCount) % commands.sizeInElements();
@@ -716,8 +728,13 @@ Result AsyncFiberIO::drainCommandQueue()
         commands[commandHead] = AsyncFiberCommand();
         commandHead           = (commandHead + 1) % commands.sizeInElements();
         commandCount -= 1;
+        const bool wakeStops = commandSpace.value() != 0;
         unlockCommands();
 
+        if (wakeStops)
+        {
+            SC_ASYNC_FIBERS_TRUST_RESULT(scheduler.done(commandSpace));
+        }
         SC_TRY(command.execute());
     }
 }
@@ -877,7 +894,7 @@ Result AsyncFiberIO::stopOperation(FiberCounter& operationCounter, AsyncRequest&
         AsyncFiberCommand command;
         command.execute = AsyncFiberCommand::Procedure([this, &state]() { return executeStopCommand(&state); });
         // Keep enqueue errors separate: the owner command exclusively writes state.stopResult.
-        const Result enqueueResult = enqueueCommand(command);
+        const Result enqueueResult = enqueueCommand(command, true);
         if (not enqueueResult)
         {
             SC_TRY(scheduler.waitUninterruptible(operationCounter));

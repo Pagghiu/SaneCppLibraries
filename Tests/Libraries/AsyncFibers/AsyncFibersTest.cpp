@@ -143,6 +143,10 @@ struct SC::AsyncFibersTest : public SC::TestCase
         {
             commandQueueOverflow();
         }
+        if (not useRuntimeStacks and test_section("cancel with full command queue"))
+        {
+            cancelWithFullCommandQueue();
+        }
         if (test_section("socket accept"))
         {
             socketAccept();
@@ -1592,6 +1596,52 @@ struct SC::AsyncFibersTest : public SC::TestCase
         SC_TEST_EXPECT(firstTask.isCompleted());
         SC_TEST_EXPECT(firstTask.result());
         SC_TEST_EXPECT(state.thirdResult);
+        SC_TEST_EXPECT(eventLoop.close());
+    }
+
+    void cancelWithFullCommandQueue()
+    {
+        AsyncEventLoop eventLoop;
+        SC_TEST_EXPECT(eventLoop.create());
+        FiberScheduler scheduler;
+        configureScheduler(scheduler);
+        AsyncFiberCommand commands[1];
+        AsyncFiberIO      io(scheduler, eventLoop, commands);
+        FiberTask         first, second;
+        static char       firstMemory[64 * 1024]  = {};
+        static char       secondMemory[64 * 1024] = {};
+        FiberStack        firstStack              = stackForTest({firstMemory, sizeof(firstMemory)});
+        FiberStack        secondStack             = stackForTest({secondMemory, sizeof(secondMemory)});
+
+        auto runWorker = [&scheduler]() -> Result
+        {
+            Result result = Result(true);
+            Thread thread;
+            auto   run = [&scheduler, &result](Thread&) { result = scheduler.runNoWait(); };
+            SC_TRY(thread.start(run));
+            SC_TRY(thread.join());
+            return result;
+        };
+
+        // Start a long timer, then occupy the only command slot before the cancellation reaches the worker.
+        SC_TEST_EXPECT(scheduler.spawn(
+            first, firstStack, FiberTask::Procedure([&io](FiberScheduler&) { return io.sleep(TimeMs{2000}); })));
+        SC_TEST_EXPECT(runWorker());
+        SC_TEST_EXPECT(io.runOwnerNoWait());
+        SC_TEST_EXPECT(scheduler.spawn(second, secondStack,
+                                       FiberTask::Procedure([&io](FiberScheduler&) { return io.sleep(TimeMs{1}); })));
+        SC_TEST_EXPECT(runWorker());
+        SC_TEST_EXPECT(scheduler.requestCancel(first));
+        SC_TEST_EXPECT(runWorker());
+        SC_TEST_EXPECT(not first.isCompleted());
+
+        // Draining one start must let the cancelled worker post its stop without waiting for timer expiry.
+        SC_TEST_EXPECT(io.runOwnerNoWait());
+        SC_TEST_EXPECT(first.status() == FiberTaskStatus::Ready);
+        SC_TEST_EXPECT(runWorker());
+        SC_TEST_EXPECT(io.runUntilComplete());
+        SC_TEST_EXPECT(first.result().isError(AsyncFibersResultCategory, AsyncFibersError::Cancelled));
+        SC_TEST_EXPECT(second.result());
         SC_TEST_EXPECT(eventLoop.close());
     }
 
