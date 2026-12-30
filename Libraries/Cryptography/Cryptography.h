@@ -26,10 +26,11 @@ namespace SC
 /// @n
 /// The native backend uses operating system cryptographic primitives and keeps the core interface synchronous,
 /// allocation-free and span-based. Callers can explicitly select a runtime-loaded OpenSSL 3 backend, whose internal
-/// allocations are outside the library's control. On NetBSD and FreeBSD, select OpenSSL for symmetric operations.
-/// Apple GCM is narrowly composed over CommonCrypto AES.
-/// @warning This is a Draft, unaudited low-level primitive API. Prefer AEAD, keep keys and nonces under an explicit
-/// protocol policy, and use AES-CBC only for compatibility with an existing authenticated construction.
+/// allocations are outside the library's control. On NetBSD, FreeBSD and OpenBSD, select OpenSSL for symmetric
+/// operations. Apple GCM is narrowly composed over CommonCrypto AES.
+/// @warning Unaudited. There has been no formal cryptographic or side-channel audit. MVP describes functionality
+/// only and provides no security assurance, certification or guarantee of suitability. Prefer AEAD, manage keys
+/// and nonces explicitly and reserve unauthenticated AES-CBC for existing authenticated protocols.
 struct SC_CRYPTOGRAPHY_EXPORT Cryptography
 {
     /// @brief Selects the provider used by a cryptographic session.

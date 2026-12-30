@@ -1,28 +1,27 @@
 @page library_cryptography Cryptography
 
-@brief 🟥 Fixed-storage wrappers over native and optional OpenSSL symmetric cryptography APIs
+@brief 🟨 Symmetric cryptography with caller-owned buffers (unaudited)
+
+@warning **Unaudited.** There has been no formal cryptographic or side-channel audit. MVP describes functionality
+only and provides no security assurance, certification or guarantee of suitability for any application.
 
 [TOC]
 
+# Functional MVP
+
 [SaneCppCryptography.h](https://github.com/Pagghiu/SaneCppLibraries/releases/latest/download/SaneCppCryptography.h)
-provides synchronous, caller-buffered access to secure random bytes, AES-GCM, HMAC, HKDF, and legacy AES-CBC with
-PKCS#7 padding. The default `Native` backend delegates to operating-system providers. Apple, Windows, Linux, NetBSD,
-FreeBSD, and OpenBSD callers can explicitly select a runtime-loaded OpenSSL 3 backend. On Apple, the native backend implements the narrowly
-scoped SP 800-38D GCM composition over CommonCrypto AES because CommonCrypto has no public GCM interface. No portable
-AES implementation is included.
+provides synchronous operations on caller-owned buffers. The MVP covers OS random bytes, HMAC and HKDF with SHA-256
+or SHA-384, one-message AES-GCM and legacy AES-CBC with PKCS#7. Both AES modes accept 128-bit and 256-bit keys.
+The API and inline storage sizes may still change.
 
-# Status and security notice
+On macOS, Windows and Linux, query the selected backend before using a primitive. Windows uses CNG. On macOS,
+Sane implements the GCM composition, including GHASH, over CommonCrypto AES. Linux uses `getrandom()` and exposes
+only the symmetric operations available through AF_ALG. Native Linux GCM is conditional and outside the tested
+MVP baseline. Select the optional, allocating OpenSSL 3 backend explicitly if you need GCM there and it reports
+support. There is no automatic fallback. Random bytes always come from the OS.
 
-🟥 **Draft / experimental**
-
-The API, storage sizes, and platform coverage may change while the library is in Draft. The implementation has NIST
-known-answer, deterministic mutation, and cross-platform tests, but it has **not received a formal cryptographic or
-side-channel audit**. No formal audit has been performed or is required for Draft publication; users should judge the
-library accordingly. Treat it as a low-level primitive adapter, not as a complete protocol or a substitute for expert
-review of a security design.
-
-Prefer an authenticated-encryption mode such as AES-GCM whenever it is available. Use AES-CBC only when an existing
-protocol requires that exact construction; CBC encryption by itself does not authenticate ciphertext and is malleable.
+Prefer authenticated encryption. Reserve unauthenticated CBC for compatibility with existing protocols that
+provide authentication. Applications own key management, nonce uniqueness and protocol design.
 
 # Dependencies
 - Dependencies: *(none)*
@@ -112,7 +111,7 @@ For every message encrypted under one key:
 - writable outputs must not overlap nonce or AAD, and the tag must not overlap any other argument;
 - `bytesWritten` is zero on every failure; validation failures leave output spans unchanged;
 - after a sealing backend failure, ciphertext and tag must be treated as unusable;
-- an authentication failure returns `bytesWritten == 0` and clears the supplied plaintext output span.
+- authentication or backend failure in `open()` clears the entire plaintext output span, including unused capacity.
 
 This known-answer test shows the complete operation. Zero keys and nonces are appropriate only for test vectors—real
 callers must generate and manage them according to their protocol:
@@ -261,21 +260,20 @@ feature result and do not affect the native backend.
 
 # Error handling
 
-Every operation returns `SC::Result`. Check every result and propagate failures with `SC_TRY`; do not continue with
-partially produced ciphertext, plaintext, MAC, or derived key material. Error strings are stable diagnostic categories,
-not portable native error codes and not suitable as protocol responses.
+Check each `ResultCryptography` before using output. A successful `queryFeatures()` can report unavailable
+algorithms. Check the individual flags as well. A later operation can still fail.
 
-# Roadmap
+Use `result.isError(CryptographyError::OutputCapacityExceeded)` to distinguish a short buffer from other
+failures. Inspect `detail` and `contextKind` on the original result for the operation and any available size or
+provider diagnostics. Conversion to `Result` preserves the error identity and drops that extra information.
+Keep diagnostics local and discard failed output.
 
-Current Draft goals:
+# Coverage and follow-up
 
-- keep the API small, keep Sane code and the AF_ALG adapter allocation-free, and make OpenSSL allocations explicit;
-- validate every advertised primitive on macOS, Windows, and Linux;
-- retain NetBSD, FreeBSD, and OpenBSD as a lower experimental platform tier with release-specific validation;
-- keep the Apple GCM composition narrow, directly traceable to SP 800-38D, and covered by shared known-answer tests;
-- consider a C binding only after the C++ lifecycle and storage contract stabilizes;
-- keep the absence of a formal audit explicit and use sustained testing, real-world use, and focused community feedback
-  to inform any future maturity change.
+The tests use shared known answers and compare native and OpenSSL GCM when both support both key sizes.
+The Async Streams tests exercise CBC and HMAC with real sessions. These checks do not establish production use.
+NetBSD, FreeBSD, OpenBSD and Fil-C remain experimental. Further qualification needs native Linux GCM coverage
+on a supported kernel, continued provider testing and feedback from applications using the API.
 
 # Blog
 

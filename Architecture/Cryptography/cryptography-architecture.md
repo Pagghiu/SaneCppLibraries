@@ -1,5 +1,15 @@
 # Cryptography Architecture
 
+## Maturity
+
+Functional MVP on macOS, Windows and Linux, subject to maintainer review of
+[CRYPTOGRAPHY-0013](cryptography-0013-bound-functional-mvp.md). The usage evidence comes from repeated
+in-tree integration tests. Independent production use is unverified. Linux AF_ALG GCM is conditional and
+outside the qualified baseline. BSD and Fil-C remain experimental.
+
+**Unaudited.** There has been no formal cryptographic or side-channel audit. MVP describes functionality only
+and provides no security assurance, certification or guarantee of suitability.
+
 ## Purpose
 
 Cryptography provides a small, fixed-storage adapter over secure random, authenticated encryption, legacy block
@@ -38,8 +48,7 @@ Foundation or Common library dependency.
 
 AES-GCM is preferred. AES-CBC is explicitly legacy and unauthenticated. Authentication failures do not report plaintext
 and clear the supplied output span. Native key-object buffers, CBC pending blocks, HMAC state, and HKDF intermediates are
-cleared when their sessions end where the library owns those bytes. Draft status remains visible until sustained use,
-platform coverage, documentation, and maintainer review justify promotion.
+cleared when their sessions end where the library owns those bytes. Provider-owned copies follow provider lifetime rules.
 
 ## Explicitly Excluded Targets
 
@@ -77,4 +86,7 @@ platform coverage, documentation, and maintainer review justify promotion.
 - [CRYPTOGRAPHY-0007 - Offer OpenSSL alongside Linux AF_ALG](cryptography-0007-offer-openssl-alongside-linux-af-alg.md)
 - [CRYPTOGRAPHY-0008 - Load OpenSSL on Apple and Windows](cryptography-0008-load-openssl-on-apple-and-windows.md)
 - [CRYPTOGRAPHY-0009 - Use structured Cryptography result errors](cryptography-0009-use-structured-result-errors.md)
+- [CRYPTOGRAPHY-0010 - Enable Fil-C AF_ALG compatibility](cryptography-0010-enable-filc-af-alg-compatibility.md)
+- [CRYPTOGRAPHY-0011 - Enable Fil-C OpenSSL runtime](cryptography-0011-enable-filc-openssl-runtime.md)
 - [CRYPTOGRAPHY-0012 - Load OpenSSL on BSD](cryptography-0012-load-openssl-on-bsd.md)
+- [CRYPTOGRAPHY-0013 - Bound the functional MVP](cryptography-0013-bound-functional-mvp.md)
