@@ -2,10 +2,10 @@
 
 ## Maturity
 
-Functional MVP on macOS, Windows and Linux, subject to maintainer review of
-[CRYPTOGRAPHY-0013](cryptography-0013-bound-functional-mvp.md). The usage evidence comes from repeated
-in-tree integration tests. Independent production use is unverified. Linux AF_ALG GCM is conditional and
-outside the qualified baseline. BSD and Fil-C remain experimental.
+Cryptography is a functional MVP on macOS, Windows and Linux. Under
+[CRYPTOGRAPHY-0013](cryptography-0013-bound-functional-mvp.md), repeated in-tree integration tests provide
+sufficient usage evidence for MVP. Independent production use is unverified. Linux AF_ALG GCM is conditional
+and outside the qualified baseline. BSD and Fil-C remain experimental.
 
 **Unaudited.** There has been no formal cryptographic or side-channel audit. MVP describes functionality only
 and provides no security assurance, certification or guarantee of suitability.

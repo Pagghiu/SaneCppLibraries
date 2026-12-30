@@ -1,11 +1,10 @@
 # CRYPTOGRAPHY-0013 - Bound the functional MVP
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-30
 
 ## Context
 
-The Draft promotion criteria include sustained use, platform coverage, documentation and maintainer review.
 Since August 2026 the repository has exercised CBC and HMAC in Async Streams pipelines, alongside the direct
 provider tests. This is recurring integration coverage. We found no evidence of sustained independent application
 use. The project needs to distinguish this evidence from production adoption and security evaluation.
@@ -13,8 +12,8 @@ use. The project needs to distinguish this evidence from production adoption and
 ## Decision
 
 Apply [SC-0017](../Global/sc-0017-publish-draft-and-mvp-libraries-deliberately.md) to a functional MVP on macOS,
-Windows and Linux. Accept repeated in-tree integration as usage evidence for this stage, subject to maintainer
-approval. Require independent usage feedback before considering a higher maturity level.
+Windows and Linux. Repeated in-tree integration provides sufficient usage evidence for MVP. Require independent
+usage feedback before considering a higher maturity level.
 
 Keep OS random, HMAC and HKDF (SHA-256 and SHA-384), AES-GCM with 12-byte nonces and 16-byte tags, and legacy
 unauthenticated AES-CBC with PKCS#7. AES keys are 128 or 256 bits. Preserve fixed caller storage, session lifetimes,
