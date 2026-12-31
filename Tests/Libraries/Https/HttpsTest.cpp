@@ -778,9 +778,7 @@ static SC::Result runVerifiedHttpsScenario(SC::uint16_t port, SC::TlsBackendKind
     SC::AsyncEventLoop loop;
     SC_TRY(createHttpsTestEventLoop(loop));
 
-#if SC_PLATFORM_LINUX
-    SC::StringSpan serverAddress = "127.0.0.1";
-#else
+    // Match the address family selected by the client for localhost.
     char resolvedAddressStorage[256] = {};
 
     SC::Span<char> resolvedAddress = resolvedAddressStorage;
@@ -797,7 +795,6 @@ static SC::Result runVerifiedHttpsScenario(SC::uint16_t port, SC::TlsBackendKind
     }
     SC_TRY(resolved);
     SC::StringSpan serverAddress(resolvedAddress, true, SC::StringEncoding::Ascii);
-#endif
 
     using ServerConnection = SC::HttpAsyncConnection<4, 6, 8 * 1024, 8 * 1024>;
     // The scenario runs serially. Reserve space off the Windows stack, but
