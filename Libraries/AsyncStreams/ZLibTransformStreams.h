@@ -23,8 +23,9 @@ struct AsyncZLibTransformStreamT : public AsyncTransformStream
 {
     AsyncZLibTransformStreamT()
     {
-        asyncWork.work.template bind<AsyncZLibTransformStreamT, &AsyncZLibTransformStreamT::work>(*this);
-        asyncWork.callback.template bind<AsyncZLibTransformStreamT, &AsyncZLibTransformStreamT::afterWork>(*this);
+        using Self = AsyncZLibTransformStreamT<T_AsyncEventLoop>;
+        asyncWork.work.template bind<Self, &Self::work>(*this);
+        asyncWork.callback.template bind<Self, &Self::afterWork>(*this);
     }
 
     ZLibStream stream;
