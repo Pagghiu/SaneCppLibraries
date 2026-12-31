@@ -1,0 +1,2026 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sane C++ Live · Particle Universe</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --bg: #090b11;
+        --panel: #101219;
+        --line: #262934;
+        --text: #eef0f6;
+        --mute: #949aaf;
+        --mint: #68f2c0;
+        --mono: "SFMono-Regular", Menlo, Consolas, monospace;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          14px -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        overflow: hidden;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        background: none;
+        border: 0;
+      }
+      button,
+      select,
+      .flex,
+      header,
+      nav,
+      .tools,
+      .row {
+        display: flex;
+        align-items: center;
+      }
+      button {
+        gap: 8px;
+        justify-content: center;
+        transition:
+          background 0.15s,
+          border-color 0.15s;
+      }
+      button:hover {
+        background: #ffffff0d;
+      }
+      button:disabled {
+        opacity: 0.42;
+        cursor: default;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid var(--mint);
+        outline-offset: 3px;
+      }
+      svg {
+        width: 17px;
+        height: 17px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.6;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+      header {
+        height: 66px;
+        padding: 0 24px;
+        gap: 14px;
+        border-bottom: 1px solid var(--line);
+        background: #0d0f15;
+      }
+      .brand {
+        font-size: 20px;
+        letter-spacing: -0.7px;
+        font-weight: 650;
+        gap: 10px;
+      }
+      .brand b {
+        color: var(--mint);
+        font-weight: 550;
+        margin-left: -5px;
+      }
+      .brand svg {
+        height: 33px;
+        width: 33px;
+        color: var(--mint);
+      }
+      .slash {
+        color: #454b60;
+        font-size: 20px;
+      }
+      .project {
+        font-size: 14px;
+        color: #b8bece;
+      }
+      .grow {
+        flex: 1;
+      }
+      .connection {
+        font-size: 12px;
+        gap: 8px;
+        color: #bbc4d0;
+      }
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        background: var(--mint);
+        border-radius: 100%;
+        box-shadow: 0 0 11px #4bf3bb55;
+      }
+      .bad .dot {
+        background: #ff826b;
+      }
+      .btn,
+      .tools {
+        border: 1px solid #343743;
+        background: #171922;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 550;
+      }
+      .btn {
+        height: 35px;
+        padding: 0 13px;
+      }
+      .btn:hover {
+        border-color: #626677;
+        background: #232631;
+      }
+      #benchmark {
+        margin-left: 10px;
+      }
+      main {
+        height: calc(100dvh - 66px);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(365px, 31vw, 452px);
+      }
+      #universe {
+        min-width: 0;
+        position: relative;
+        overflow: hidden;
+        isolation: isolate;
+        background: #05060d;
+        display: flex;
+        flex-direction: column;
+      }
+      #sky {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: -1;
+        cursor: grab;
+        touch-action: none;
+      }
+      #sky:active {
+        cursor: grabbing;
+      }
+      .top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        padding: 27px 28px 0;
+        pointer-events: none;
+      }
+      .tools {
+        pointer-events: all;
+        padding: 2px;
+        gap: 0;
+        background: #11141dcc;
+        backdrop-filter: blur(8px);
+      }
+      .tools button {
+        height: 32px;
+        width: 35px;
+        border-radius: 5px;
+      }
+      .tools i {
+        height: 16px;
+        width: 1px;
+        background: var(--line);
+        margin: 0 2px;
+      }
+      .eyebrow,
+      .label {
+        font: 550 10px var(--mono);
+        letter-spacing: 1.6px;
+        color: var(--mute);
+        text-transform: uppercase;
+      }
+      .eyebrow {
+        color: var(--mint);
+        font-size: 10px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      h1 {
+        font-size: clamp(25px, 2.4vw, 36px);
+        font-weight: 540;
+        letter-spacing: -1.3px;
+        margin: 9px 0 0;
+      }
+      #deck {
+        margin-top: auto;
+        padding: 0 26px 24px;
+        background: linear-gradient(transparent, #070911a8 50%, #080a10de);
+        pointer-events: none;
+      }
+      #meters {
+        display: flex;
+        gap: clamp(22px, 3vw, 60px);
+        align-items: end;
+        margin-bottom: 22px;
+        pointer-events: auto;
+      }
+      .stat strong {
+        font: 500 21px var(--mono);
+        letter-spacing: -0.8px;
+        display: block;
+        margin-top: 6px;
+      }
+      .stat small {
+        font-size: 12px;
+        letter-spacing: 0;
+        color: #969db0;
+      }
+      .stat .label {
+        font-size: 10px;
+        letter-spacing: 1px;
+      }
+      .stat select {
+        font: inherit;
+        padding: 0;
+        appearance: none;
+      }
+      .stat strong.flex {
+        display: flex;
+        gap: 5px;
+      }
+      .stat svg {
+        width: 12px;
+        color: #aaa;
+      }
+      #spark {
+        width: 106px;
+        height: 30px;
+        margin-left: auto;
+      }
+      #presets {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 10px;
+        pointer-events: auto;
+      }
+      .preset {
+        height: 64px;
+        justify-content: flex-start;
+        background: #11141dda;
+        border-radius: 9px;
+        border: 1px solid #2b2f3c;
+        padding: 0 12px 0 5px;
+        gap: 6px;
+        white-space: nowrap;
+        font-size: 13px;
+        font-weight: 530;
+        letter-spacing: -0.2px;
+      }
+      .preset canvas {
+        width: 50px;
+        height: 50px;
+        flex-shrink: 0;
+      }
+      .preset.active {
+        border-color: #53d8ad;
+        background: #102521;
+        color: #8effd3;
+      }
+      .preset:hover {
+        background: #1b202c;
+      }
+      aside {
+        background: var(--panel);
+        border-left: 1px solid var(--line);
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+      }
+      nav {
+        height: 52px;
+        min-height: 52px;
+        gap: 11px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--line);
+        font: 13px var(--mono);
+      }
+      .cpp {
+        font: 700 11px var(--mono);
+        color: #89bdff;
+      }
+      .pill {
+        font: 11px var(--mono);
+        color: #a7adbf;
+        border: 1px solid #303441;
+        border-radius: 5px;
+        padding: 4px 7px;
+      }
+      .icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        color: #abb3c6;
+      }
+      .editor {
+        background: #0d0f16;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        padding: 17px 0 0;
+      }
+      .code {
+        font: clamp(12px, 0.93vw, 14px) / 1.95 var(--mono);
+        letter-spacing: -0.25px;
+        counter-reset: line;
+        overflow: auto;
+      }
+      .line {
+        display: block;
+        position: relative;
+        padding-left: 38px;
+        white-space: pre;
+        min-height: 1.95em;
+      }
+      .line:before {
+        position: absolute;
+        left: 0;
+        content: counter(line);
+        counter-increment: line;
+        color: #525971;
+        width: 38px;
+        flex-shrink: 0;
+        text-align: right;
+        padding-right: 16px;
+        box-sizing: border-box;
+        user-select: none;
+        font-size: 11px;
+      }
+      .k {
+        color: #be99ff;
+      }
+      .fn {
+        color: #77c7ff;
+      }
+      .num {
+        color: #ffc991;
+      }
+      .cm {
+        color: #7d869e;
+      }
+      .sym {
+        color: #8ce5c8;
+      }
+      .entry {
+        position: relative;
+        display: block;
+        flex: 1;
+        margin: 1px 15px 1px 16px;
+        line-height: 1.8;
+        background: #17222a;
+        border-bottom: 1px solid #355146;
+        min-width: 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        border-radius: 3px;
+      }
+      .entry:focus-within {
+        border-color: var(--mint);
+        background: #172c2e;
+      }
+      .entry > span,
+      .entry textarea {
+        display: block;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: inherit;
+        letter-spacing: inherit;
+        padding: 1px 5px;
+        min-height: 1.95em;
+        line-height: inherit;
+        width: 100%;
+        tab-size: 2;
+      }
+      .entry textarea {
+        position: absolute;
+        inset: 0;
+        resize: none;
+        overflow: hidden;
+        caret-color: white;
+        color: transparent;
+        background: none;
+        outline: none;
+        border: none;
+        height: 100%;
+      }
+      .entry textarea::selection {
+        background: #59cbaf55;
+      }
+      .entry > span {
+        pointer-events: none;
+      }
+      .actions {
+        padding: 18px 20px 20px;
+        margin-top: auto;
+      }
+      .hint {
+        color: var(--mute);
+        font-size: 12px;
+        line-height: 1.5;
+        margin: 0 0 13px;
+      }
+      .hint.error {
+        color: #ffa092;
+      }
+      .primary {
+        background: var(--mint);
+        color: #0a201b;
+        font-weight: 650;
+        border-radius: 7px;
+        height: 40px;
+        width: 100%;
+        font-size: 14px;
+      }
+      .primary:hover {
+        background: #92ffda;
+      }
+      kbd {
+        font: 11px var(--mono);
+        opacity: 0.7;
+        border: 1px solid #0a201b40;
+        border-radius: 4px;
+        padding: 1px 4px;
+        margin-left: 4px;
+      }
+      .runtime {
+        border-top: 1px solid var(--line);
+        padding: 21px 21px 18px;
+      }
+      .row {
+        gap: 10px;
+        justify-content: space-between;
+      }
+      .runtime h2,
+      h2 {
+        margin: 0;
+        font-size: 15px;
+        letter-spacing: -0.3px;
+        font-weight: 600;
+      }
+      .runtime .row span {
+        color: var(--mint);
+        font: 11px var(--mono);
+      }
+      .trace {
+        margin: 16px 0 12px;
+      }
+      .stage {
+        display: grid;
+        grid-template-columns: 22px 1fr auto;
+        align-items: center;
+        min-height: 48px;
+        position: relative;
+        gap: 9px;
+      }
+      .stage:not(:last-child):before {
+        content: "";
+        position: absolute;
+        left: 8px;
+        top: calc(50% + 10px);
+        height: calc(100% - 20px);
+        width: 1px;
+        background: #37434d;
+      }
+      .check {
+        color: var(--mint);
+        width: 17px;
+        height: 17px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: #173832;
+      }
+      .check svg {
+        width: 11px;
+        height: 11px;
+        stroke-width: 2.5;
+      }
+      .stage b {
+        font-size: 13px;
+        font-weight: 500;
+        display: block;
+      }
+      .stage code {
+        display: block;
+        font: 11px var(--mono);
+        color: var(--mute);
+        margin-top: 4px;
+      }
+      .stage output {
+        font: 12px var(--mono);
+        color: #d5d9e3;
+      }
+      .foot {
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--mute);
+      }
+      .foot strong {
+        color: #d3d9e5;
+        font-weight: 500;
+      }
+      .focus aside,
+      .focus #deck {
+        display: none;
+      }
+      .focus main {
+        grid-template-columns: 1fr;
+      }
+      dialog {
+        background: #12151f;
+        color: var(--text);
+        width: min(440px, 93vw);
+        padding: 23px;
+        border: 1px solid #353945;
+        border-radius: 14px;
+        box-shadow: 0 25px 100px #000b;
+      }
+      dialog::backdrop {
+        background: #060810ab;
+        backdrop-filter: blur(6px);
+      }
+      #renderTest select,
+      summary {
+        cursor: pointer;
+        color: #a6f5da;
+        font-size: 14px;
+        padding: 8px 0;
+      }
+      #resolution,
+      #pipeline {
+        float: right;
+      }
+      #measure {
+        clear: both;
+        margin: 12px 0;
+      }
+      #report {
+        font:
+          13px/1.65 ui-monospace,
+          monospace;
+      }
+      dialog h2 {
+        font-size: 19px;
+      }
+      dialog p {
+        color: #acb3c5;
+        line-height: 1.6;
+      }
+      dialog code {
+        color: var(--mint);
+      }
+      .result {
+        font: 21px var(--mono);
+        color: var(--mint);
+        margin: 20px 0 8px;
+      }
+      #chart {
+        width: 100%;
+        height: 112px;
+      }
+      #history {
+        max-height: 125px;
+        overflow: auto;
+        margin: 10px 0 20px;
+        color: #bfc7db;
+        font: 12px/1.8 var(--mono);
+      }
+      #history div {
+        display: flex;
+        justify-content: space-between;
+      }
+      @media (max-height: 780px) {
+        .code {
+          line-height: 1.65;
+        }
+        .line {
+          min-height: 1.65em;
+        }
+        .actions {
+          padding-top: 10px;
+          padding-bottom: 14px;
+        }
+        .runtime {
+          padding-top: 15px;
+        }
+        .stage {
+          min-height: 42px;
+        }
+        .trace {
+          margin: 10px 0;
+        }
+        .editor {
+          padding-top: 12px;
+        }
+        .top {
+          padding-top: 20px;
+        }
+        #deck {
+          padding-bottom: 17px;
+        }
+        .preset {
+          height: 58px;
+        }
+      }
+      @media (max-width: 1130px) {
+        .preset {
+          flex-direction: column;
+          justify-content: center;
+          height: 79px;
+          gap: 0;
+          padding: 0;
+          font-size: 12px;
+        }
+        .preset canvas {
+          height: 46px;
+          width: 46px;
+        }
+        #spark {
+          display: none;
+        }
+        #deck {
+          padding-left: 18px;
+          padding-right: 18px;
+        }
+        .top {
+          padding-left: 18px;
+          padding-right: 18px;
+        }
+        .stat strong {
+          font-size: 18px;
+        }
+      }
+      @media (max-width: 850px) {
+        body {
+          overflow: auto;
+        }
+        main {
+          display: block;
+          height: auto;
+        }
+        #universe {
+          height: 76dvh;
+          min-height: 520px;
+        }
+        aside {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+        }
+        .editor {
+          flex: auto;
+        }
+        .code {
+          font-size: 14px;
+        }
+        header {
+          padding: 0 15px;
+          gap: 7px;
+          height: 56px;
+        }
+        .project,
+        .slash,
+        .connection {
+          display: none;
+        }
+        .brand {
+          font-size: 18px;
+        }
+        .focus #universe {
+          height: calc(100dvh - 56px);
+        }
+        #meters {
+          gap: 18px;
+          justify-content: space-between;
+        }
+        .preset {
+          font-size: 11px;
+        }
+        #presets {
+          gap: 5px;
+        }
+        .stat strong {
+          font-size: 16px;
+        }
+        .stat .label {
+          font-size: 9px;
+        }
+        .top {
+          padding: 19px 15px;
+        }
+        #deck {
+          padding: 0 12px 13px;
+        }
+        .tools button {
+          width: 30px;
+        }
+        .tools {
+          margin-top: 9px;
+        }
+      }
+      @media (max-width: 850px) {
+        #universe {
+          position: sticky;
+          top: 0;
+          z-index: 1;
+          height: clamp(355px, 55dvh, 590px);
+          min-height: 0;
+        }
+        #presets {
+          gap: 6px;
+        }
+        .preset {
+          height: 46px;
+          flex-direction: row;
+          font-size: 12px;
+          gap: 4px;
+        }
+        .preset canvas {
+          width: 37px;
+          height: 37px;
+        }
+        #meters {
+          margin-bottom: 11px;
+        }
+        .top {
+          padding-top: 12px;
+        }
+        h1 {
+          font-size: 23px;
+          margin-top: 6px;
+        }
+        #deck {
+          padding-bottom: 10px;
+        }
+        .code {
+          line-height: 1.55;
+        }
+        .line {
+          min-height: 1.55em;
+        }
+        .actions {
+          padding-top: 12px;
+        }
+        .editor {
+          padding-top: 10px;
+        }
+        .editor .hint {
+          margin-bottom: 8px;
+        }
+        nav {
+          height: 40px;
+          min-height: 40px;
+        }
+        .focus #universe {
+          position: relative;
+        }
+      }
+      @media (max-width: 540px) {
+        .preset {
+          height: 62px;
+          flex-direction: column;
+          gap: 0;
+          font-size: 10px;
+        }
+        #universe {
+          height: 49dvh;
+          min-height: 310px;
+        }
+        .stat strong {
+          font-size: 14px;
+        }
+        .code {
+          font-size: 12px;
+        }
+        .stat .label {
+          font-size: 8px;
+        }
+        .eyebrow {
+          font-size: 9px;
+        }
+        .top {
+          padding-top: 10px;
+        }
+      }
+      .compare {
+        display: flex;
+        gap: 12px;
+      }
+      .compare div {
+        flex: 1;
+        background: #1a1e2a;
+        padding: 12px;
+        font-size: 12px;
+        color: #b8c2d5;
+        border-radius: 8px;
+      }
+      .compare b {
+        display: block;
+        color: white;
+        margin-top: 8px;
+        font: 18px var(--mono);
+      }
+      .result {
+        font-size: 18px;
+      }
+      #chart {
+        height: 80px;
+      }
+      #history {
+        max-height: 105px;
+      }
+      dialog {
+        max-height: 94dvh;
+      }
+      /* Present the real editor and worker telemetry over the canvas. */
+      #present { display: none; }
+      @media (min-width: 1000px) {
+        #present { display: flex; }
+        .present main { grid-template-columns: 1fr; }
+        .present aside {
+          position: fixed;
+          left: 3vw;
+          top: calc(50% + 33px);
+          transform: translateY(-50%);
+          width: clamp(360px, 35vw, 630px);
+          max-height: calc(100dvh - 112px);
+          border: 1px solid #3b4056;
+          border-radius: 18px;
+          background: #10131feb;
+          box-shadow: 0 24px 80px #0006;
+        }
+        .present .top, .present #deck { margin-left: calc(clamp(360px, 35vw, 630px) + 4vw); }
+        .present #spark, .present .line:not(:nth-child(n+5):nth-child(-n+8)),
+        .present .stage:last-child, .present #summary { display: none; }
+        .present .code { font-size: clamp(14px, 1.16vw, 21px); }
+        .present .line { padding-left: 19px; }
+        .present .line:before { content: none; }
+        .present .runtime { padding: 18px 20px; }
+        .present .trace { margin: 10px 0 0; }
+        .present .stat strong { font-size: clamp(18px, 1.7vw, 32px); }
+        .present #present { color: var(--mint); }
+        .present .preset { flex: 1; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand flex">
+        <svg viewBox="0 0 36 36">
+          <ellipse cx="18" cy="18" rx="17" ry="7" transform="rotate(-38 18 18)" />
+          <ellipse cx="18" cy="18" rx="17" ry="7" transform="rotate(38 18 18)" />
+          <circle cx="18" cy="18" r="3" fill="currentColor" />
+          <circle cx="30" cy="8" r="2" fill="currentColor" /></svg
+        >Sane C++ <b>Live</b>
+      </div>
+      <span class="slash">/</span><span class="project">Particle Universe</span>
+      <div class="grow"></div>
+      <div class="connection flex"><i class="dot"></i><span id="status">Connecting</span></div>
+      <button class="btn" id="benchmark">
+        <svg viewBox="0 0 24 24"><path d="M3 19V5M3 19h18M6 14l5-5 4 3 6-7M17 5h4v4" /></svg>Benchmark
+      </button>
+    </header>
+    <main>
+      <section id="universe">
+        <canvas id="sky" aria-label="Live particle simulation. Drag to rotate and scroll to zoom."></canvas>
+        <div class="top">
+          <div>
+            <div class="eyebrow" id="scene">PRESET 01 / 04</div>
+            <h1 id="title">Spiral Galaxy</h1>
+          </div>
+          <div class="tools">
+            <button id="pause" aria-label="Pause" title="Pause (space)"></button>
+            <button id="reset" title="Restart simulation" aria-label="Restart simulation">
+              <svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" /></svg></button
+            ><i></i>
+            <button id="present" title="Presentation mode (P)" aria-label="Presentation mode" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><path d="M2 4h20v13H2zM12 17v4M7 21h10M6 9l-2 2 2 2m4-4 2 2-2 2"/></svg>
+            </button>
+            <button id="expand" title="Focus mode (F)" aria-label="Focus mode">
+              <svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5" /></svg>
+            </button>
+          </div>
+        </div>
+        <div id="deck">
+          <div id="meters">
+            <div class="stat">
+              <div class="label">Particles</div>
+              <strong class="flex"
+                ><select id="count" aria-label="Particle count"></select
+                ><svg viewBox="0 0 16 16"><path d="m3 6 5 5 5-5" /></svg
+              ></strong>
+            </div>
+            <div class="stat">
+              <div class="label">Update</div>
+              <strong><span id="ms">—</span><small> ms</small></strong>
+            </div>
+            <div class="stat">
+              <div class="label">Frame rate</div>
+              <strong><span id="fps">—</span><small> fps</small></strong>
+            </div>
+            <canvas id="spark" width="212" height="60"></canvas>
+          </div>
+          <div id="presets"></div>
+        </div>
+      </section>
+      <aside>
+        <nav>
+          <span class="cpp">C++</span> Rule.h
+          <div class="grow"></div>
+          <span class="pill">FTLC · -O3</span
+          ><button class="icon" id="help" aria-label="Expression guide" title="Expression guide">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M9 9a3 3 0 1 1 5 2c-1 1-2 1-2 3m0 3v.1" />
+            </svg>
+          </button>
+        </nav>
+        <section class="editor">
+          <!-- prettier-ignore -->
+          <div class="code">
+<div class="line"><span class="cm">// Particle orbit · polar coordinates</span></div>
+<div class="line"><span class="k">Point</span> <span class="fn">orbit</span>(<span class="k">float</span> r, <span class="k">float</span> a,</div>
+<div class="line">            <span class="k">float</span> s, <span class="k">float</span> t) {</div>
+<div class="line"></div>
+<div class="line">  <span class="k">float</span> radius =</div>
+<div class="line"><div class="entry"><span></span><textarea id="radius" rows="1" maxlength="160" spellcheck="false" aria-label="Radius expression"></textarea></div></div>
+<div class="line">  <span class="k">float</span> angle =</div>
+<div class="line"><div class="entry"><span></span><textarea id="angle" rows="1" maxlength="160" spellcheck="false" aria-label="Angle expression"></textarea></div></div>
+<div class="line"></div>
+<div class="line">  <span class="k">return</span> {radius * <span class="fn">cosf</span>(angle),</div>
+<div class="line">          radius * <span class="fn">sinf</span>(angle)};</div>
+<div class="line">}</div>
+</div>
+          <div class="actions">
+            <p class="hint" id="hint">Edit the highlighted expressions to change the orbit.</p>
+            <button class="primary" id="compile">
+              <svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 10-13h-8z" fill="currentColor" /></svg
+              >Compile &amp; swap <kbd>⌘ ↵</kbd>
+            </button>
+          </div>
+        </section>
+        <section class="runtime">
+          <div class="row">
+            <h2>Sane C++ runtime</h2>
+            <span id="generation">—</span>
+          </div>
+          <div class="trace">
+            <div class="stage">
+              <div class="check"></div>
+              <div><b>Compile worker</b><code>SC::Process</code></div>
+              <output id="buildTime">—</output>
+            </div>
+            <div class="stage">
+              <div class="check"></div>
+              <div><b>Prepare worker</b><code>SC::Process + SC::PipeDescriptor</code></div>
+              <output id="startupTime">—</output>
+            </div>
+            <div class="stage">
+              <div class="check"></div>
+              <div><b>Swap worker</b><code>SC::FileMapping</code></div>
+              <output id="swapTime">—</output>
+            </div>
+            <div class="stage">
+              <div class="check"></div>
+              <div><b>Stream positions</b><code>SC::HttpAsyncServer + SC::AsyncEventLoop</code></div>
+              <output id="stream">—</output>
+            </div>
+          </div>
+          <div class="foot" id="compute" hidden></div>
+          <div class="foot" id="summary">Waiting for the native worker…</div>
+        </section>
+      </aside>
+    </main>
+    <dialog id="guide">
+      <div class="row">
+        <h2>Orbit expressions</h2>
+        <button class="icon" aria-label="Close guide" onclick="this.closest('dialog').close()">✕</button>
+      </div>
+      <p>
+        Edit the two green lines. Numbers are compiled as floats. Use <code>+ - * /</code>, parentheses,
+        <code>sin</code>, <code>cos</code>, <code>sqrt</code> and <code>abs</code>.
+      </p>
+      <p>
+        <code>r</code> &nbsp; Seed radius from 0 to 1<br /><code>a</code> &nbsp; Random angle in radians<br /><code
+          >s</code
+        >
+        &nbsp; Five-arm spiral angle<br /><code>t</code> &nbsp; Elapsed simulation seconds
+      </p>
+      <p>
+        Try <code>0.6 + 0.1 * sin(5 * a + t)</code> for radius and <code>a</code> for angle. Compile to see
+        the particles move to their new orbits.
+      </p>
+      <p>Drag to rotate, scroll to zoom, press Space to pause or F for focus mode. On wide screens press P to present and 1–4 to swap scenes.</p>
+    </dialog>
+    <dialog id="bench">
+      <div class="row">
+        <h2>Particle benchmark</h2>
+        <button class="icon" aria-label="Close benchmark" onclick="this.closest('dialog').close()">
+          ✕
+        </button>
+      </div>
+      <section id="renderTest" hidden>
+        <p>1 s warmup + 10 s of GPU-completed frames. Keep this tab visible.</p>
+        <div>
+          <select aria-label="Sprite size" id="sprites">
+            <option value="1">Original stars</option>
+            <option value="0">Pixel stars</option>
+          </select>
+          <select id="transport" aria-label="Frame transport">
+            <option>HTTP</option>
+            <option disabled>WebSocket</option>
+          </select>
+        </div>
+        <div>
+          <select id="resolution" aria-label="Drawing buffer">
+            <option value="auto">Window size</option>
+            <option value="1080">1920 × 1080</option>
+          </select>
+          <select id="depth" aria-label="Frame queue">
+            <option value="2">2 frame slots</option>
+            <option value="3">3 frame slots</option>
+            <option value="4">4 frame slots</option>
+          </select>
+        </div>
+        <select id="population" aria-label="Benchmark particles">
+          <option value="1000000">1,000,000</option>
+          <option value="1250000">1,250,000</option>
+          <option value="1500000">1,500,000</option>
+          <option value="1750000">1,750,000</option>
+          <option value="2000000">2,000,000</option>
+        </select>
+        <select id="pipeline" aria-label="Update and transport">
+          <option value="4">Pipe · Int16</option>
+          <option value="0">SC thread pool · Float32</option>
+          <option value="5">Single thread · Float32</option>
+        </select>
+        <button class="btn" hidden id="threeMillionStars">3M stars preset</button>
+        <button class="btn" hidden id="threeMillion">3M density preset</button>
+        <button class="primary" id="measure">Run with rendering</button>
+        <div
+          id="comparisons"
+          style="font: 12px/1.6 var(--mono); color: var(--mint); white-space: pre-line"
+        ></div>
+        <p id="report" style="white-space: pre-line; font-variant-numeric: tabular-nums"></p>
+      </section>
+      <details>
+        <summary>Delivery only</summary>
+        <p>
+          Compare 32-bit floats with 16-bit fixed point at 262,144 particles. Search the faster format for
+          the largest batch delivered within <b>8.33 ms</b>.
+        </p>
+        <div class="compare">
+          <div>Float32 · 8 B/point<b id="raw">—</b></div>
+          <div>Int16 · 4 B/point<b id="packed">—</b></div>
+        </div>
+        <div class="result" id="score">Ready</div>
+        <canvas id="chart" width="760" height="224"></canvas>
+        <div id="history"></div>
+        <p class="hint">
+          Median of seven samples per size. Includes native physics, encoding, SC pipes and socket delivery.
+          Excludes drawing. Int16 trades coordinate precision for smaller frames.
+        </p>
+        <button class="primary" id="run">Run benchmark</button>
+      </details>
+    </dialog>
+    <script>
+      const $ = (id) => document.getElementById(id),
+        sky = $("sky"),
+        count = $("count"),
+        fmt = (n) => n.toLocaleString("en-US");
+      const scenes = [
+        ["Spiral Galaxy", "r", "s + t * 0.22 + 0.4 * sin(t + 3 * r)"],
+        ["Pulse Ring", "0.66 + 0.28 * sin(7 * a + t) * r", "a + 0.18 * t"],
+        ["Supernova", "0.2 + 0.85 * r + 0.5 * sin(t + a)", "a + 0.16 * sin(24 * a * a + t)"],
+        ["Rose Nebula", "0.82 * cos(5 * a + t) + 0.18 * r", "a + 0.23 * t"],
+      ];
+      let choice = 0,
+        rotation = 0,
+        zoom = 1,
+        playing = true,
+        reset = true,
+        busy = false,
+        racing = false,
+        dirty = false,
+        online = false;
+      let displayedCount = 0,
+        positions,
+        prevTime = performance.now(),
+        sampleStart = prevTime,
+        frames = 0,
+        total = 0,
+        timings = [],
+        swapCount = 0;
+      const fields = [$("radius"), $("angle")],
+        headers = { "X-SC-Live": "1" };
+      const palettes = [
+        [0.18, 0.68, 1, 0.61, 0.27, 1],
+        [0.12, 0.96, 0.78, 0.06, 0.52, 0.99],
+        [1, 0.34, 0.06, 1, 0.75, 0.22],
+        [1, 0.23, 0.48, 0.64, 0.19, 1],
+      ];
+      for (let n of [8192, 16384, 32768, 65536, 131072, 262144])
+        count.add(new Option(fmt(n), n, n === 65536, n === 65536));
+      document
+        .querySelectorAll(".check")
+        .forEach((el) => (el.innerHTML = '<svg viewBox="0 0 16 16"><path d="m3 8 3 3 7-7"/></svg>'));
+      function random(seed) {
+        return () => {
+          seed ^= seed << 13;
+          seed ^= seed >>> 17;
+          seed ^= seed << 5;
+          return (seed >>> 0) / 4294967296;
+        };
+      }
+      function thumbnail(c, j) {
+        let rng = random(33),
+          ctx = c.getContext("2d");
+        c.width = c.height = 138;
+        ctx.globalCompositeOperation = "lighter";
+        for (let i = 0; i < 2900; i++) {
+          let a = rng() * 6.28,
+            r = 0.035 + 0.96 * rng() ** 1.38,
+            s = (i % 5) * 1.257 + 5.3 * Math.log(r + 0.21) + (rng() - 0.5) * 0.49;
+          let rad = [
+            r,
+            0.66 + 0.28 * Math.sin(7 * a) * r,
+            (0.2 + 0.85 * r + 0.5 * Math.sin(a)) / 1.55,
+            0.82 * Math.cos(5 * a) + 0.18 * r,
+          ][j];
+          let phi = [s, a, a + 0.16 * Math.sin(24 * a * a), a][j];
+          ctx.fillStyle = [r < 0.28 ? "#ffb56a90" : "#887aff80", "#32eac86c", "#ff843476", "#ef49bb88"][j];
+          ctx.fillRect(68 + 60 * rad * Math.cos(phi), 68 + 52 * rad * Math.sin(phi), 1.9, 1.9);
+        }
+      }
+      scenes.forEach(([name], i) => {
+        let b = document.createElement("button");
+        b.className = "preset";
+        b.innerHTML = "<canvas></canvas>" + name;
+        thumbnail(b.firstChild, i);
+        b.onclick = () => loadScene(i);
+        $("presets").append(b);
+      });
+      function setScene(i) {
+        choice = i < 0 ? 0 : i;
+        $("title").textContent = i < 0 ? "Custom Orbit" : scenes[i][0];
+        $("scene").textContent = i < 0 ? "LIVE EDIT" : "PRESET 0" + (i + 1) + " / 04";
+        [...$("presets").children].forEach((b, j) => b.classList.toggle("active", i === j));
+      }
+      function highlight(el) {
+        let target = el.previousElementSibling;
+        target.replaceChildren();
+        let tokens = el.value.match(/[0-9.]+f?|[a-zA-Z]+|./g) || [];
+        for (let token of tokens) {
+          let span = document.createElement("span");
+          span.textContent = token;
+          span.className = /^[.0-9]/.test(token)
+            ? "num"
+            : token.length > 1
+              ? "fn"
+              : /^[rast]$/.test(token)
+                ? "sym"
+                : "";
+          target.append(span);
+        }
+        target.append(";");
+      }
+      function setFields(values) {
+        fields.forEach((f, i) => {
+          f.value = values[i];
+          highlight(f);
+        });
+      }
+      function message(text, error = false) {
+        $("hint").textContent = text;
+        $("hint").classList.toggle("error", error);
+      }
+      fields.forEach((el) => {
+        el.oninput = () => {
+          el.value = el.value.replace(/[\r\n;]/g, "");
+          highlight(el);
+          message("Ready to compile. Your current worker stays active.");
+        };
+        el.onkeydown = (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            compile();
+          }
+        };
+      });
+      function updateInfo(text) {
+        const [id, build, swap, r, a, pause] = text.split("\n");
+        setFields([r, a]);
+        setScene(scenes.findIndex((s) => s[1] === r && s[2] === a));
+        $("generation").textContent = "Worker #" + String(id).padStart(2, "0");
+        document.querySelectorAll(".stage b")[2].textContent =
+          id === "1" ? "Start first worker" : "Swap worker";
+        $("buildTime").textContent = build + " ms";
+        $("startupTime").textContent = (+swap - +pause).toFixed(2) + " ms";
+        $("swapTime").textContent = pause + " ms";
+        $("swapTime").title = "Startup and swap together took " + swap + " ms";
+        $("summary").textContent =
+          id === "1"
+            ? "Native C++ host and worker, both built with FTLC."
+            : swapCount
+              ? fmt(swapCount) + " positions carried into worker #" + id + "."
+              : "Connected to the running FTLC worker.";
+      }
+      async function loadScene(i) {
+        if (busy || racing || test) return;
+        setFields(scenes[i].slice(1));
+        await compile();
+      }
+      async function compile() {
+        if (busy || racing || test) return;
+        busy = true;
+        $("benchmark").disabled = true;
+        $("compile").disabled = true;
+        message("Building and starting the next FTLC worker…");
+        try {
+          let body = fields.map((f) => f.value.trim()).join("\n");
+          let res = await fetch("/build", { method: "POST", headers, body });
+          let text = await res.text();
+          if (!res.ok) throw Error(text);
+          swapCount = displayedCount || +count.value;
+          updateInfo(text);
+          message("Worker swapped. Particle positions preserved.");
+          if (!playing) toggle();
+        } catch (e) {
+          message(e.message + " · Previous worker kept.", true);
+        } finally {
+          busy = false;
+          $("benchmark").disabled = false;
+          $("compile").disabled = false;
+        }
+      }
+      $("compile").onclick = compile;
+      $("help").onclick = () => $("guide").showModal();
+      if (!navigator.platform.includes("Mac")) document.querySelector("kbd").textContent = "Ctrl ↵";
+      function toggle() {
+        invalidate();
+        playing = !playing;
+        setPlay();
+        prevTime = performance.now();
+      }
+      function setPlay() {
+        let label = playing ? "Pause" : "Play";
+        $("pause").title = label + " (space)";
+        $("pause").setAttribute("aria-label", label);
+        $("pause").innerHTML =
+          '<svg viewBox="0 0 24 24" fill="currentColor"><path style="fill:currentColor" d="' +
+          (playing ? "M6 4h3v16H6zM15 4h3v16h-3z" : "M6 4v16l14-8z") +
+          '"/></svg>';
+      }
+      setPlay();
+      $("pause").onclick = toggle;
+      $("reset").onclick = () => {
+        zoom = 1;
+        rotation = 0;
+        reset = true;
+        dirty = true;
+      };
+      count.onchange = () => {
+        dirty = true;
+      };
+      const wide = matchMedia("(min-width: 1000px)");
+      const presenting = () => document.body.classList.contains("present");
+      function present(enabled) {
+        if (enabled) document.body.classList.remove("focus");
+        document.body.classList.toggle("present", enabled);
+        $("present").setAttribute("aria-pressed", String(enabled));
+        resize();
+      }
+      wide.onchange = () => { if (!wide.matches && presenting()) present(false); };
+      $("present").onclick = () => present(!presenting());
+      $("expand").onclick = () => {
+        if (presenting()) present(false);
+        document.body.classList.toggle("focus");
+        resize();
+      };
+      onkeydown = (e) => {
+        if (document.querySelector("dialog[open]")) return;
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          compile();
+          return;
+        }
+        if (e.key === "Escape" && presenting()) return present(false);
+        if (e.target.closest("textarea,select") || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key === "p" && wide.matches && !e.repeat) return present(!presenting());
+        if (presenting() && /^[1-4]$/.test(e.key) && !e.repeat) return loadScene(+e.key - 1);
+        if (e.target.closest("button")) return;
+        if (e.key === " ") {
+          e.preventDefault();
+          toggle();
+        }
+        if (e.key === "f" || (e.key === "Escape" && document.body.classList.contains("focus")))
+          $("expand").click();
+      };
+      let drag = null;
+      sky.onpointerdown = (e) => {
+        drag = [e.clientX, rotation];
+        sky.setPointerCapture(e.pointerId);
+      };
+      sky.onpointermove = (e) => {
+        if (drag) {
+          rotation = drag[1] + (e.clientX - drag[0]) * 0.008;
+          draw();
+        }
+      };
+      sky.onpointerup = sky.onpointercancel = () => (drag = null);
+      sky.onwheel = (e) => {
+        e.preventDefault();
+        zoom = Math.max(0.55, Math.min(3, zoom * Math.exp(-e.deltaY * 0.001)));
+        draw();
+      };
+      let W, H, dpr, cx, cy, scale;
+      const gl = sky.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: true });
+      let render;
+      if (gl) {
+        const program = gl.createProgram();
+        function shader(type, src) {
+          const s = gl.createShader(type);
+          gl.shaderSource(s, "#version 300 es\n" + src);
+          gl.compileShader(s);
+          if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+          gl.attachShader(program, s);
+        }
+        shader(
+          gl.VERTEX_SHADER,
+          `precision highp float;
+ layout(location=0) in vec2 point;
+ uniform vec2 screen,center;
+ uniform float sprite,unit,scale,rotation,density,px,layer;
+ uniform vec3 cold,warm;
+ out vec3 tint;
+ float hash(uint n){n=(n^(n>>16u))*0x7feb352du;n=(n^(n>>15u))*0x846ca68bu;return float(n^(n>>16u))/4294967296.;}
+ void main(){
+ if(layer==4.){
+   vec2 v=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
+   gl_Position=vec4(v,0.,1.);tint=vec3(0.);return;
+ }
+ if(sprite==0. && layer==0.){
+   vec2 xy=point*unit;
+   float c=cos(rotation),s=sin(rotation);
+   vec2 p=mat2(c,s,-s,c)*xy;
+   p.y*=.8;
+   p=mat2(.955,.296,-.296,.955)*p;
+   float q=hash(uint(gl_VertexID)+1u);
+   vec3 base=mix(cold,warm,clamp(.5+p.x*.78-p.y*.48,0.,1.));
+   tint=mix(base,vec3(1.,.55,.25),1.-smoothstep(.02,.12,dot(xy,xy)))*(.25+q*q*2.)*density;
+   gl_PointSize=1.;
+   gl_Position=vec4(((center+p*scale)/screen*2.-1.)*vec2(1.,-1.),0.,1.);
+   return;
+ }
+ uint i=uint(gl_VertexID);float q=hash(i+1u),w=hash(i+357u),z=hash(i+816u);
+ vec2 coord=point*unit;float r=length(coord);
+ float c=cos(rotation),s=sin(rotation);
+ vec2 p=mat2(c,s,-s,c)*coord;
+ p.y*=0.80;
+ p=mat2(.955,.296,-.296,.955)*p;
+ p+=vec2(q-.5,w-.5)*(.008+.034*r)*z;
+ vec2 pos=center+p*scale;
+ vec3 nebula=mix(cold,warm,clamp(.5+p.x*.78-p.y*.48+.32*(z-.5),0.,1.));
+ nebula=mix(nebula,vec3(1.,.32,.16),1.-smoothstep(.07,.38,r+.13*(w-.5)));
+ nebula=mix(nebula,vec3(1.,.83,.48),1.-smoothstep(.02,.16,r));
+ float lum=(.23+pow(q,5.)*1.2+pow(w,55.)*2.6)*(1.-smoothstep(.68,1.1,r)*.77);
+ tint=mix(nebula,vec3(.85,.91,1.),z*z*.42)*lum*density;
+ gl_PointSize=px*(1.+q*1.12+pow(w,35.)*2.2);
+
+ if(layer==1.) {gl_PointSize=px*(7.+q*15.);tint*=.048;}
+ if(layer==2.) {gl_PointSize=px*(40.+q*75.);tint*=.019;}
+ if(layer==3.){pos=vec2(q,w)*screen;gl_PointSize=px*(.8+z*z*1.6);tint=vec3(.6,.72,1.)*(.09+pow(z,8.)*.77);}
+ gl_Position=vec4((pos/screen*2.-1.)*vec2(1.,-1.),0.,1.);
+ }`,
+        );
+        shader(
+          gl.FRAGMENT_SHADER,
+          `precision highp float;
+ uniform float sprite,layer,scale,rotation;
+ uniform vec2 center,screen;
+ uniform vec3 cold,warm;
+ uniform highp sampler2D field;
+ in vec3 tint;out vec4 color;
+ vec3 densityColor(){
+   vec2 d=(vec2(gl_FragCoord.x,screen.y-gl_FragCoord.y)-center)/scale;
+   vec2 p=mat2(.955,-.296,.296,.955)*d;
+   p.y/=.8;
+   float c=cos(rotation),s=sin(rotation);
+   vec2 uv=mat2(c,-s,s,c)*p*.25+.5;
+   if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return vec3(0.);
+   float hits=textureLod(field,uv,0.).r*255.;
+   float glow=textureLod(field,uv,3.).r*255.;
+   float haze=textureLod(field,uv,5.).r*255.;
+   vec3 base=mix(cold,warm,clamp(.5+d.x*.78-d.y*.48,0.,1.));
+   base=mix(base,vec3(1.,.44,.2),1.-smoothstep(.04,.31,length(p)));
+   float light=.055*hits+.012*glow+.005*haze;
+   return 1.-exp(-light*base-vec3(.055*light*light));
+ }
+ void main(){if(layer==4.){color=vec4(densityColor(),1.);return;}if(sprite==0. && layer==0.){color=vec4(tint,1.);return;}vec2 p=gl_PointCoord*2.-1.;float d=dot(p,p);float k=max(0.,1.-d);color=vec4(tint*k*k,1.);}`,
+        );
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+        gl.useProgram(program);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        const field = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, field);
+        gl.texStorage2D(gl.TEXTURE_2D, 11, gl.R8, 1024, 1024);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.enableVertexAttribArray(0);
+        const loc = (name) => gl.getUniformLocation(program, name);
+        const uni = Object.fromEntries(
+          [
+            "sprite",
+            "unit",
+            "screen",
+            "center",
+            "scale",
+            "rotation",
+            "density",
+            "px",
+            "cold",
+            "warm",
+            "layer",
+          ].map((k) => [k, loc(k)]),
+        );
+        render = () => {
+          gl.viewport(0, 0, W, H);
+          gl.clearColor(0.015, 0.019, 0.042, 1);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          const raster = positions instanceof Uint8Array;
+          if (!raster) {
+            gl.enableVertexAttribArray(0);
+            gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STREAM_DRAW);
+            const packed = positions instanceof Int16Array;
+            gl.vertexAttribPointer(0, 2, packed ? gl.SHORT : gl.FLOAT, false, 0, 0);
+            gl.uniform1f(uni.unit, packed ? 1 / 4095 : 1);
+          }
+          let n = displayedCount,
+            col = palettes[choice];
+          gl.uniform2f(uni.screen, W, H);
+          gl.uniform2f(uni.center, cx, cy);
+          gl.uniform1f(uni.scale, scale * zoom);
+          gl.uniform1f(uni.rotation, rotation);
+          gl.uniform1f(uni.px, dpr);
+          gl.uniform1f(uni.sprite, +$("sprites").value);
+          gl.uniform1f(
+            uni.density,
+            Math.min(2.4, Math.pow(65536 / n, 0.6)) * Math.min(1, scale / (350 * dpr)),
+          );
+          gl.uniform3fv(uni.cold, col.slice(0, 3));
+          gl.uniform3fv(uni.warm, col.slice(3));
+          if (raster) {
+            gl.disableVertexAttribArray(0);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 1024, gl.RED, gl.UNSIGNED_BYTE, positions);
+            gl.generateMipmap(gl.TEXTURE_2D);
+            gl.uniform1f(uni.layer, 4);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            return;
+          }
+          for (let [layer, num] of [
+            [3, Math.min(1350, n)],
+            [2, Math.min(2250, n)],
+            [1, Math.min(16384, n)],
+            [0, n],
+          ]) {
+            gl.uniform1f(uni.layer, layer);
+            gl.drawArrays(gl.POINTS, 0, num);
+          }
+        };
+      } else {
+        const ctx = sky.getContext("2d", { alpha: false });
+        render = () => {
+          ctx.fillStyle = "#050611";
+          ctx.fillRect(0, 0, W, H);
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(0.3);
+          ctx.scale(1, 0.8);
+          ctx.rotate(rotation);
+          ctx.globalCompositeOperation = "lighter";
+          const colors = palettes[choice],
+            pixel = dpr * 1.4;
+          const shades = [0, 3].map(
+            (i) =>
+              "rgba(" +
+              colors
+                .slice(i, i + 3)
+                .map((v) => Math.floor(255 * v))
+                .join(",") +
+              ",.46)",
+          );
+          for (let i = 0; i < positions.length; i += 2) {
+            let x = positions[i],
+              y = positions[i + 1];
+            ctx.fillStyle = x * x + y * y < 0.05 ? "#ffb36b70" : shades[x > y ? 1 : 0];
+            ctx.fillRect(x * scale * zoom, y * scale * zoom, pixel, pixel);
+          }
+          ctx.restore();
+        };
+      }
+      let fixedSize = false, lastDraw = 0;
+      function draw() {
+        const now = performance.now();
+        if (presenting() && playing && !drag && !test)
+          rotation += Math.min(50, now - lastDraw) * 0.00009;
+        lastDraw = now;
+        if (positions) render();
+      }
+      function resize() {
+        dpr = Math.min(devicePixelRatio, 1.65);
+        W = sky.width = fixedSize ? 1920 : Math.round(sky.clientWidth * dpr);
+        H = sky.height = fixedSize ? 1080 : Math.round(sky.clientHeight * dpr);
+        const inset = presenting() && !fixedSize ? document.querySelector("aside").getBoundingClientRect().right * dpr : 0;
+        cx = (W + inset) * 0.5;
+        const full = fixedSize || document.body.classList.contains("focus");
+        cy = H * 0.5 - (full ? 0 : 26 * dpr);
+        scale = Math.min((W - inset) * 0.525, (H - (full ? 0 : 110 * dpr)) * 0.655);
+        draw();
+      }
+      new ResizeObserver(resize).observe(sky);
+      resize();
+      function spark(ms) {
+        timings.push(ms);
+        if (timings.length > 48) timings.shift();
+        const ctx = $("spark").getContext("2d");
+        ctx.clearRect(0, 0, 212, 60);
+        ctx.beginPath();
+        timings.forEach((x, i) => ctx.lineTo(i * 4.5, 53 - Math.min(47, x * 28)));
+        ctx.strokeStyle = "#69edbd";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      function openStream() {
+        const socket = new WebSocket("ws://" + location.host + "/stream");
+        const queue = [];
+        socket.binaryType = "arraybuffer";
+        socket.onopen = () => {
+          for (const q of queue) socket.send(q.params);
+        };
+        socket.onmessage = (event) => queue.shift()?.resolve(event.data);
+        socket.onclose = () => {
+          for (const q of queue.splice(0)) q.reject(Error("Stream closed"));
+          if (test?.socket === socket) finish("WebSocket disconnected");
+        };
+        socket.request = (params) =>
+          new Promise((resolve, reject) => {
+            if (socket.readyState > 1) return reject(Error("Stream closed"));
+            queue.push({ params, resolve, reject });
+            if (socket.readyState === 1) socket.send(params);
+          });
+        return socket;
+      }
+      async function frame(n, dt, restart = false, trial = 0, onHeaders) {
+        const start = performance.now(),
+          packed = trial === 3 || trial === 4 || trial === 7;
+        const params = n + "," + dt.toFixed(5) + "," + (trial || (restart ? 1 : 0));
+        const socket = test?.socket;
+        let worker,
+          data,
+          offset = 0;
+        if (socket) {
+          const body = socket.request(params);
+          onHeaders?.();
+          data = await body;
+          worker = new Float32Array(data, 0, 1)[0];
+          offset = 4;
+        } else {
+          const res = await fetch("/frame?" + params, { headers });
+          if (!res.ok) throw Error("Frame lost");
+          const body = res.arrayBuffer();
+          onHeaders?.();
+          data = await body;
+          worker = +res.headers.get("X-Worker-Ms");
+        }
+        if (
+          data.byteLength !== offset + 8 + (trial === 8 ? 1024 * 1024 : (packed ? 4 : 8) * n) ||
+          new Uint32Array(data, offset + 4, 1)[0] !== n
+        )
+          throw Error("Incomplete frame");
+        return {
+          worker,
+          elapsed: performance.now() - start,
+          ms: new Float32Array(data, offset, 1)[0],
+          count: n,
+          xy:
+            trial === 8
+              ? new Uint8Array(data, offset + 8)
+              : packed
+                ? new Int16Array(data, offset + 8)
+                : new Float32Array(data, offset + 8),
+        };
+      }
+      function connection(ok) {
+        online = ok;
+        $("status").textContent = ok ? "Native connected" : "Reconnecting…";
+        $("status").parentElement.classList.toggle("bad", !ok);
+      }
+      let mode = 0,
+        pending = false,
+        ready = [],
+        epoch = 0,
+        test = null;
+      function invalidate() {
+        epoch++;
+        pending = false;
+        ready = [];
+      }
+      function produce() {
+        if (
+          pending ||
+          ready.length >= (test?.depth ?? 2) ||
+          racing ||
+          document.hidden ||
+          (!playing && !dirty && !reset)
+        )
+          return;
+        pending = true;
+        const now = performance.now(),
+          dt = Math.min(0.09, (now - prevTime) / 1000),
+          restart = reset,
+          id = epoch;
+        prevTime = now;
+        dirty = reset = false;
+        // Reserve in simulation order. HTTP advances on headers. WebSocket can
+        // immediately queue the next request on its ordered connection.
+        const slot = {};
+        ready.push(slot);
+        frame(+count.value, dt, restart, restart ? 0 : mode, () => {
+          if (epoch !== id) return;
+          pending = false;
+          if (playing && online && !dirty && !reset) produce();
+        })
+          .then((data) => {
+            slot.data = data;
+          })
+          .catch(() => {
+            if (epoch !== id) return;
+            invalidate();
+            connection(false);
+            if (test) finish("Connection interrupted");
+          });
+      }
+      let comparisonKey = "",
+        scores = {};
+      function finish(message) {
+        invalidate();
+        test.socket?.close();
+        for (const fence of test.fences) gl.deleteSync(fence);
+        test = null;
+        if (fixedSize) {
+          fixedSize = false;
+          sky.style.objectFit = "";
+          resize();
+        }
+        $("report").textContent = message;
+        $("benchmark").innerHTML = benchmarkLabel;
+        if (!$("bench").open) $("bench").showModal();
+      }
+      const benchmarkLabel = $("benchmark").innerHTML;
+      $("measure").onclick = () => {
+        if (racing || busy || test) return;
+        $("bench").close();
+        if (!playing) toggle();
+        count.value = $("population").value;
+        mode = +$("pipeline").value;
+        invalidate();
+        fixedSize = $("resolution").value === "1080";
+        if (fixedSize) {
+          sky.style.objectFit = "contain";
+          resize();
+        }
+        test = {
+          depth: +$("depth").value,
+          socket: $("transport").value === "WebSocket" ? openStream() : null,
+          count: +count.value,
+          start: performance.now() + 1000,
+          width: W,
+          height: H,
+          fences: [],
+          samples: [],
+          ticks: 0,
+          done: 0,
+        };
+      };
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          invalidate();
+          if (test) finish("Tab hidden. Run again.");
+        }
+      });
+      function poll(now) {
+        const t = test;
+        if (
+          document.hidden ||
+          busy ||
+          !playing ||
+          W !== t.width ||
+          H !== t.height ||
+          +count.value !== t.count ||
+          reset ||
+          gl.isContextLost()
+        )
+          return finish("Scene changed or hidden. Run again.");
+        const left = Math.max(0, Math.ceil((t.start + 10000 - now) / 1000));
+        if (t.left !== left) {
+          t.left = left;
+          $("benchmark").textContent = "Stop · " + left + " s";
+        }
+        if (now < t.start) return;
+        while (t.fences.length) {
+          const status = gl.clientWaitSync(t.fences[0], 0, 0);
+          if (status === gl.TIMEOUT_EXPIRED) break;
+          if (status === gl.WAIT_FAILED) return finish("GPU wait failed");
+          gl.deleteSync(t.fences.shift());
+          t.done++;
+        }
+        if (now - t.start < 10000) {
+          t.ticks++;
+          return;
+        }
+        if (gl.getError() !== gl.NO_ERROR) return finish("WebGL error. Run again.");
+        if (!t.done) return finish("No GPU completions");
+        const seconds = (now - t.start) / 1000;
+        let lines = [
+          $("transport").value +
+            " · " +
+            t.depth +
+            " slots · " +
+            (mode === 8 ? "Density" : $("sprites").selectedOptions[0].text) +
+            " · " +
+            fmt(t.count) +
+            " particles · " +
+            $("pipeline").selectedOptions[0].text +
+            " · " +
+            W +
+            " × " +
+            H,
+          (t.done / seconds).toFixed(2) +
+            " fps · " +
+            t.done +
+            " completed / " +
+            t.samples.length +
+            " submitted · " +
+            seconds.toFixed(3) +
+            " s",
+          (t.ticks / seconds).toFixed(2) +
+            " browser ticks/s · " +
+            (t.ticks - t.samples.length) +
+            " without a new frame",
+          "Median / p95 in ms",
+        ];
+        [
+          "Update + encode",
+          mode >= 7 ? "Shared handoff + dispatch" : "Worker pipe + dispatch",
+          "Transport + queue + browser",
+          "Full request",
+          "WebGL submission",
+        ].forEach((label, i) => {
+          const a = t.samples.map((row) => row[i]).sort((a, b) => a - b);
+          lines.push(
+            label + "   " + [0.5, 0.95].map((p) => a[Math.ceil(a.length * p) - 1].toFixed(2)).join(" / "),
+          );
+        });
+        const key = [
+          $("generation").textContent,
+          t.count,
+          W,
+          H,
+          mode === 7 ? 4 : mode,
+          t.depth,
+          $("sprites").value,
+        ].join("/");
+        if (key !== comparisonKey) {
+          comparisonKey = key;
+          scores = {};
+        }
+        scores[$("transport").value + (mode >= 7 ? " shared" : " pipe")] =
+          (t.done / seconds).toFixed(2) + " fps · " + (t.ticks - t.samples.length) + " empty ticks";
+        $("comparisons").textContent = Object.entries(scores)
+          .map(([name, value]) => name + "  " + value)
+          .join("\n");
+        finish(lines.join("\n"));
+      }
+      async function loop() {
+        if (test) poll(performance.now());
+        if (
+          document.hidden ||
+          racing ||
+          (!playing && !dirty && !reset && !pending && !ready.length)
+        ) {
+          prevTime = performance.now();
+          if (!playing) $("fps").textContent = "0";
+          requestAnimationFrame(loop);
+          return;
+        }
+        if (!online) {
+          try {
+            const res = await fetch("/info", { headers });
+            if (!res.ok) throw Error();
+            updateInfo(await res.text());
+            if (gl && res.headers.has("X-Worker-Ms") && $("renderTest").hidden) {
+              $("renderTest").hidden = false;
+              if (res.headers.has("X-Live-Stream")) {
+                $("transport").options[1].disabled = false;
+                for (let n = 2100000; n <= 4000000; n += 100000) {
+                  $("population").add(new Option(fmt(n), n));
+                }
+              }
+              for (const n of [524288, 1000000, 1048576, 1250000, 1500000, 1750000, 2000000])
+                count.add(new Option(fmt(n), n));
+              for (const o of $("population").options)
+                if (+o.value > 2000000) count.add(new Option(o.text, o.value));
+              count.value = "1000000";
+              if (res.headers.has("X-Live-Shared")) {
+                $("pipeline").add(new Option("Shared memory · Int16", 7, true, true), 0);
+                $("pipeline").add(new Option("Shared · Density grid", 8), 1);
+                const preset = (pipeline) => {
+                  $("sprites").value = "1";
+                  $("pipeline").value = pipeline;
+                  $("pipeline").onchange();
+                  $("population").value = "3000000";
+                  $("depth").value = "3";
+                  $("transport").value = "WebSocket";
+                };
+                $("threeMillionStars").hidden = $("threeMillion").hidden = false;
+                $("threeMillionStars").onclick = () => preset("7");
+                $("threeMillion").onclick = () => preset("8");
+                $("pipeline").onchange = () => {
+                  $("sprites").disabled = $("pipeline").value === "8";
+                };
+              }
+              mode = +$("pipeline").value;
+            }
+            connection(true);
+          } catch {
+            connection(false);
+            setTimeout(() => requestAnimationFrame(loop), 800);
+            return;
+          }
+        }
+        if (reset || dirty) invalidate();
+        const data = ready[0]?.data;
+        if (data) ready.shift();
+        produce();
+        if (data) {
+          displayedCount = data.count;
+          positions = data.xy;
+          const now = performance.now();
+          draw();
+
+          if (test && now >= test.start && test.ticks) {
+            const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+            gl.flush();
+            if (!fence) finish("GPU sync unavailable");
+            else {
+              test.fences.push(fence);
+              test.samples.push([
+                data.ms,
+                data.worker - data.ms,
+                data.elapsed - data.worker,
+                data.elapsed,
+                performance.now() - now,
+              ]);
+            }
+          }
+          frames++;
+          total += data.ms;
+          if (now - sampleStart > 450) {
+            spark(total / frames);
+            if (!$("renderTest").hidden) {
+              $("compute").hidden = false;
+              $("compute").textContent =
+                (mode === 5 || +count.value < 32768 ? "Single thread" : "SC::ThreadPool · 12 threads") +
+                (mode === 8
+                  ? " · density grid"
+                  : mode === 7
+                    ? " · shared Int16"
+                    : mode === 4
+                      ? " · Int16"
+                      : " · Float32");
+            }
+            $("fps").textContent = Math.round((1000 * frames) / (now - sampleStart));
+            $("ms").textContent = (total / frames).toFixed(2);
+            $("stream").textContent = (positions.byteLength / 1024).toFixed(0) + " KiB";
+            frames = total = 0;
+            sampleStart = now;
+          }
+        }
+        requestAnimationFrame(loop);
+      }
+      $("benchmark").onclick = () => {
+        if (test) return finish("Stopped");
+        if (!busy) $("bench").showModal();
+      };
+      $("bench").onclose = () => {
+        racing = false;
+      };
+      $("run").onclick = async () => {
+        if (racing || busy || test) return;
+        invalidate();
+        racing = true;
+        $("run").disabled = true;
+        $("history").replaceChildren();
+        const ctx = $("chart").getContext("2d");
+        ctx.clearRect(0, 0, 760, 224);
+        const values = [];
+        let lo = 0,
+          hi = 129;
+        const results = [[], []],
+          median = (xs) => xs.sort((a, b) => a - b)[3];
+        $("raw").textContent = $("packed").textContent = "…";
+        $("score").textContent = "Comparing frame sizes…";
+        try {
+          for (let i = 0; i < 8; i++) {
+            for (let j of i % 2 ? [1, 0] : [0, 1]) {
+              if (!racing) return;
+              const start = performance.now();
+              await frame(262144, 0.016, false, 2 + j);
+              if (i) results[j].push(performance.now() - start);
+            }
+          }
+          const [raw, packed] = results.map(median),
+            format = packed < raw ? 3 : 2;
+          $("raw").textContent = raw.toFixed(2) + " ms";
+          $("packed").textContent = packed.toFixed(2) + " ms";
+          while (hi - lo > 1 && racing) {
+            const k = Math.floor((lo + hi) / 2),
+              n = k * 8192;
+            $("score").textContent = "Testing " + fmt(n) + "…";
+            let times = [];
+            for (let i = 0; i < 8 && racing; i++) {
+              let start = performance.now();
+              await frame(n, 0.016, false, format);
+              if (i) times.push(performance.now() - start);
+            }
+            if (!racing) return;
+            const m = times.sort((a, b) => a - b)[3],
+              pass = m <= 8.33;
+            if (pass) lo = k;
+            else hi = k;
+            values.push([n, m, pass]);
+            let row = document.createElement("div");
+            row.innerHTML =
+              "<span>" +
+              fmt(n) +
+              "</span><span>" +
+              m.toFixed(2) +
+              ' ms</span><span style="color:' +
+              (pass ? "#68f2c0" : "#ff9679") +
+              '">' +
+              (pass ? "PASS" : "OVER") +
+              "</span>";
+            $("history").prepend(row);
+            ctx.clearRect(0, 0, 760, 224);
+            let max = Math.max(9, ...values.map((v) => v[1]));
+            ctx.fillStyle = "#787f94";
+            ctx.fillRect(0, 214 - (8.33 / max) * 190, 760, 2);
+            values.forEach(([n, m, pass], i) => {
+              ctx.fillStyle = pass ? "#68f2c0" : "#ff9679";
+              ctx.fillRect(8 + i * 94, 214 - (m / max) * 190, 80, (m / max) * 190);
+            });
+          }
+          $("score").textContent =
+            lo === 0
+              ? "Budget exceeded"
+              : fmt(lo * 8192) +
+                (lo === 128 ? " · cap" : " particles") +
+                (format === 3 ? " · Int16" : " · Float32");
+        } catch (e) {
+          $("score").textContent = "Connection interrupted";
+        } finally {
+          racing = false;
+          $("run").disabled = false;
+          $("run").textContent = "Run again";
+          sampleStart = prevTime = performance.now();
+          frames = total = 0;
+        }
+      };
+      loop();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+// The controller replaces just the two validated expressions.
+inline Point orbit(float r, float a, float s, float t)
+{{
+    float radius = {};
+    float angle = {};
+    return {{radius * cosf(angle), radius * sinf(angle)}};
+}}
