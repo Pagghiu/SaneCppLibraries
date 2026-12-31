@@ -788,13 +788,13 @@ static const char* openSSL3DigestName(Cryptography::HashType type)
     return "SHA256";
 }
 
-static void openSSL3MacParameters(OpenSSL3API& api, Cryptography::HashType type, OpenSSL3Param (&parameters)[2],
-                                  char (&digestName)[7])
+static void openSSL3MacParameters(Cryptography::HashType type, OpenSSL3Param (&parameters)[2], char (&digestName)[7])
 {
     const char* source = openSSL3DigestName(type);
     memcpy(digestName, source, sizeof(digestName));
-    parameters[0] = api.paramUtf8String("digest", digestName, 0);
-    parameters[1] = api.paramEnd();
+    parameters[0] = OpenSSL3Param{"digest", detail::OpenSSL3Utf8String, digestName, sizeof(digestName) - 1,
+                                  detail::OpenSSL3Unmodified};
+    parameters[1] = OpenSSL3Param{};
 }
 
 static bool openSSL3CipherSupported(const char* name, bool disablePadding)
@@ -831,7 +831,7 @@ static bool openSSL3MacSupported(Cryptography::HashType type)
     OpenSSL3MacCtx*    context = mac == nullptr ? nullptr : api.macContextNew(mac);
     OpenSSL3Param      parameters[2];
     char               digestName[7];
-    openSSL3MacParameters(api, type, parameters, digestName);
+    openSSL3MacParameters(type, parameters, digestName);
     uint8_t key = 0;
 
     const bool supported = context != nullptr and api.macInit(context, &key, sizeof(key), parameters) == 1;
@@ -2217,8 +2217,9 @@ struct OpenSSL3AeadBackendImplementation
         secureClear(finalOutput);
 
         OpenSSL3Param tagParameters[2];
-        tagParameters[0] = api.paramOctetString("tag", tag.data(), GCMTagSize);
-        tagParameters[1] = api.paramEnd();
+        tagParameters[0] =
+            OpenSSL3Param{"tag", detail::OpenSSL3OctetString, tag.data(), GCMTagSize, detail::OpenSSL3Unmodified};
+        tagParameters[1] = OpenSSL3Param{};
         if (result and api.cipherGetParams(context, tagParameters) != 1)
             result = {CryptographyError::BackendOperationFailed,
                       CryptographyErrorDetail::OpenSSL3AeadGetAuthenticationTag};
@@ -2254,8 +2255,9 @@ struct OpenSSL3AeadBackendImplementation
             result = transform(api, ciphertext, plaintext, bytesWritten);
 
         OpenSSL3Param tagParameters[2];
-        tagParameters[0] = api.paramOctetString("tag", const_cast<uint8_t*>(tag.data()), GCMTagSize);
-        tagParameters[1] = api.paramEnd();
+        tagParameters[0] = OpenSSL3Param{"tag", detail::OpenSSL3OctetString, const_cast<uint8_t*>(tag.data()),
+                                         GCMTagSize, detail::OpenSSL3Unmodified};
+        tagParameters[1] = OpenSSL3Param{};
         if (result and api.cipherSetParams(context, tagParameters) != 1)
             result = {CryptographyError::BackendOperationFailed,
                       CryptographyErrorDetail::OpenSSL3AeadSetAuthenticationTag};
@@ -2432,7 +2434,7 @@ struct OpenSSL3HmacBackendImplementation
 
         OpenSSL3Param parameters[2];
         char          digestName[7];
-        openSSL3MacParameters(api, type, parameters, digestName);
+        openSSL3MacParameters(type, parameters, digestName);
         uint8_t        emptyKey = 0;
         const uint8_t* keyData  = key.empty() ? &emptyKey : key.data();
         if (api.macInit(context, keyData, key.sizeInBytes(), parameters) != 1)

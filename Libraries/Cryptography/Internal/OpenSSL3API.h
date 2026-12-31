@@ -58,6 +58,15 @@ namespace SC
 {
 namespace detail
 {
+// Values from OpenSSL core.h and params.h for aggregate OSSL_PARAM initializers.
+static constexpr unsigned int OpenSSL3Utf8String  = 4;
+static constexpr unsigned int OpenSSL3OctetString = 5;
+static constexpr size_t       OpenSSL3Unmodified  = static_cast<size_t>(-1);
+#if SC_CRYPTOGRAPHY_OPENSSL3_USE_HEADERS
+static_assert(OpenSSL3Utf8String == OSSL_PARAM_UTF8_STRING);
+static_assert(OpenSSL3OctetString == OSSL_PARAM_OCTET_STRING);
+#endif
+
 struct OpenSSL3API
 {
     using ResolveSymbol = void* (*)(void* library, const char* name);
@@ -87,10 +96,6 @@ struct OpenSSL3API
     int (*macInit)(OpenSSL3MacCtx*, const uint8_t*, size_t, const OpenSSL3Param*) = nullptr;
     int (*macUpdate)(OpenSSL3MacCtx*, const uint8_t*, size_t)                     = nullptr;
     int (*macFinal)(OpenSSL3MacCtx*, uint8_t*, size_t*, size_t)                   = nullptr;
-
-    OpenSSL3Param (*paramUtf8String)(const char*, char*, size_t)  = nullptr;
-    OpenSSL3Param (*paramOctetString)(const char*, void*, size_t) = nullptr;
-    OpenSSL3Param (*paramEnd)()                                   = nullptr;
 
     unsigned long (*errorPeek)() = nullptr;
     int (*errorSetMark)()        = nullptr;
@@ -135,10 +140,6 @@ struct OpenSSL3API
         SC_OPENSSL3_RESOLVE(macUpdate, "EVP_MAC_update");
         SC_OPENSSL3_RESOLVE(macFinal, "EVP_MAC_final");
 
-        SC_OPENSSL3_RESOLVE(paramUtf8String, "OSSL_PARAM_construct_utf8_string");
-        SC_OPENSSL3_RESOLVE(paramOctetString, "OSSL_PARAM_construct_octet_string");
-        SC_OPENSSL3_RESOLVE(paramEnd, "OSSL_PARAM_construct_end");
-
         SC_OPENSSL3_RESOLVE(errorPeek, "ERR_peek_error");
         SC_OPENSSL3_RESOLVE(errorSetMark, "ERR_set_mark");
         SC_OPENSSL3_RESOLVE(errorPopToMark, "ERR_pop_to_mark");
@@ -170,9 +171,6 @@ static_assert(__is_same(decltype(OpenSSL3API::macContextFree), decltype(&::EVP_M
 static_assert(__is_same(decltype(OpenSSL3API::macInit), decltype(&::EVP_MAC_init)));
 static_assert(__is_same(decltype(OpenSSL3API::macUpdate), decltype(&::EVP_MAC_update)));
 static_assert(__is_same(decltype(OpenSSL3API::macFinal), decltype(&::EVP_MAC_final)));
-static_assert(__is_same(decltype(OpenSSL3API::paramUtf8String), decltype(&::OSSL_PARAM_construct_utf8_string)));
-static_assert(__is_same(decltype(OpenSSL3API::paramOctetString), decltype(&::OSSL_PARAM_construct_octet_string)));
-static_assert(__is_same(decltype(OpenSSL3API::paramEnd), decltype(&::OSSL_PARAM_construct_end)));
 static_assert(__is_same(decltype(OpenSSL3API::errorPeek), decltype(&::ERR_peek_error)));
 static_assert(__is_same(decltype(OpenSSL3API::errorSetMark), decltype(&::ERR_set_mark)));
 static_assert(__is_same(decltype(OpenSSL3API::errorPopToMark), decltype(&::ERR_pop_to_mark)));
