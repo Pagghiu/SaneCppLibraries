@@ -98,9 +98,9 @@ jobs:
       run:  |
         sudo apt-get update
         sudo apt-get install -y liburing-dev openssl
-    - name: Install compiler cache
+    - name: Install compiler cache and LTO tools
       if: matrix.config == 'Release'
-      run: sudo apt-get install -y --no-install-recommends ccache
+      run: sudo apt-get install -y --no-install-recommends ccache clang file
     - name: Restore compiler cache
       id: compiler-cache
       if: matrix.config == 'Release'
@@ -124,10 +124,27 @@ jobs:
         compiler_wrappers="$GITHUB_WORKSPACE/_Build/_CompilerWrappers"
         mkdir -p "$compiler_wrappers"
         compiler_major="$(gcc -dumpversion | cut -d. -f1)"
-        for compiler in cc c++ gcc g++ clang clang++ "gcc-$compiler_major" "g++-$compiler_major"; do
+        for compiler in cc c++ gcc g++ "gcc-$compiler_major" "g++-$compiler_major"; do
           if command -v "$compiler" >/dev/null 2>&1; then
             ln -sf "$(command -v ccache)" "$compiler_wrappers/$compiler"
           fi
+        done
+        # Keep SCTest under full LTO even when later TLS checks rebuild it.
+        # Pass -flto to ccache so bitcode and native objects have distinct keys.
+        for compiler in clang clang++; do
+          cat > "$compiler_wrappers/$compiler" <<'DRIVER'
+        #!/bin/bash
+        for arg in "$@"; do
+          case "$arg" in
+            */_Intermediates/SCTest/linux-*-Native-clang-Release/*|*/_Outputs/linux-*-Native-clang-Release/SCTest)
+              set -- "$@" -flto
+              break
+              ;;
+          esac
+        done
+        exec ccache "/usr/bin/${0##*/}" "$@"
+        DRIVER
+          chmod +x "$compiler_wrappers/$compiler"
         done
         echo "$compiler_wrappers" >> "$GITHUB_PATH"
         echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
@@ -144,6 +161,9 @@ jobs:
       run: ./SC.sh build configure "SCSingleFileLibs:" ${{ matrix.config }}
     - name: compile SCTest
       run: ./SC.sh build compile SCTest ${{ matrix.config }}
+    - name: Verify SCTest LTO bitcode
+      if: matrix.config == 'Release'
+      run: file _Build/_Intermediates/SCTest/linux-*-Native-clang-Release/Libraries/Fibers/Fibers.cpp.o | grep 'LLVM IR bitcode'
     - name: compile SCAsyncExecutionTest
       run: ./SC.sh build compile SCAsyncExecutionTest ${{ matrix.config }}
     - name: compile SCBuildTest
