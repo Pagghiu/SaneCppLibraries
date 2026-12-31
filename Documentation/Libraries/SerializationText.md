@@ -112,6 +112,10 @@ Current practical boundaries include:
 - no JSON DOM and no preservation of formatting or key order from input;
 - support for additional SC container families remains incomplete.
 
+# Blog
+
+- [December 2026 Update](https://pagghiu.github.io/site/blog/2026-12-31-SaneCppLibrariesUpdate.html)
+
 # API Reference
 
 @copydoc SC::SerializationJson

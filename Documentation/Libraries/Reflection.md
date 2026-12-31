@@ -87,6 +87,10 @@ The stable center is explicit reflection of value-like structures for SC seriali
 - container ownership and deserialization allocation require separate adapters;
 - packing enables byte-copy optimizations whose semantics may be inappropriate for invariant-heavy types.
 
+# Blog
+
+- [December 2026 Update](https://pagghiu.github.io/site/blog/2026-12-31-SaneCppLibrariesUpdate.html)
+
 # Statistics
 LOC counts exclude comments. Library counts files physically under `Libraries/Reflection`.
 Single File counts

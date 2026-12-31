@@ -128,6 +128,10 @@ The [Serialization example](https://github.com/Pagghiu/SaneCppLibraries/tree/mas
 shows binary and JSON persistence side by side. The [July 2024 update](https://pagghiu.github.io/site/blog/2024-07-31-SaneCppLibrariesUpdate.html)
 also discusses the serializer's development.
 
+# Blog
+
+- [December 2026 Update](https://pagghiu.github.io/site/blog/2026-12-31-SaneCppLibrariesUpdate.html)
+
 # API reference
 
 @copydetails group_serialization_binary

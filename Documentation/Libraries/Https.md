@@ -516,6 +516,10 @@ internet-facing hardening is required.
 - [Tls guide](@ref library_tls) for backend-specific capabilities
 - `Tests/Libraries/Https/HttpsTest.cpp` for current end-to-end behavior
 
+# Blog
+
+- [December 2026 Update](https://pagghiu.github.io/site/blog/2026-12-31-SaneCppLibrariesUpdate.html)
+
 # API reference
 
 ## HttpsClientOptions

@@ -630,6 +630,10 @@ The following material is intentionally outside this getting-started guide:
 - `Support/Scripts/CheckTlsHttpsRelease.sh` and `CheckTlsHttpsRelease.ps1` for named provider release gates
 - `Support/Scripts/CheckTlsProviderABI.sh` and related scripts for provider maintenance
 
+# Blog
+
+- [December 2026 Update](https://pagghiu.github.io/site/blog/2026-12-31-SaneCppLibrariesUpdate.html)
+
 # API reference
 
 ## TlsBackend

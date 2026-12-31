@@ -315,6 +315,10 @@ package and compares one-shot and incremental parsing on 1024 deterministic byte
 
 ![Dependency Graph](Json.svg)
 
+# Blog
+
+- [December 2026 Update](https://pagghiu.github.io/site/blog/2026-12-31-SaneCppLibrariesUpdate.html)
+
 # Statistics
 LOC counts exclude comments. Library counts files physically under `Libraries/Json`.
 Single File counts
