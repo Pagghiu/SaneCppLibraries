@@ -22,11 +22,20 @@ need to preserve accidental thread affinity for logical state correctness. Code 
 state explicit. OS-thread-local storage may still be used for true worker-thread implementation details, but not for
 user-visible logical task state.
 
+Worker lookups must also obtain the address of the current thread's storage again after a switch. In optimized
+unity and link-time builds, a compiler can reuse a TLS address or a `pthread_self()` result across a yield even
+when the source contains two lookups. Keep worker and sanitizer TLS accesses in fresh call frames and use
+`Thread::CurrentThreadID()` for thread identity in AsyncFibers.
+
 ## Confirmation
 
 A change preserves this decision when public APIs and examples do not encourage TLS-backed logical task state, tests for
 work stealing or cross-thread resumption do not depend on stable OS-thread identity, and any internal TLS use is limited
 to worker-thread implementation details that are safe when a fiber migrates.
+
+Exercise `FibersTest`'s cross-thread resume and `AsyncFibersTest`'s owner identity across migration with optimization
+and visibility across translation units. The same task must resume on the new worker and observe that it no longer
+runs on the async loop's owner thread.
 
 ## Related
 

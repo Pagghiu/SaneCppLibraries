@@ -110,6 +110,10 @@ struct SC::AsyncFibersTest : public SC::TestCase
                     "AsyncFibersTest runtime-owned thread ownership - Skipping: runtime-owned stacks are unsupported");
             }
         }
+        if (not useRuntimeStacks and test_section("owner identity across migration"))
+        {
+            ownerIdentityAcrossMigration();
+        }
         if (not useRuntimeStacks and test_section("cross thread sleep"))
         {
             crossThreadSleep();
@@ -874,6 +878,51 @@ struct SC::AsyncFibersTest : public SC::TestCase
                 });
         }
     };
+
+    void ownerIdentityAcrossMigration()
+    {
+        AsyncEventLoop loop;
+        SC_TEST_EXPECT(loop.create());
+        FiberScheduler scheduler;
+        AsyncFiberIO   io(scheduler, loop);
+        FiberTask      task;
+        static char    stackMemory[64 * 1024] = {};
+        FiberStack     stack({stackMemory, sizeof(stackMemory)});
+
+        struct State
+        {
+            bool       startedOnOwner = false;
+            bool       resumedOnOwner = true;
+            FiberTask* resumedTask    = nullptr;
+        } state;
+
+        SC_TEST_EXPECT(scheduler.spawn(task, stack,
+                                       FiberTask::Procedure(
+                                           [&io, &state](FiberScheduler& current)
+                                           {
+                                               state.startedOnOwner = io.isOwnerThread();
+                                               SC_TRY(current.yield());
+                                               state.resumedOnOwner = io.isOwnerThread();
+                                               state.resumedTask    = current.currentTask();
+                                               return Result(true);
+                                           })));
+        SC_TEST_EXPECT(scheduler.runOnce());
+        SC_TEST_EXPECT(state.startedOnOwner);
+        SC_TEST_EXPECT(task.status() == FiberTaskStatus::Ready);
+
+        // Only the second thread drives the scheduler after the yield.
+        Result runResult = Result(false);
+        Thread worker;
+        SC_TEST_EXPECT(worker.start([&](Thread&) { runResult = scheduler.run(); }));
+        SC_TEST_EXPECT(worker.join());
+        SC_TEST_EXPECT(runResult);
+        SC_TEST_EXPECT(task.isCompleted());
+        SC_TEST_EXPECT(task.result());
+        SC_TEST_EXPECT(not state.resumedOnOwner);
+        SC_TEST_EXPECT(state.resumedTask == &task);
+        SC_TEST_EXPECT(io.isOwnerThread());
+        SC_TEST_EXPECT(loop.close());
+    }
 
     void crossThreadSleep()
     {

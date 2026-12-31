@@ -2875,6 +2875,9 @@ struct SC::FibersTest : public SC::TestCase
             uint64_t        firstThreadID  = 0;
             uint64_t        secondThreadID = 0;
             Result          runResult      = Result(true);
+
+            FiberTask* beforeYield = nullptr;
+            FiberTask* afterYield  = nullptr;
         };
 
         FiberScheduler scheduler;
@@ -2889,7 +2892,9 @@ struct SC::FibersTest : public SC::TestCase
                                            [&state](FiberScheduler& scheduler)
                                            {
                                                state.firstThreadID = Thread::CurrentThreadID();
+                                               state.beforeYield   = scheduler.currentTask();
                                                SC_TRY(scheduler.yield());
+                                               state.afterYield     = scheduler.currentTask();
                                                state.secondThreadID = Thread::CurrentThreadID();
                                                return Result(true);
                                            })));
@@ -2908,6 +2913,8 @@ struct SC::FibersTest : public SC::TestCase
         SC_TEST_EXPECT(state.firstThreadID != 0);
         SC_TEST_EXPECT(state.secondThreadID != 0);
         SC_TEST_EXPECT(state.firstThreadID != state.secondThreadID);
+        SC_TEST_EXPECT(state.beforeYield == &task);
+        SC_TEST_EXPECT(state.afterYield == &task);
     }
 
     void runReadyFibers()

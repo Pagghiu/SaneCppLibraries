@@ -111,7 +111,10 @@ SC::uint64_t SC::Thread::CurrentThreadID()
     pthread_threadid_np(NULL, &tid);
     return tid;
 #else
-    return scThreadIDValueFromNative(pthread_self());
+    // Some libcs declare pthread_self as const. A fiber may resume on another thread,
+    // so even an inlined caller must perform a fresh lookup after a context switch.
+    auto volatile currentThread = &pthread_self;
+    return scThreadIDValueFromNative(currentThread());
 #endif
 }
 

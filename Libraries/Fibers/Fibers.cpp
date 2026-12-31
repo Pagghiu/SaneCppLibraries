@@ -269,6 +269,14 @@ static constexpr char FiberStackHighWaterMark = static_cast<char>(0xA5);
 #define SC_FIBER_CONTEXT_ENTER_SYMBOL "SC_fiberContextEnter"
 #endif
 
+// A suspended frame can resume on another thread. Keep TLS lookups in a fresh
+// call frame so the optimizer cannot carry the address of a TLS slot across a switch.
+#if SC_PLATFORM_WINDOWS
+#define SC_FIBERS_NO_INLINE __declspec(noinline)
+#else
+#define SC_FIBERS_NO_INLINE __attribute__((noinline))
+#endif
+
 #if SC_FIBERS_HAS_ADDRESS_SANITIZER
 extern "C" void __sanitizer_start_switch_fiber(void** fakeStackSave, const void* bottom, size_t size);
 extern "C" void __sanitizer_finish_switch_fiber(void* fakeStackSave, const void** bottomOld, size_t* sizeOld);
@@ -276,7 +284,7 @@ extern "C" void __sanitizer_finish_switch_fiber(void* fakeStackSave, const void*
 static thread_local FiberContext* fiberContextPreviousContext  = nullptr;
 static thread_local bool          fiberContextPreviousFinished = false;
 
-static void fiberContextStartSwitch(FiberContext& from, FiberContext& to, bool finish)
+static SC_FIBERS_NO_INLINE void fiberContextStartSwitch(FiberContext& from, FiberContext& to, bool finish)
 {
     fiberContextPreviousContext  = &from;
     fiberContextPreviousFinished = finish;
@@ -287,7 +295,7 @@ static void fiberContextStartSwitch(FiberContext& from, FiberContext& to, bool f
     }
 }
 
-static void fiberContextFinishSwitch(void* fakeStackSave)
+static SC_FIBERS_NO_INLINE void fiberContextFinishSwitch(void* fakeStackSave)
 {
     const void* oldStackBottom = nullptr;
     size_t      oldStackSize   = 0;
@@ -1977,7 +1985,7 @@ __attribute__((naked)) void SC_fiberContextSwitch(FiberContextPlatform*, FiberCo
 static thread_local FiberWorker*    currentFiberWorker    = nullptr;
 static thread_local FiberJobWorker* currentFiberJobWorker = nullptr;
 
-static FiberWorker* currentWorkerFor(FiberScheduler& scheduler)
+static SC_FIBERS_NO_INLINE FiberWorker* currentWorkerFor(FiberScheduler& scheduler)
 {
     return currentFiberWorker != nullptr and currentFiberWorker->isActive() and
                    currentFiberWorker->scheduler() == &scheduler
@@ -1985,7 +1993,7 @@ static FiberWorker* currentWorkerFor(FiberScheduler& scheduler)
                : nullptr;
 }
 
-static const FiberWorker* currentWorkerFor(const FiberScheduler& scheduler)
+static SC_FIBERS_NO_INLINE const FiberWorker* currentWorkerFor(const FiberScheduler& scheduler)
 {
     return currentFiberWorker != nullptr and currentFiberWorker->isActive() and
                    currentFiberWorker->scheduler() == &scheduler
@@ -1993,13 +2001,15 @@ static const FiberWorker* currentWorkerFor(const FiberScheduler& scheduler)
                : nullptr;
 }
 
-static FiberJobWorker* currentJobWorkerFor(FiberJobScheduler& scheduler)
+static SC_FIBERS_NO_INLINE FiberJobWorker* currentJobWorkerFor(FiberJobScheduler& scheduler)
 {
     return currentFiberJobWorker != nullptr and currentFiberJobWorker->isActive() and
                    currentFiberJobWorker->scheduler() == &scheduler
                ? currentFiberJobWorker
                : nullptr;
 }
+
+#undef SC_FIBERS_NO_INLINE
 
 static int32_t fiberAtomicLoad(volatile int32_t& value)
 {
