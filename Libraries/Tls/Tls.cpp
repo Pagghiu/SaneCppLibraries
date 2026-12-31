@@ -221,9 +221,10 @@ struct TlsProviderRuntime
     void* pGnuTLSCertificateSetSystemTrust = nullptr;
     void* pGnuTLSSessionSetVerifyCert      = nullptr;
 
-    void* pGnuTLSTransportSetPtr          = nullptr;
-    void* pGnuTLSTransportSetPullFunction = nullptr;
-    void* pGnuTLSTransportSetPushFunction = nullptr;
+    void* pGnuTLSTransportSetErrnoFunction = nullptr;
+    void* pGnuTLSTransportSetPtr           = nullptr;
+    void* pGnuTLSTransportSetPullFunction  = nullptr;
+    void* pGnuTLSTransportSetPushFunction  = nullptr;
 
     void* pGnuTLSStrError                    = nullptr;
     void* pGnuTLSProtocolGetVersion          = nullptr;

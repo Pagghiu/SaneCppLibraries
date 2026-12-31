@@ -182,6 +182,8 @@ Result TlsBackend::Internal::loadGnuTLSRuntime()
                    TlsError::BackendGnuTLSVerifySymbolMissing));
     SC_TRY(
         require(pGnuTLSTransportSetPtr, "gnutls_transport_set_ptr", TlsError::BackendGnuTLSTransportPtrSymbolMissing));
+    pGnuTLSTransportSetErrnoFunction =
+        findProviderSymbol(TlsBackendKind::GnuTLS, primaryLibrary, "gnutls_transport_set_errno_function");
     SC_TRY(require(pGnuTLSTransportSetPullFunction, "gnutls_transport_set_pull_function",
                    TlsError::BackendGnuTLSTransportPullSymbolMissing));
     SC_TRY(require(pGnuTLSTransportSetPushFunction, "gnutls_transport_set_push_function",
@@ -477,6 +479,13 @@ Result TlsConnectionPrivate::startGnuTLS(const TlsClientOptions* client, const T
     }
 
     setTransport(session, connection);
+    // Transport callbacks and the loaded provider can have separate C runtimes and errno storage.
+    if (symbols.pGnuTLSTransportSetErrnoFunction != nullptr)
+    {
+        using SetErrnoFunction = void (*)(GnuTLSSession, int (*)(GnuTLSTransportPtr));
+        tlsFunction<SetErrnoFunction>(symbols.pGnuTLSTransportSetErrnoFunction)(
+            session, +[](void*) -> int { return errno; });
+    }
     setPull(session, TlsConnectionPrivate::gnuTLSPullCallback);
     setPush(session, TlsConnectionPrivate::gnuTLSPushCallback);
 
