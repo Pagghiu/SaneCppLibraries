@@ -72,6 +72,10 @@ namespace SC
 void fiberContextEnter(FiberContextEntry entry, void* userData);
 }
 
+// On native POSIX targets the only caller is assembly, invisible to LTO.
+#if !SC_PLATFORM_WINDOWS && !SC_COMPILER_FILC
+extern "C" __attribute__((used)) void SC_fiberContextEnter(SC::FiberContextEntry entry, void* userData);
+#endif
 extern "C" void SC_fiberContextEnter(SC::FiberContextEntry entry, void* userData)
 {
     SC::fiberContextEnter(entry, userData);
