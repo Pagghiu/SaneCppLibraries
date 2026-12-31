@@ -534,12 +534,14 @@ internet-facing hardening is required.
 @copydoc SC::HttpsServerTransport
 
 # Statistics
-
 LOC counts exclude comments. Library counts files physically under `Libraries/Https`.
-Single File counts `SaneCppHttps.h`. Standalone counts `SaneCppHttpsStandalone.h` and includes dependency payloads.
+Single File counts
+`SaneCppHttps.h`.
+Standalone counts `SaneCppHttpsStandalone.h` and intentionally includes dependency
+payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 89     | 396    | 485   |
-| Single File | 116    | 395    | 511   |
-| Standalone  | 11909  | 28460  | 40369 |
+| Library     | 831		| 1366		| 2197	|
+| Single File | 1409		| 1344		| 2753	|
+| Standalone  | 18989		| 38142		| 57131	|

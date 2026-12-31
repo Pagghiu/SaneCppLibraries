@@ -140,6 +140,6 @@ payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 1303		| 1537		| 2840	|
-| Single File | 2239		| 2264		| 4503	|
-| Standalone  | 5672		| 6441		| 12113	|
+| Library     | 1304		| 1537		| 2841	|
+| Single File | 2239		| 2267		| 4506	|
+| Standalone  | 5718		| 6612		| 12330	|

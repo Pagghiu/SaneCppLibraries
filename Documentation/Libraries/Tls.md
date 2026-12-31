@@ -654,12 +654,14 @@ The following material is intentionally outside this getting-started guide:
 @copydoc SC::TlsAsyncTransport
 
 # Statistics
-
 LOC counts exclude comments. Library counts files physically under `Libraries/Tls`.
-Single File counts `SaneCppTls.h`. Standalone counts `SaneCppTlsStandalone.h` and includes dependency payloads.
+Single File counts
+`SaneCppTls.h`.
+Standalone counts `SaneCppTlsStandalone.h` and intentionally includes dependency
+payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 527    | 4660   | 5187  |
-| Single File | 1242   | 4658   | 5900  |
-| Standalone  | 2952   | 6703   | 9655  |
+| Library     | 1338		| 10462		| 11800	|
+| Single File | 3183		| 10136		| 13319	|
+| Standalone  | 14044		| 27716		| 41760	|

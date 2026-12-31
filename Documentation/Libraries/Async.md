@@ -257,6 +257,6 @@ payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 2131		| 6369		| 8500	|
-| Single File | 2146		| 7523		| 9669	|
-| Standalone  | 8642		| 15235		| 23877	|
+| Library     | 2131		| 6372		| 8503	|
+| Single File | 2146		| 7528		| 9674	|
+| Standalone  | 8685		| 15468		| 24153	|

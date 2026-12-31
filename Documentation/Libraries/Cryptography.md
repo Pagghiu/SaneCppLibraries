@@ -338,6 +338,6 @@ payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 1064		| 2910		| 3974	|
+| Library     | 1062		| 2912		| 3974	|
 | Single File | 909		| 3398		| 4307	|
 | Standalone  | 909		| 3398		| 4307	|

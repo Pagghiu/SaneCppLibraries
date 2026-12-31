@@ -314,3 +314,16 @@ package and compares one-shot and incremental parsing on 1024 deterministic byte
 - All dependencies: *(none)*
 
 ![Dependency Graph](Json.svg)
+
+# Statistics
+LOC counts exclude comments. Library counts files physically under `Libraries/Json`.
+Single File counts
+`SaneCppJson.h`.
+Standalone counts `SaneCppJsonStandalone.h` and intentionally includes dependency
+payloads.
+
+| Metric      | Header | Source | Sum   |
+|-------------|--------|--------|-------|
+| Library     | 2076		| 910		| 2986	|
+| Single File | 2945		| 906		| 3851	|
+| Standalone  | 2945		| 906		| 3851	|

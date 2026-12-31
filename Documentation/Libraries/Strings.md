@@ -190,6 +190,6 @@ payloads.
 
 | Metric      | Header | Source | Sum   |
 |-------------|--------|--------|-------|
-| Library     | 1094		| 3132		| 4226	|
-| Single File | 2301		| 3389		| 5690	|
-| Standalone  | 2301		| 3389		| 5690	|
+| Library     | 1114		| 3288		| 4402	|
+| Single File | 2321		| 3547		| 5868	|
+| Standalone  | 2321		| 3547		| 5868	|
