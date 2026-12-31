@@ -6,6 +6,7 @@ compatibility guarantees. Inclusion in this repository does not make it part of 
 - [AsyncExecution](AsyncExecution/README.md): optional C++ sender/receiver adapter over SC::Async.
 - [JsonTree](JsonTree/README.md): retained JSON editing with caller-owned storage.
 - [Sane C++ Live](Live/README.md): live FTLC orbit edits, native worker handoff and rendered benchmarks over Sane HTTP and WebSocket.
+- [Sane Wire](Wire/README.md) explores FTLC-generated reflection and versioned panel documents in a native browser editor.
 - [TLS over Network.framework](TlsNetworkFramework/README.md) preserves the macOS transport prototype and its HTTPS tests.
 
 Experiments include their own evaluation instructions. They may depend on

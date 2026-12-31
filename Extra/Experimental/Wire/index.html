@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sane Wire · Orbit 04</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#31343a;--fg:#eceef3;--dim:#a1a6b0;--accent:#b9adff;--bg:#1c1e23;--mono:11px ui-monospace,Menlo,monospace}
+body{margin:0;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg);height:100dvh;display:grid;grid-template-rows:62px 1fr 32px}
+header,footer,.row,nav,button,.tools,.stack{display:flex;align-items:center;gap:10px}
+header,footer{padding:0 20px;justify-content:space-between}
+header{border-bottom:1px solid var(--line);position:relative}
+footer{border-top:1px solid var(--line);font-size:11px;color:var(--dim)}
+b{font-size:17px;letter-spacing:-.6px}
+button,input,select{font:inherit;color:inherit;border:0;border-radius:6px;min-width:0}
+button{padding:8px 10px;justify-content:center;cursor:pointer;background:transparent;font-weight:500;gap:7px;white-space:nowrap}
+button:disabled{opacity:.35;cursor:default}
+button:hover:enabled,.active{background:#363941;color:white}
+button.accent{background:var(--accent);color:#181529;font-weight:600;padding:9px 14px}
+button.accent:hover:enabled{background:#cdc5ff;color:#181529}
+button svg{width:17px;height:17px}
+nav{background:#111317;border:1px solid #303239;padding:3px;border-radius:9px;gap:2px;color:var(--dim);position:absolute;left:50%;transform:translateX(-50%)}
+nav button{padding:6px 13px;font-size:12px}
+.divider{height:20px;border-left:1px solid var(--line);margin:0 6px}
+#menu{position:absolute;top:51px;right:16px;background:#282b32;border:1px solid #40434b;padding:6px;box-shadow:0 10px 24px #0005;border-radius:10px;z-index:5}
+#menu button{width:100%;justify-content:start;padding:10px 14px}
+main{min-height:0;display:grid;grid-template-columns:1fr clamp(260px,22vw,310px)}
+section{position:relative;min-width:0;overflow:hidden;background:radial-gradient(#30333a 0.9px, transparent 1px) center/18px 18px,#121418}
+#work{position:absolute;inset:68px 4.6% 65px;display:grid;place-items:center}
+#panel{position:absolute;width:100%;height:100%;overflow:visible;user-select:none;touch-action:none;filter:drop-shadow(0 16px 19px #0008)}
+[data-id]{cursor:grab}
+[data-id]:active{cursor:grabbing}
+.tools,.zoom{position:absolute;bottom:20px;background:#22242a;border:1px solid #373940;border-radius:10px;padding:4px;box-shadow:0 4px 15px #0004}
+.tools{gap:4px;left:50%;transform:translateX(-50%)}
+.tools button{padding:10px}
+.tools svg{width:21px;height:21px}
+.tools .active{color:var(--accent);background:#403955}
+.zoom{right:18px;gap:0;font:var(--mono)}
+#doc{position:absolute;left:22px;top:19px;color:var(--dim);font-size:12px}
+aside{border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:auto}
+aside>div{padding:18px 20px}
+h2{font-size:14px;font-weight:600;margin:0}
+.spread{justify-content:space-between}
+small,.dim,label{color:var(--dim);font-size:12px}
+code,.tag{font:var(--mono);color:var(--accent)}
+.tag{background:#343046;padding:4px 7px;border-radius:5px}
+input:not([type=range]),select{background:#131519;border:1px solid #35373d;width:100%;padding:8px 10px}
+input[type=range]{width:100%;margin:0;height:5px;accent-color:var(--accent);cursor:pointer}
+input:focus{outline:1px solid var(--accent)}
+label{display:block;margin:0 0 7px}
+label::first-letter{text-transform:uppercase}
+#props{display:grid;grid-template-columns:1fr 1fr;gap:17px 12px;border-top:1px solid var(--line)}
+#props>div{min-width:0}
+.wide{grid-column:span 2}
+#props .row input[type=number]{width:62px;padding:6px;text-align:center;appearance:textfield;flex-shrink:0}
+input::-webkit-inner-spin-button{appearance:none}
+.swatch{padding:0;width:24px;height:24px;border-radius:50%;border:1px solid #ffffff30}
+.swatch.active{outline:2px solid #eee;outline-offset:3px}
+#upgrade{margin-top:auto;border-top:1px solid var(--line);line-height:1.55}
+#upgrade p{color:var(--dim);font-size:12px;margin:9px 0 13px}
+#upgrade button{background:#39344f;color:#d4cbff;width:100%}
+#upgrade button:hover{background:#494368}
+#readout{position:absolute;inset:0;background:#14161a;overflow:auto;padding:20px 34px;margin:0;color:#c5dcd3;font:13px/1.65 ui-monospace,monospace}
+.dot{width:7px;height:7px;background:#84e2b9;border-radius:50%;box-shadow:0 0 7px #84e2b94d}
+[hidden]{display:none!important}
+@media(max-width:940px){.optional{display:none}.zoom{bottom:83px}nav button{padding:7px}header{padding:0 10px}}
+@media(max-width:700px){main{grid-template-columns:1fr;overflow:auto;grid-template-rows:410px auto}aside{overflow:visible}nav{position:static;transform:none}.zoom,nav svg,header b,footer .divider{display:none}header .row{gap:2px}footer{padding:0 10px}.tools{bottom:8px}}
+@media(max-width:700px){
+ body{grid-template-rows:48px 1fr 30px}
+ main{grid-template-rows:clamp(280px,69vw,51dvh) auto}
+ #work{inset:12px 4% 58px}
+ #doc{display:none}
+ .tools{padding:2px;bottom:6px}
+ .tools button{padding:8px}
+ aside>div{padding:6px 16px}
+ aside>div:first-child{padding:0 12px 0 16px}
+ #props{grid-template-columns:repeat(4,1fr);gap:10px 12px;padding:10px 16px}
+ #props>.row{grid-column:span 4}
+ #props label{margin-bottom:4px}
+ #props input:not([type=range]){padding:6px 8px}
+ #props [data-field=color] .row{margin:4px!important;gap:12px!important}
+ .swatch{width:20px;height:20px}
+ #upgrade{display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 12px;padding:10px 16px}
+ #upgrade .tag{display:none}
+ #upgrade p{margin:0;line-height:1.35}
+ #upgrade button,#upgrade code{grid-row:1/3;grid-column:2}
+}
+@media(max-width:470px){
+ #upgrade{display:block}
+ #upgrade p{margin:6px 0}
+ .swatch{width:16px;height:16px}
+ #props [data-field=color] .row{gap:9px!important}
+ header svg,header .divider{display:none}
+ header #undo svg,header #redo svg{display:block}
+}
+#error{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;color:#ffad98;font:var(--mono);line-height:1.55;grid-column:1/-1}
+#build.bad{background:#522d2a;color:#ffb79d}
+#upgrade #build{display:inline}
+#failure{position:absolute;top:7%;left:50%;transform:translateX(-50%);pointer-events:none;background:#321f22;border:1px solid #fc9b7e;border-radius:12px;padding:14px 24px;color:#ffe9df;box-shadow:0 6px 26px #0006;font-size:17px;white-space:nowrap}
+#failure strong{display:block;color:#ffad98;font-size:21px;margin-bottom:4px}
+</style>
+<header>
+<div class="row"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="#b9adff" stroke-width="3.1" stroke-linecap="round"><path d="M2 14h4l4-9v20l5-19v18l5-19v20l4-10h4"/></svg><b>Sane Wire</b><div class="divider optional"></div><span class="optional">Orbit 04</span></div>
+<nav><button class="active" data-mode="Design">Design</button><button data-mode="JSON">JSON</button><button data-mode="Binary">Binary</button></nav>
+<div class="row"><button id="undo" title="Undo" disabled></button><button id="redo" title="Redo" disabled></button><div class="divider"></div><button class="accent" id="exportBtn">Export</button></div>
+<div id="menu" hidden><button data-ext="json">Panel JSON</button><button data-ext="bin">Sane binary</button><button data-ext="svg">Vector artwork · SVG</button></div>
+</header>
+<main><section>
+<div id="doc" class="row"><span id="count"></span><span>·</span>960 × 540</div>
+<div id="work"><svg id="panel" viewBox="0 0 960 540" xmlns="http://www.w3.org/2000/svg"></svg></div>
+<div class="tools"></div>
+<div class="row zoom"><button id="minus" title="Zoom out">−</button><button id="zoom" title="Fit panel">100%</button><button id="plus" title="Zoom in">+</button></div>
+<pre id="readout" hidden></pre>
+<div id="failure" role="status" hidden><strong>Build failed</strong>Still running the previous version. You can keep editing.</div>
+</section>
+<aside>
+<div class="row spread"><h2>Inspector</h2><div class="row"><button id="copy" title="Duplicate control"></button><button id="trash" title="Delete control"></button></div></div>
+<div id="props"></div>
+<div id="upgrade">
+<div class="row spread"><h2>Panel.h</h2><span class="tag" id="build">FTLC</span></div>
+<p id="note">Save a change in your IDE to rebuild the inspector.</p>
+<pre id="error" hidden></pre>
+</div>
+</aside></main>
+<footer><div class="row"><i class="dot"></i><span id="status">Connecting</span><div class="divider optional"></div><span class="optional">Sane C++ · HTTP</span></div><div class="row"><span class="optional">FTLC plugin</span><span id="version" class="tag"></span></div></footer>
+<script>
+'use strict'
+const $=s=>document.querySelector(s), panel=$('#panel')
+const paths={
+undo:'M9 5 3 11l6 6M4 11h10q7 0 7 8',redo:'m15 5 6 6-6 6m5-6H10q-7 0-7 8',
+copy:'M9 9h12v12H9z M5 15H3V3h12v2',trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+exportBtn:'M5 9l7 7 7-7',Design:'M4 4h16v16H4zM4 10h16M10 10v10',JSON:'M8 3Q5 3 5 6v3q0 3-3 3 3 0 3 3v3q0 3 3 3m8-18q3 0 3 3v3q0 3 3 3-3 0-3 3v3q0 3-3 3',Binary:'M3 4h6v7H3zM15 4h3v7M4 15h3v6m8-6h6v6h-6z',
+Select:'m4 3 16 10-7 1-4 7z',Knob:'M5 19a10 10 0 1 1 14 0M12 12l5-6 M10 21h4',Fader:'M7 3v7m0 4v7M3 10h8v4H3zm14-7v3m0 4v11M13 6h8v4h-8z',Switch:'M7 6h10a6 6 0 1 1 0 12H7A6 6 0 0 1 7 6M7 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4',LED:'M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',Scope:'M2 4h20v16H2zM5 12h3l2-4 4 8 2-4h3'}
+const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
+for(const id of ['copy','trash','undo','redo','exportBtn']) $('#'+id).innerHTML+=icon(id)
+const kinds=['Knob','Fader','Switch','LED','Scope'],colors=['#32353a','#ff5527','#64d8b8','#6896ff','#ffc451']
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const line=(x,y,u,v,c='#333',w=1)=>'<path d="M'+x+' '+y+'L'+u+' '+v+'" stroke="'+c+'" stroke-width="'+w+'"/>'
+const repeat=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('')
+const rect=(x,y,w,h,r,c)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}"/>`
+const circle=(r,c)=>`<circle r="${r}" fill="${c}"/>`
+const label=(s,y,size=13,x=0,align='middle')=>`<text x="${x}" y="${y}" font-size="${size}" text-anchor="${align}" font-weight="700" letter-spacing="1">${esc(s.toUpperCase())}</text>`
+const grad=(id,a,b)=>`<linearGradient id="${id}" x2="0" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`
+const base=`<defs>${grad('plate','#f5f2e8','#d8d6ca')}${grad('edge','#fefdf8','#9c988e')}${grad('shine','#ffffff35','#00000048')}${grad('cap','#55585a','#17191c')}
+<filter id="shadow" x="-60%" y="-60%" width="220%" height="230%"><feDropShadow dx="1" dy="5" stdDeviation="3" flood-opacity=".4"/></filter>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3" stitchTiles="stitch"/></filter>
+</defs>
+${rect(0,0,960,546,14,'#848379')}${rect(0,0,960,540,14,'url(#plate)')}
+<rect x="2" y="2" width="956" height="536" rx="13" fill="none" stroke="#ffffffa0" stroke-width="3"/>
+<rect x="0" y="0" width="960" height="540" opacity=".09" filter="url(#grain)" rx="14"/>
+${repeat(4,i=>`<g transform="translate(${i%2?937:23} ${i<2?23:517}) rotate(${i*73+25})">${circle(9,'#fffa')}${circle(8,'#77766d')}${circle(7,'url(#edge)')}${line(-5,0,5,0,'#44433d',2)}</g>`)}
+<g transform="translate(75 60) rotate(-32)">${repeat(5,i=>`<ellipse cx="${i*7-14}" rx="14" ry="27" stroke="#ed5125" fill="none" stroke-width="3.5"/>`)}</g>
+<text x="118" y="78" font-size="51" font-weight="900" letter-spacing="-3">ORBIT<tspan fill="#ed5125"> 04</tspan></text>
+${label('Analog synthesizer',63,14,910,'end')}
+${repeat(6,i=>rect(651+i*7,48,4,19,0,'#282a2b'))}
+${line(46,102,914,102,'#252626',3)}${line(390,124,390,492,'#99988f')}${line(714,124,714,492,'#99988f')}
+${label('01   /   Oscillator',134,12,48,'start')}${label('02   /   Filter',134,12,416,'start')}${label('03   /   Envelope',134,12,738,'start')}
+${line(740,378,912,378,'#99988f')}`
+
+let controls=[],selected=0,fields={},defaults,version,mode='Design',zoom=100,drag,undo=[],redo=[],saved,queue=Promise.resolve(),pending=0
+const current=()=>controls[selected]
+function part(c,i){
+ const {position:{x,y},label:name,kind,scale,value,color,ticks=11}=c,ink=colors[color],s=scale/100
+ let art='',w=55,h=54
+ if(kind===0){
+ art=repeat(ticks,j=>`<g transform="rotate(${ticks===1?0:-140+j*280/(ticks-1)})">${line(0,-48,0,j%5?-43:-40,'#292929',j%5?1.6:2.5)}</g>`)
+ art+=`<g filter="url(#shadow)">${circle(37,'#171819')}${circle(36,ink)}${circle(36,'url(#shine)')}
+ ${repeat(48,j=>`<path transform="rotate(${7.5*j})" d="M0 -36v4" stroke="#0008" stroke-width="1.5"/>`)}
+ ${circle(31,ink)}${circle(31,'url(#shine)')}${circle(29,ink)}${circle(29,'url(#shine)')}
+ <g transform="rotate(${value*2.8-140})">${rect(-2,-33,4,20,1,'#fff9e9')}</g></g>`
+ }else if(kind===1){
+ w=21;h=88
+ art=repeat(ticks,j=>line(-15,-75+150*j/Math.max(1,ticks-1),15,-75+150*j/Math.max(1,ticks-1),'#686960',1.3))
+ art+=rect(-6,-82,12,164,6,'#efede4')+rect(-4,-81,8,162,4,'#1f2120')
+ art+=`<g transform="translate(0 ${75-value*1.5})" filter="url(#shadow)">${rect(-19,-13,38,28,3,'#151616')}${rect(-18,-13,36,24,3,ink)}${rect(-18,-13,36,24,3,'url(#shine)')}${line(-18,0,18,0,'#fff',3)}</g>`
+ }else if(kind===2){
+ w=29;h=32
+ art=rect(-20,-28,40,56,5,'#141514')+rect(-16,-24,32,48,3,value>49?ink:'#555')
+ art+=`<g filter="url(#shadow)">${rect(-16,value>49?-9:-24,32,33,3,'url(#cap)')}${repeat(5,j=>line(-12,(value>49?1:-14)+j*4,12,(value>49?1:-14)+j*4,'#121315',2))}</g>`
+ }else if(kind===3){
+ w=h=16;art=circle(13,'#43443f')+circle(11,'#222')+circle(9,ink)+circle(8,value>49?'#fff5':'#000a')+circle(5,value>49?'#fffc':'#fff2')
+ }else{
+ w=156;h=63
+ art=rect(-154,-61,308,122,9,'#75746d')+rect(-153,-60,306,120,8,'#202222')+rect(-145,-53,290,106,4,'#101f20')
+ art+=repeat(15,j=>line(-140+20*j,-51,-140+20*j,51,'#ffffff15'))+repeat(5,j=>line(-144,-40+20*j,144,-40+20*j,'#ffffff15'))
+ const wave=repeat(285,j=>`${j?'L':'M'}${j-142} ${((Math.sin(j*.063)+.27*Math.sin(j*.126)+.15*Math.sin(j*.252))*value*.35).toFixed(2)}`)
+ art+=`<path d="${wave}" fill="none" stroke="${ink}" stroke-width="2.5"/>${rect(-144,-51,288,102,4,'url(#shine)')}`
+ }
+ return `<g data-id="${i}" transform="translate(${x} ${y}) rotate(${Number(c.rotation)||0})">
+ ${rect(-w*s,-h*s,w*2*s,h*2*s+22,0,'transparent')}
+ <g transform="scale(${s})">${art}</g>${label(name,h*s+17,kind===3?10:13)}
+ ${selected===i?`<g class="selection" stroke="#7952ef" stroke-width="2" fill="white"><rect x="${-w*s}" y="${-h*s}" width="${2*w*s}" height="${2*h*s}" fill="none"/>${repeat(4,j=>`<circle cx="${(j%2?1:-1)*w*s}" cy="${(j<2?1:-1)*h*s}" r="4"/>`)}</g>`:''}</g>`
+}
+function draw(){
+ panel.innerHTML='<g font-family="Helvetica Neue,Arial,sans-serif" fill="#252626">'+base+controls.map(part).join('')+'</g>'
+ $('#count').textContent=controls.length+' controls'
+ $('#undo').disabled=!undo.length
+ $('#redo').disabled=!redo.length
+ $('#copy').disabled=!current()||controls.length>=32
+ $('#trash').disabled=!current()
+}
+function inspect(){
+ const c=current(),props=$('#props')
+ if(!c){props.innerHTML='<small class="wide">Select a control or add one below.</small>';return}
+ props.innerHTML='<div class="wide row spread"><h2 class="row">'+icon(c.kind===3?'LED':kinds[c.kind]).replace('<svg','<svg width="20" height="20"')+kinds[c.kind]+'</h2><code>Control ['+selected+']</code></div>'
+ for(const key of ['label','x','y','value','scale',...Object.keys(fields).filter(k=>!['label','x','y','value','scale','kind','color'].includes(k)),'color']){
+ if(key==='position')continue
+ const target=['x','y'].includes(key)?c.position:c
+ const f=fields[key]
+ if(!f || (key==='ticks'&&c.kind>1))continue
+ const box=document.createElement('div')
+ box.dataset.field=key
+ if(!['x','y'].includes(key))box.className='wide'
+ const input=t=>`<input type="${t}" aria-label="${key}" step="${key==='scale'?0.5:1}" min="${f.min}" max="${f.max}" value="${target[key]}">`
+ box.innerHTML=`<label title="wire::id(${f.tag})">${key}</label>`+(key==='color'?'<div class="row" style="gap:15px;margin:12px 4px">'+colors.map((v,i)=>`<button title="${['Graphite','Vermilion','Mint','Blue','Amber'][i]}" class="swatch ${i===c.color?'active':''}" style="background:${v}"></button>`).join('')+'</div>':key==='label'?`<input aria-label="Label" maxlength="16" value="${esc(c.label)}">`:['x','y'].includes(key)?input('number'):'<div class="row">'+input('range')+input('number')+'</div>')
+ box.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{c.color=i;commit();inspect()})
+ box.querySelectorAll('input').forEach(el=>{
+ el.oninput=()=>{
+ if(key==='label'){
+ if(new TextEncoder().encode(el.value).length>24){el.value=c.label;return}
+ c.label=el.value
+ }else{
+ if(!el.value)return
+ target[key]=clamp(key,+el.value)
+ box.querySelectorAll('input').forEach(other=>{if(other!==el)other.value=target[key]})
+ }
+ draw()
+ }
+ el.onchange=()=>{el.value=target[key];commit()}
+ el.onblur=()=>{el.value=target[key]}
+ })
+ props.append(box)
+ }
+}
+function clamp(key,n){return Math.max(fields[key].min,Math.min(fields[key].max,key==='scale'?Math.round(n*2)/2:Math.round(n)))}
+const statusText=t=>$('#status').textContent=t
+async function request(path,body){
+ const res=await fetch(path,body===undefined?{}:{method:'POST',headers:{'X-Wire-Version':version},body})
+ if(!res.ok)throw Error(await res.text())
+ return res
+}
+function commit(history=true){
+ const next=JSON.stringify({controls})
+ if(next===saved){draw();return}
+ if(history){if(saved)undo.push(saved);redo=[]}
+ saved=next;draw();pending++;statusText('Saving…')
+ queue=queue.then(async()=>{
+ try{
+ const reply=await request('/panel.json',next)
+ const actual=await reply.json()
+ const sent=JSON.parse(next).controls
+ if(!actual.controls.every((c,i)=>Object.keys(c).every(k=>JSON.stringify(sent[i]?.[k])===JSON.stringify(c[k])))||actual.controls.length!==sent.length)throw Error('Document mismatch')
+ if(pending===1){statusText('Saved locally');await readout()}
+ }catch(e){if(pending===1){statusText('Save failed · reload to recover');saved=null}}
+ finally{pending--}
+ })
+}
+function restore(from,to){
+ if(!from.length||!saved)return
+ to.push(saved);controls=JSON.parse(from.pop()).controls;selected=Math.min(selected,controls.length-1)
+ commit(false);inspect()
+}
+$('#undo').onclick=()=>restore(undo,redo)
+$('#redo').onclick=()=>restore(redo,undo)
+function add(c){
+ if(controls.length>=32){statusText('Panel limit · 32 controls');return}
+ selected=controls.push(c)-1;commit();inspect()
+}
+$('#copy').onclick=()=>{const c=current();add({...c,position:{x:clamp('x',c.position.x+35),y:clamp('y',c.position.y+35)}})}
+$('#trash').onclick=()=>{controls.splice(selected,1);selected=Math.min(selected,controls.length-1);commit();inspect()}
+$('.tools').innerHTML='<button title="Select · Esc" class="active">'+icon('Select')+'</button><div class="divider"></div>'+kinds.map(k=>'<button title="Add '+k+'">'+icon(k)+'</button>').join('')
+document.querySelectorAll('.tools button').forEach((b,i)=>b.onclick=()=>{
+ if(!i){selected=-1;draw();inspect();return}
+ add({...defaults,label:kinds[i-1],kind:i-1,position:{x:480,y:306},scale:85,value:60,color:i===5?2:1})
+})
+const point=e=>new DOMPoint(e.clientX,e.clientY).matrixTransform(panel.getScreenCTM().inverse())
+panel.onpointerdown=e=>{
+ if(e.button!==0)return
+ selected=Number(e.target.closest('[data-id]')?.dataset.id??-1)
+ if(current()){const p=point(e);drag={x:p.x-current().position.x,y:p.y-current().position.y};panel.setPointerCapture(e.pointerId)}
+ draw();inspect()
+}
+panel.onpointermove=e=>{
+ if(!drag)return
+ const p=point(e)
+ for(const k of ['x','y']){
+ current().position[k]=clamp(k,p[k]-drag[k])
+ $('[aria-label="'+k+'"]').value=current().position[k]
+ }
+ draw()
+}
+panel.onlostpointercapture=()=>{drag=null;commit()}
+document.onkeydown=e=>{
+ if(e.target.matches('input')||drag)return
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'#redo':'#undo').click()}
+ if(e.key==='Escape')$('.tools button').click()
+ if(e.key==='Backspace'||e.key==='Delete')$('#trash').click()
+}
+for(const [id,n] of [['plus',10],['minus',-10],['zoom',0]]) $('#'+id).onclick=()=>{
+ zoom=n?Math.min(150,Math.max(50,zoom+n)):100
+ $('#zoom').textContent=zoom+'%';panel.style.transform='scale('+zoom/100+')'
+}
+
+async function readout(){
+ const out=$('#readout')
+ out.hidden=mode==='Design'
+ if(mode==='Design')return
+ if(mode==='JSON'){out.textContent=JSON.stringify(await (await request('/panel.json')).json(),null,2);return}
+ const a=new Uint8Array(await (await request('/panel.bin')).arrayBuffer())
+ const hex=(n,size)=>n.toString(16).padStart(size,'0')
+ out.textContent='SC::SerializationBinary   /   '+a.length+' bytes   /   embedded schema\n\n'+repeat(Math.ceil(a.length/16),i=>{
+ const row=a.slice(i*16,i*16+16)
+ return hex(i*16,6)+'   '+[...row].map(v=>hex(v,2)).join(' ').padEnd(49)+'  '+[...row].map(v=>v>=32&&v<127?String.fromCharCode(v):'.').join('')+'\n'
+ })
+}
+document.querySelectorAll('nav button').forEach(b=>{
+ b.innerHTML=icon(b.dataset.mode)+b.dataset.mode
+ b.onclick=async()=>{mode=b.dataset.mode;$('nav .active').classList.remove('active');b.classList.add('active');await queue;await readout()}
+})
+document.onclick=e=>{$('#menu').hidden=!e.target.closest('#exportBtn')||!$('#menu').hidden}
+document.querySelectorAll('[data-ext]').forEach(b=>b.onclick=async()=>{
+ await queue
+ if(!saved)return
+ const ext=b.dataset.ext,link=document.createElement('a')
+ link.download='orbit-v'+version+'.'+ext
+ if(ext==='svg'){
+ const svg=panel.cloneNode(true)
+ svg.querySelector('.selection')?.remove()
+ svg.removeAttribute('style');svg.setAttribute('viewBox','0 0 960 546')
+ link.href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'}))
+ }else link.href='/panel.'+ext
+ link.click()
+ if(ext==='svg')setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+})
+async function openPanel(){
+ const meta=await request('/schema')
+ version=meta.headers.get('X-Wire-Version')
+ fields=Object.fromEntries((await meta.json()).flat().map(f=>[f.key,f]))
+ defaults=await (await request('/defaults')).json()
+ controls=(await (await request('/panel.json')).json()).controls
+ saved=JSON.stringify({controls})
+ $('#version').textContent='Schema v'+version
+ undo=[];redo=[];draw();inspect();statusText('Saved locally');await readout()
+}
+let dismissFailure
+function feedback(title,note,error=''){
+ if(title!=='Build failed')$('#failure').hidden=true
+ else if($('#build').textContent!==title||$('#error').textContent!==error){
+   clearTimeout(dismissFailure)
+   $('#failure').hidden=false
+   dismissFailure=setTimeout(()=>$('#failure').hidden=true,6500)
+ }
+ $('#build').textContent=title
+ $('#build').classList.toggle('bad',!!error)
+ $('#note').textContent=note
+ $('#error').hidden=!error
+ $('#error').textContent=error
+}
+async function follow(){
+ try{
+ const reply=await request('/status')
+ const state=await reply.text()
+ if(pending||drag||!saved)return
+ if(reply.headers.get('X-Wire-Version')!==version){
+   await openPanel()
+   feedback('Live','Connected to the current schema.')
+ }else if(state==='Ready'){
+   if(JSON.stringify({controls})!==saved)return
+   document.body.inert=true
+   try{
+     const before=fields
+     await request('/activate','')
+     await openPanel()
+     const added=Object.keys(fields).filter(k=>!(k in before))
+     const note=added.length?'Added '+added.join(', ')+'. ':''
+     feedback('Live',note+controls.length+' controls migrated. Save Panel.h to rebuild.')
+   }finally{document.body.inert=false}
+ }else if(state==='Migration rejected'){
+   feedback('Rejected','Still editing the previous schema.','Check IDs, ranges and defaults. The old document could not round-trip.')
+ }else if(state==='Watching Panel.h'){
+   if($('#build').textContent!=='Live')feedback('Live','Save Panel.h in your IDE. Try adding the rotation field from the comment.')
+ }else if(state==='Compiling Panel.h'||state==='Waiting for save'){
+   feedback('Building',state+'…')
+ }else{
+   feedback('Build failed','Still editing the previous schema.',state.replaceAll('Snapshot.h','Panel.h').replace(/\x1b\[[0-9;]*m/g,''))
+ }
+ }catch(e){feedback('Waiting','Retrying the native host…')}
+ finally{setTimeout(follow,450)}
+}
+openPanel().then(follow).catch(()=>statusText('Cannot load native panel'))
+</script></html>

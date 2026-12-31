@@ -1,0 +1,17 @@
+{"controls":[
+{"label":"Cutoff","kind":0,"position":{"x":475,"y":213},"scale":120.5,"value":68,"color":1},
+{"label":"Resonance","kind":0,"position":{"x":630,"y":213},"scale":120,"value":37,"color":0},
+{"label":"Drive","kind":0,"position":{"x":475,"y":399},"scale":120,"value":42,"color":0},
+{"label":"Mix","kind":0,"position":{"x":630,"y":399},"scale":120,"value":81,"color":0},
+{"label":"Signal","kind":4,"position":{"x":204,"y":213},"scale":100,"value":55,"color":2},
+{"label":"Tune","kind":0,"position":{"x":95,"y":399},"scale":85,"value":52,"color":0},
+{"label":"Shape","kind":0,"position":{"x":204,"y":399},"scale":85,"value":32,"color":0},
+{"label":"Level","kind":0,"position":{"x":313,"y":399},"scale":85,"value":66,"color":0},
+{"label":"A","kind":1,"position":{"x":758,"y":246},"scale":100,"value":25,"color":0},
+{"label":"D","kind":1,"position":{"x":807,"y":246},"scale":100,"value":72,"color":0},
+{"label":"S","kind":1,"position":{"x":856,"y":246},"scale":100,"value":54,"color":1},
+{"label":"R","kind":1,"position":{"x":900,"y":246},"scale":100,"value":35,"color":0},
+{"label":"Gate","kind":2,"position":{"x":787,"y":426},"scale":100,"value":100,"color":1},
+{"label":"Sync","kind":2,"position":{"x":876,"y":426},"scale":100,"value":0,"color":1},
+{"label":"On","kind":3,"position":{"x":831,"y":426},"scale":80,"value":100,"color":1}
+]}
