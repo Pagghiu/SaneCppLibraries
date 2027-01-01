@@ -78,7 +78,7 @@ struct SC_TLS_EXPORT TlsNetworkRuntime
     void* copyMetadata         = nullptr;
     void* copySecurityMetadata = nullptr;
     void* metadataVersion      = nullptr;
-    void* metadataProtocol     = nullptr;
+    void* copyMetadataProtocol = nullptr;
     void* errorCode            = nullptr;
     void* errorDomain          = nullptr;
     void* networkRetain        = nullptr;

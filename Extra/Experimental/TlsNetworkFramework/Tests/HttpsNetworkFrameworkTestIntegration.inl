@@ -133,7 +133,7 @@ static SC::Result runNetworkHttpsSystemTrustInterop(SC::StringSpan url)
     return SC::Result(true);
 }
 
-static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port, bool keepAlive)
+static SC::Result runNetworkHttpsClientExchange(SC::uint16_t port, bool keepAlive)
 {
     SC::AsyncEventLoop loop;
     SC_TRY(createHttpsTestEventLoop(loop));
@@ -188,6 +188,11 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port, bool keepAlive
 
         void onError(SC::Result result)
         {
+            const auto& info = client->getTlsInfo();
+            printf("Network HTTPS error: category=%u code=%u TLS13=%d ALPN length=%zu http11=%d\n",
+                   static_cast<unsigned>(result.category().value), static_cast<unsigned>(result.errorValue()),
+                   info.negotiatedVersion == SC::TlsVersion::TLS13, info.applicationProtocol.sizeInBytes(),
+                   info.applicationProtocol == "http/1.1");
             clientError = result;
             finish();
         }
@@ -240,13 +245,24 @@ static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port, bool keepAlive
     if (not runResult or not context.clientError or not valid)
     {
         printf("Network HTTPS client: responses=%d status200=%d bytes=%zu bodyMatches=%d valid=%d ended=%d "
-               "timeout=%d tls13=%d alpn=%d\n",
+               "timeout=%d bodyEndTls13=%d bodyEndHttp11=%d\n",
                context.responses, context.completed, collector.used, bodyMatches, collector.valid, collector.ended,
                context.timedOut, context.usedTls13, context.usedAlpn);
     }
     SC_TRY(runResult);
     SC_TRY(context.clientError);
     return SC::Result::Explicit(valid);
+}
+
+static SC::Result runNetworkHttpsClientInterop(SC::uint16_t port, bool keepAlive)
+{
+    const char* repeat = ::getenv("SC_HTTPS_NETWORK_REPEAT");
+    const int   count  = repeat != nullptr and strcmp(repeat, "1") == 0 ? 100 : 1;
+    for (int i = 0; i < count; ++i)
+    {
+        SC_TRY(runNetworkHttpsClientExchange(port, keepAlive));
+    }
+    return SC::Result(true);
 }
 
 template <typename Server>

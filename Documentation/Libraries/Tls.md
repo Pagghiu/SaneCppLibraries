@@ -354,6 +354,9 @@ file is needed. Network.framework opens its own TCP connection. If you already
 own the socket, keep using the byte pump; choosing NetworkFramework in
 `TlsBackend` does not convert it into a socket adapter.
 
+The runtime requires Apple's ALPN copy API (macOS 15.5 or later). If the
+symbol is missing, initialization fails without falling back to TLS 1.2.
+
 With an initialized event loop and buffer pool, keep this state in your session:
 
 @code{.cpp}

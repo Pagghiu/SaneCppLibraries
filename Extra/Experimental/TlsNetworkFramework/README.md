@@ -23,6 +23,10 @@ This compiles the separate `SCTlsNetworkTest` target in Debug and Release.
 The implementation stays in C++ with Clang blocks. Node is an independent
 test peer only. The tests bind IPv4 loopback. Set
 `SC_TEST_NETWORK_OFFSET` to change the default port offset of 4100.
+Set `SC_HTTPS_NETWORK_REPEAT=1` to run 100 fresh connections for each
+client/server close and keep-alive combination. The first failure stops the
+run. Node checks TLS 1.3 and HTTP/1.1 at handshake time, independently of
+whether it receives an HTTP request.
 
 - The native pair checks TLS 1.3 and ALPN, rejects an incorrect hostname and
   an untrusted leaf, fills and drains the write queue, and exercises shutdown

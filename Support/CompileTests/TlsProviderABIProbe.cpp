@@ -155,7 +155,9 @@ SC_TLS_ABI_EXPECT(nw_connection_copy_protocol_metadata,
 SC_TLS_ABI_EXPECT(nw_tls_copy_sec_protocol_metadata, sec_protocol_metadata_t (*)(nw_protocol_metadata_t));
 SC_TLS_ABI_EXPECT(sec_protocol_metadata_get_negotiated_tls_protocol_version,
                   tls_protocol_version_t (*)(sec_protocol_metadata_t));
-SC_TLS_ABI_EXPECT(sec_protocol_metadata_get_negotiated_protocol, const char* (*)(sec_protocol_metadata_t));
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150500
+SC_TLS_ABI_EXPECT(sec_protocol_metadata_copy_negotiated_protocol, const char* (*)(sec_protocol_metadata_t));
+#endif
 SC_TLS_ABI_EXPECT(nw_error_get_error_code, int (*)(nw_error_t));
 SC_TLS_ABI_EXPECT(nw_retain, void* (*)(void*));
 SC_TLS_ABI_EXPECT(nw_release, void (*)(void*));

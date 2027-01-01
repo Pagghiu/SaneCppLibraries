@@ -552,15 +552,18 @@ void TlsNetworkConnection::copyMetadata(TlsNetworkEvent& event) const
         {
             event.tlsVersion =
                 tlsNetworkConnectionFunction<VersionFunction>(runtime->metadataVersion)(securityMetadata);
+            // Snapshot ALPN while security metadata is live. Only the event's bytes
+            // cross the queue; Security requires free() for the copied string.
             const char* protocol =
-                tlsNetworkConnectionFunction<ProtocolFunction>(runtime->metadataProtocol)(securityMetadata);
+                tlsNetworkConnectionFunction<ProtocolFunction>(runtime->copyMetadataProtocol)(securityMetadata);
             size_t length = 0;
-            while (protocol != nullptr and protocol[length] != '\0' and length < sizeof(event.applicationProtocol) - 1)
+            while (protocol != nullptr and length < sizeof(event.applicationProtocol) - 1 and protocol[length] != '\0')
             {
                 event.applicationProtocol[length] = protocol[length];
                 length += 1;
             }
             event.applicationProtocol[length] = '\0';
+            ::free(const_cast<char*>(protocol));
             tlsNetworkConnectionFunction<ReleaseFunction>(runtime->securityRelease)(securityMetadata);
         }
         tlsNetworkConnectionFunction<ReleaseFunction>(runtime->networkRelease)(metadata);

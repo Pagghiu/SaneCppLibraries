@@ -228,7 +228,7 @@ struct NetworkPrototypeSymbols
         SC_NETWORK_LOAD(copyMetadata, networkLibrary, "nw_connection_copy_protocol_metadata");
         SC_NETWORK_LOAD(copySecurityMetadata, networkLibrary, "nw_tls_copy_sec_protocol_metadata");
         SC_NETWORK_LOAD(metadataVersion, securityLibrary, "sec_protocol_metadata_get_negotiated_tls_protocol_version");
-        SC_NETWORK_LOAD(metadataProtocol, securityLibrary, "sec_protocol_metadata_get_negotiated_protocol");
+        SC_NETWORK_LOAD(metadataProtocol, securityLibrary, "sec_protocol_metadata_copy_negotiated_protocol");
         SC_NETWORK_LOAD(errorCode, networkLibrary, "nw_error_get_error_code");
         SC_NETWORK_LOAD(networkRetain, networkLibrary, "nw_retain");
         SC_NETWORK_LOAD(networkRelease, networkLibrary, "nw_release");
@@ -943,6 +943,7 @@ struct NetworkFrameworkLifecyclePrototype
                     length += 1;
                 }
                 event.protocol[length] = '\0';
+                ::free(const_cast<char*>(protocol));
                 symbols.securityRelease(securityMetadata);
             }
             symbols.networkRelease(metadata);

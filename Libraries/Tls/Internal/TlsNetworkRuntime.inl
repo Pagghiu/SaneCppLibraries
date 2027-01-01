@@ -109,7 +109,7 @@ Result TlsNetworkRuntime::init()
                         TlsNetworkError::NetworkRuntimeSecurityFrameworkTrustSymbolsMissing);
     SC_TLS_NETWORK_LOAD(metadataVersion, securityLibrary, "sec_protocol_metadata_get_negotiated_tls_protocol_version",
                         TlsNetworkError::NetworkRuntimeSecurityFrameworkMetadataSymbolsMissing);
-    SC_TLS_NETWORK_LOAD(metadataProtocol, securityLibrary, "sec_protocol_metadata_get_negotiated_protocol",
+    SC_TLS_NETWORK_LOAD(copyMetadataProtocol, securityLibrary, "sec_protocol_metadata_copy_negotiated_protocol",
                         TlsNetworkError::NetworkRuntimeSecurityFrameworkMetadataSymbolsMissing);
     SC_TLS_NETWORK_LOAD(securityRelease, securityLibrary, "sec_release",
                         TlsNetworkError::NetworkRuntimeSecurityFrameworkOwnershipSymbolsMissing);

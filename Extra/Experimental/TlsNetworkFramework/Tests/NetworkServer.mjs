@@ -10,6 +10,7 @@ import {createServer} from 'node:https';
 
 const [config, offset] = process.argv.slice(2);
 const port = 9072 + Number(offset);
+const exchanges = process.env.SC_HTTPS_NETWORK_REPEAT === '1' ? 100 : 1;
 const fixture = readFileSync('Tests/Libraries/Tls/TlsTestPkcs12.h', 'utf8');
 const certificate = new X509Certificate(fixture.split('ApiLocalhostPkcs12Certificate[] = R"(')[1].split(')"')[0]);
 if (Date.parse(certificate.validTo) - Date.now() < 60 * 86400000) {
@@ -17,6 +18,7 @@ if (Date.parse(certificate.validTo) - Date.now() < 60 * 86400000) {
 }
 const encoded = fixture.split('ApiLocalhostPkcs12Base64[] = R"(')[1].split(')"')[0];
 let requests = 0;
+let handshakes = 0;
 let requestConnection;
 let responseConnection;
 const server = createServer({
@@ -36,6 +38,11 @@ const server = createServer({
     res.end('INDEPENDENT');
 });
 server.keepAliveTimeout = 0; // The client's watchdog bounds the exchange.
+server.on('secureConnection', socket => {
+    ++handshakes;
+    assert.equal(socket.getProtocol(), 'TLSv1.3');
+    assert.equal(socket.alpnProtocol, 'http/1.1');
+});
 server.on('tlsClientError', error => console.error('Network HTTPS peer:', error.message));
 
 async function exchange(request, response) {
@@ -50,8 +57,9 @@ async function exchange(request, response) {
         '--test', 'HttpsTest', '--test-section', section,
         '--port-offset', offset], {stdio: 'inherit'});
     const [code, signal] = await once(client, 'exit');
-    assert.equal(code, 0, `Network HTTPS client failed: exit=${code}, signal=${signal}, requests=${requests}`);
-    assert.equal(requests, before + 1);
+    assert.equal(code, 0, `Network HTTPS client failed: exit=${code}, signal=${signal}, handshakes=${handshakes}, requests=${requests}`);
+    assert.equal(requests, before + exchanges);
+    assert.equal(handshakes, requests);
 }
 
 server.listen(port, '127.0.0.1');

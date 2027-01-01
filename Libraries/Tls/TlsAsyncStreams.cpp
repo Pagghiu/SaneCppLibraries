@@ -1278,6 +1278,7 @@ void TlsAsyncTransport::onPlaintextEncryptedEnd()
 
 #include <arpa/inet.h>
 #include <dlfcn.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "Internal/TlsNetworkConnection.inl"
