@@ -276,3 +276,61 @@ void SC::AsyncTest::fileSend(bool useThreadPool, bool pastEOF, bool cancelFirst,
     SC_TEST_EXPECT(fs.changeDirectory(report.applicationRootDirectory.view()));
     SC_TEST_EXPECT(fs.removeEmptyDirectory(name));
 }
+
+#if SC_PLATFORM_LINUX
+#include <errno.h>
+#include <sys/socket.h>
+
+void SC::AsyncTest::fileSendEpollReactivation()
+{
+    // Force several partial sends without depending on TCP window autotuning or a slow peer.
+    int pair[2] = {-1, -1};
+    SC_TEST_EXPECT(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, pair) == 0);
+    SocketDescriptor sender, receiver;
+    SC_TEST_EXPECT(sender.assign(pair[0]));
+    SC_TEST_EXPECT(receiver.assign(pair[1]));
+    const int limit = 4096;
+    SC_TEST_EXPECT(::setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &limit, sizeof(limit)) == 0);
+
+    TemporaryFile file;
+    SC_TEST_EXPECT(file.create(report.applicationRootDirectory.view()));
+    constexpr size_t length = 128 * 1024 + 17;
+    SC_TEST_EXPECT(file.descriptor().truncate(length + 8192));
+
+    AsyncEventLoop          loop;
+    AsyncEventLoop::Options epoll;
+    epoll.apiType = AsyncEventLoop::Options::ApiType::ForceUseEpoll;
+    SC_TEST_EXPECT(loop.create(epoll));
+    AsyncFileSend send;
+    size_t        completed = 0;
+    send.callback           = [this, &completed](AsyncFileSend::Result& result)
+    {
+        SC_TEST_EXPECT(result.isValid());
+        SC_TEST_EXPECT(result.isComplete());
+        completed = result.getBytesTransferred();
+    };
+    SC_TEST_EXPECT(send.start(loop, file.descriptor(), sender, 0, length));
+    size_t received = 0;
+    char   data[16384];
+    for (int pass = 0; pass < 256 and not send.isFree(); ++pass)
+    {
+        SC_TEST_EXPECT(loop.runNoWait());
+        if (pass == 0)
+            SC_TEST_EXPECT(send.bytesSent > 0 and send.bytesSent < length);
+        for (;;)
+        {
+            const auto count = ::recv(pair[1], data, sizeof(data), 0);
+            if (count <= 0)
+            {
+                SC_TEST_EXPECT(count < 0 and errno == EAGAIN);
+                break;
+            }
+            received += static_cast<size_t>(count);
+        }
+    }
+    SC_TEST_EXPECT(completed == length);
+    SC_TEST_EXPECT(received == length);
+    SC_TEST_EXPECT(send.isFree());
+    SC_TEST_EXPECT(loop.close());
+}
+#endif

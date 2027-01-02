@@ -80,6 +80,9 @@ struct SC::AsyncTest : public SC::TestCase
     void fileReadWrite(bool useThreadPool);
     void fileEndOfFile(bool useThreadPool);
     void fileWriteMultiple(bool useThreadPool);
+#if SC_PLATFORM_LINUX
+    void fileSendEpollReactivation();
+#endif
     void fileSend(bool useThreadPool, bool pastEOF = false, bool cancelFirst = false, bool large = false);
     void fileReadiness();
     void fileReadinessCancel();

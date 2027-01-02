@@ -1321,12 +1321,19 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
         return posixUpdateSocketWriteWatcher(*teardown.eventLoop, teardown.socketHandle, teardown.flags);
     }
 
+    Result setupAsync(AsyncEventLoop&, AsyncFileSend& async)
+    {
+        // A fresh start may reuse a request whose previous watcher was removed during teardown.
+        async.flags &= ~Internal::Flag_WatcherSet;
+        return Result(true);
+    }
+
     Result activateAsync(AsyncEventLoop& eventLoop, AsyncFileSend& async)
     {
         bool notImplemented = false;
-        // Continue a partial transfer when the socket becomes writable.
-        ssize_t res =
-            PosixSendFile::sendFile(async.socketHandle, async.fileHandle, async.offset, async.length, notImplemented);
+        // Reactivation keeps the advanced offset. Only the unsent suffix belongs to this range.
+        ssize_t res = PosixSendFile::sendFile(async.socketHandle, async.fileHandle, async.offset,
+                                              async.length - async.bytesSent, notImplemented);
 
         if (notImplemented)
         {
@@ -1353,9 +1360,12 @@ struct SC::AsyncEventLoop::Internal::KernelEventsPosix
             }
         }
 
-        // Needs to wait for socket to accept more data
-        async.flags |= Internal::Flag_WatcherSet;
-        SC_TRY(setEventWatcher(eventLoop, async, async.socketHandle, OUTPUT_EVENTS_MASK));
+        // Partial completions keep the write watcher installed. A second EPOLL_CTL_ADD fails with EEXIST.
+        if ((async.flags & Internal::Flag_WatcherSet) == 0)
+        {
+            SC_TRY(setEventWatcher(eventLoop, async, async.socketHandle, OUTPUT_EVENTS_MASK));
+            async.flags |= Internal::Flag_WatcherSet;
+        }
         return Result(true);
     }
 

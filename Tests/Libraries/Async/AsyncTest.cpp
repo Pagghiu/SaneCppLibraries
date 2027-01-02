@@ -29,6 +29,11 @@ SC::AsyncTest::AsyncTest(SC::TestReport& report) : TestCase(report, "AsyncTest")
         processInputOutputChild();
     }
 
+#if SC_PLATFORM_LINUX
+    if (test_section("file send epoll reactivation"))
+        fileSendEpollReactivation();
+#endif
+
     int numTestsToRun = 1;
     if (AsyncEventLoop::tryProbingIOUring())
     {
